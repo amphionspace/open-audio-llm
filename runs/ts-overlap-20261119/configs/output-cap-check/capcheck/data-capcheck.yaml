@@ -1,0 +1,67 @@
+# tasks/31 output-cap check: the four sets of asr-benchmark (ts-robust eval-ckpt15000 asr-benchmark-data.yaml) where
+# task 29 step 30k hit the 512-token limit (GigaSpeech 7, TAL-CS 6, Common Voice en 2, WenetSpeech chuan hard 1);
+# entries unchanged, groups cut to these labels.
+task: asr
+groups:
+- name: 英文
+  section: 公开测试集
+  description: 常用英文公开测试集
+  labels:
+  - gigaspeech
+  - common_voice_en
+  aggregate: macro
+- name: 中英混合
+  section: 公开测试集
+  description: 一句话里中英文混着说
+  labels:
+  - talcs
+  aggregate: macro
+- name: 四川话
+  section: 方言
+  description: 四川话及西南官话口音
+  labels:
+  - wenetspeech_chuan_test_hard
+  aggregate: macro
+sampling_rate: 16000
+evaluation:
+- dataset_id: gigaspeech
+  version: icefall-20260908
+  split: test
+  min_duration: 0.1
+  task: asr
+  label: gigaspeech
+  tags:
+  - en
+  display: GigaSpeech
+  description: 播客和视频中的英文
+- dataset_id: common_voice_en
+  version: icefall-20260908
+  split: test
+  task: asr
+  label: common_voice_en
+  tags:
+  - en
+  display: Common Voice 英文
+  description: 众包志愿者录制的英文
+- dataset_id: talcs
+  version: icefall-20260908
+  split: test
+  task: asr
+  label: talcs
+  tags:
+  - code-switch
+  - en
+  - zh
+  display: TAL-CS 中英混说
+  description: 课堂场景中英文混着说
+- dataset_id: wenetspeech_chuan
+  version: eval-20261012
+  split: test_hard
+  task: asr
+  label: wenetspeech_chuan_test_hard
+  tags:
+  - zh
+  display: WSC 四川话·短视频
+  description: WenetSpeech-Chuan 官方测试集 Hard：四川话短视频、娱乐和影视剧
+catalog: /workspace/data/registry/catalog
+roots: /workspace/data/registry/roots.json

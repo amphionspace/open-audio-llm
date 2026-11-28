@@ -26,6 +26,9 @@ FINAL2_SOURCES = {"studio": [{"dataset": "aishell3", "version": "legacy-20260804
                             {"dataset": "magicdata", "version": "legacy-20260804-final-v2-20261123", "split": "train"},
                             {"dataset": "aishell2", "version": "train-punc-v1-20261102-final-v2-20261123", "split": "train"}],
                   "read": [{"dataset": "aishell", "version": "legacy-20260804-final-v2-20261123", "split": "train"}]}
+# Final v4 (2026-11-27, adc #318/#319: Chinese numbers as Arabic digits): the same five sources, each at its v4 version.
+FINAL4_SOURCES = {name: [dict(s, version=s["version"].rsplit("-final-", 1)[0] + "-final-v4-20261127") for s in srcs]
+                  for name, srcs in FINAL2_SOURCES.items()}
 _CJK = "\u2e80-\u9fff\u3000-\u303f\uff00-\uffef"
 
 
@@ -61,10 +64,10 @@ def setup(mode):
     """mode: 'dev' (dev splits, legacy text; audio only), 'train' (train splits of the original sources, legacy text;
     tasks 19-23 before 2026-11-23), 'train_final' (every pool = KeSpeech + AISHELL-2 final-v1 train text),
     'train_final2' (the recipe's pools from final v2 where registered: AISHELL-3 studio; KeSpeech, MagicData, AISHELL-2
-    phone; AISHELL-1 read)."""
+    phone; AISHELL-1 read), 'train_final4' (the same sources at final v4)."""
     from audio_data_contract import load_catalog
     recipe = yaml.safe_load((GEN / "recipe.yaml").read_text())
-    if mode in ("train_final", "train_final2"):
+    if mode in ("train_final", "train_final2", "train_final4"):
         build.load_source = _load_source_final
     for name, pool in recipe["pools"].items():
         if not pool.get("sources"):
@@ -75,6 +78,8 @@ def setup(mode):
             pool["sources"] = [dict(s) for s in FINAL_SOURCES]
         elif mode == "train_final2":
             pool["sources"] = [dict(s) for s in FINAL2_SOURCES[name]]
+        elif mode == "train_final4":
+            pool["sources"] = [dict(s) for s in FINAL4_SOURCES[name]]
         else:
             for s in pool["sources"]:
                 s["split"] = "train"; s.pop("max_speakers", None)

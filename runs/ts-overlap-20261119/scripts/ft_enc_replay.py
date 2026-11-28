@@ -16,8 +16,16 @@ tasks/29 (each off when unset, then the script is task 28's):
   CE on "language None"), and the short target-present scenes of the nearshort recipe join the present splits;
 - SPK_EMB = train_speaker_embeddings.py output: the speaker cosine the generator's hard (similar-voice) negatives need;
 - ASR_REPLAY_CONFIG = a data config: a second replay batch per step from it, same token KL and weight.
+tasks/31 (off when unset or 0, then the script is task 29's):
+- FIRST_SHARE = p: with probability p a meeting request takes its enrollment by the deployment rule (the person's
+  earliest eligible utterance, the plan's pos_first / neg_first, meeting_plan_first.py); MEETING_PLAN must then be such
+  a plan. Task 29's misses came from these start-of-recording enrollments, which the training plan never sent.
+- DIALOG_KL = 1: a third replay batch per step of plain-ASR turn-taking dialogues built from the simulator's train
+  pools (Dialogues below), same token KL to 11.17 and weight. Task 29's scene-asr drops of later speakers grew where
+  the first speaker talks alone for >= 10 s before the next one (tasks/31 scene_opening_report.py); the replay's
+  multi-speaker plain ASR (real meetings, short alternating turns) has few such openings.
 usage: [POOLS=train_final2 HEAD_LAYERS=5,11 WANDB_READY_FILE=F MEETING_PLAN=DIR SIM_NEG=p SPK_EMB=F.npz
-        ASR_REPLAY_CONFIG=A.yaml ASR_REPLAY_WORKERS=n] REPLAY_CONFIG=Y.yaml torchrun ...
+        ASR_REPLAY_CONFIG=A.yaml ASR_REPLAY_WORKERS=n FIRST_SHARE=p DIALOG_KL=1] REPLAY_CONFIG=Y.yaml torchrun ...
        ft_enc_replay.py OUT_DIR STEPS [MICRO_BATCH WORKERS LAMBDA TAG SAVE_EVERY KL_WEIGHT REPLAY_WORKERS]   (oal-train python)"""
 import copy, gzip, json, math, os, random, sys, time
 from pathlib import Path
@@ -110,6 +118,16 @@ MEETING_PLAN = os.environ.get("MEETING_PLAN")
 M_WEIGHTS = {"alimeeting": 3.5, "aishell4": 3.8, "ramc": 1.7}
 NEG_PROB, SIM_TEMP, NEAR_PROB, CROP_PROB, CROP_PAD = 0.5, 0.1, 0.35, 0.5, 0.5
 TALK_MARGIN = 0.3
+# tasks/31: share of meeting requests whose enrollment follows the deployment rule (amphiondata-58's plan-first, 0.8 for
+# all three corpora: the misses are on such enrollments, the rest keeps the snippet variety of task 28's plan).
+FIRST_SHARE = float(os.environ.get("FIRST_SHARE", "0"))
+# tasks/31 dialogue stream: total length (scene-asr's long dialogues are >= 30 s), S1's opening monologue (task 29's
+# excess drops sit at openings >= 10 s; 3-25 s puts most of the mass there and keeps short ones), silence between
+# utterances, speaker count (2 or 3, as scene-asr), per-speaker level spread, and dialogues per batch (2 x <= 60 s, within
+# the replay's 120 s per-record limit). The noise floor keeps the gaps from being digital silence.
+DIALOG_KL = os.environ.get("DIALOG_KL") == "1"
+DIALOG_SECONDS, DIALOG_OPENING, DIALOG_GAP = (30.0, 60.0), (3.0, 25.0), (0.15, 0.8)
+DIALOG_THREE_SPEAKERS, DIALOG_LEVEL_DB, DIALOG_FLOOR_DB, DIALOG_BATCH = 0.3, (-6.0, 0.0), -45.0, 2
 NOISE_PROB, NOISE_SNR, ENROLL_SNR_MIN = 0.35, (3.0, 15.0), 6.0
 NOISE = ("meeting_room_noise", "v2-20261014", "train")  # the recipe's interference source
 
@@ -180,6 +198,48 @@ class Scenes(torch.utils.data.IterableDataset):
             yield enc, ((pt / (pt + pr).clamp_min(1e-10)).float(), "swap" if neg else "present", math.nan)
 
 
+class Dialogues(torch.utils.data.IterableDataset):
+    """Plain-ASR turn-taking dialogues from the simulator's train pools (POOLS, the union pool "mixed"): S1 talks alone
+    for DIALOG_OPENING s (whole utterances), then the 1-2 others and S1 take turns of 1-2 utterances, never the same
+    speaker twice in a row, until DIALOG_SECONDS; each utterance RMS-normalized at its speaker's level. Answer: every
+    utterance's text in time order. Yields (encoding, (opening seconds, speakers))."""
+
+    def __iter__(self):
+        import io
+        info = torch.utils.data.get_worker_info(); rng = random.Random(f"dialog-{tag}-r{rank}-w{info.id if info else 0}")
+        spk = pools["mixed"]["speakers"]; names = sorted(spk)
+        while True:
+            who = rng.sample(names, 3 if rng.random() < DIALOG_THREE_SPEAKERS else 2)
+            total, opening = rng.uniform(*DIALOG_SECONDS), rng.uniform(*DIALOG_OPENING)
+            level = {x: 0.05 * 10 ** (rng.uniform(*DIALOG_LEVEL_DB) / 20) for x in who}
+            utts, t, cur, first = [], 0.0, who[0], True
+            while t < total:
+                for _ in range(10 ** 6 if first else rng.choice((1, 2))):  # the opening: until it lasts `opening`
+                    u = rng.choice(spk[cur]); utts.append((cur, u)); t += u.duration + 0.5 * sum(DIALOG_GAP)
+                    if first and t >= opening: break
+                if first: opened = t
+                first = False; cur = rng.choice([x for x in who if x != cur])
+            parts, texts = [], []
+            for x, u in utts:
+                w = tse_data.build.read_audio(u.path); r = rms(w)
+                if r < 1e-4:  # a silent file: drop its text too
+                    continue
+                parts += [w * (level[x] / r), np.zeros(int(rng.uniform(*DIALOG_GAP) * 16000), np.float32)]; texts.append(u.text)
+            if not texts:
+                continue
+            a = np.concatenate(parts[:-1]).astype(np.float32)
+            a += np.random.default_rng(rng.randrange(2 ** 32)).standard_normal(len(a)).astype(np.float32) * (0.05 * 10 ** (DIALOG_FLOOR_DB / 20))
+            peak = np.abs(a).max()
+            if peak > 0.99: a *= 0.99 / peak
+            buf = io.BytesIO(); tse_data.sf.write(buf, a, 16000, format="WAV", subtype="FLOAT")
+            content = "language Chinese<asr_text>" + "".join(texts)
+            enc = template.encode({"messages": [{"role": "system", "content": ""}, {"role": "user", "content": "<audio>"},
+                                                {"role": "assistant", "content": content}], "audios": [buf.getvalue()]})
+            if os.environ.get("SMOKE") and rank == 0 and (info is None or info.id == 0) and not getattr(self, "_shown", False):
+                self._shown = True; print(f"dialog sample: {len(a) / 16000:.1f}s opening {opened:.1f}s speakers {len(who)}: {content[:200]}", flush=True)
+            yield enc, (opened, len(who))
+
+
 def collate(items):
     return template.data_collator([e for e, _ in items]), [i for _, i in items]
 
@@ -196,16 +256,20 @@ def read_span(path, start, dur):
 
 class Meetings(torch.utils.data.IterableDataset):
     """Real meeting windows (meeting_train_plan.py) sent to their target or to a similar-voiced other participant of
-    the same recording; yields (encoding, facts) with facts = (negative, sim, near, noise, crop) for the logs."""
+    the same recording; yields (encoding, facts) with facts = (negative, sim, near, noise, crop, first) for the logs."""
 
     def __init__(self, plan_dir):
         plan = json.loads((Path(plan_dir) / "plan.json").read_text())
         self.windows = plan["windows"]; self.corpora = [c for c in M_WEIGHTS if self.windows.get(c)]
         self.span = {}  # corpus -> span index -> (start, duration, speaker)
+        self.first = {}  # corpus -> first-enrollment row -> [[start, end], ...] (the pieces, in time order)
         for c in self.corpora:
             for rec in plan["recordings"][c].values():
                 for spk, items in rec["spans"].items():
                     for s, d, i in items: self.span.setdefault(c, {})[i] = (s, d, spk)
+                for f in rec.get("first", {}).values(): self.first.setdefault(c, {})[f["index"]] = f["pieces"]
+        if FIRST_SHARE > 0 and not all(self.first.get(c) for c in self.corpora):
+            raise ValueError(f"FIRST_SHARE {FIRST_SHARE}: {plan_dir} has no first enrollments for some corpus")
         self.near = {(c, p): r["near"] for c in self.corpora for p, r in plan["recordings"][c].items()}
         import yaml
         from audio_data_contract import load_catalog, resolve_split
@@ -251,20 +315,31 @@ class Meetings(torch.utils.data.IterableDataset):
             talkers = sorted({u[0] for u in w["utts"] if w["start"] + u[1] < hi + TALK_MARGIN and w["start"] + u[1] + u[2] > lo - TALK_MARGIN})
             if w["target"] not in talkers:
                 continue
+            # tasks/31: the deployment-rule enrollment (pieces free of the window), else task 28's span; no draw at 0
+            first = FIRST_SHARE > 0 and rng.random() < FIRST_SHARE
             cand = [x for x in w["neg"] if x[0] not in talkers]
-            neg = rng.random() < NEG_PROB and bool(cand)
+            cand_first = [x for x in w["neg_first"] if x[0] not in talkers] if first else []
+            pool = cand_first or cand
+            neg = rng.random() < NEG_PROB and bool(pool)
             if neg:
                 cols = [w["talkers"].index(t) for t in talkers]
-                sims = np.array([max(x[2][j] for j in cols) for x in cand])
+                sims = np.array([max(x[2][j] for j in cols) for x in pool])
                 p = np.exp((sims - sims.max()) / SIM_TEMP); j = rng.choices(range(len(sims)), p.tolist())[0]
-                spk, si, sim = cand[j][0], cand[j][1], float(sims[j])
+                spk, si, sim = pool[j][0], pool[j][1], float(sims[j]); use_first = pool is cand_first
             else:
-                spk, si, sim = w["target"], rng.choice(w["pos"]), float("nan")
-            s, d, _ = self.span[c][si]
-            ed = min(d, 5.0); e = read_span(w["path"], s, ed); m = read_span(w["path"], lo, hi - lo)
+                use_first = first and w["pos_first"] is not None
+                spk, si, sim = w["target"], (w["pos_first"] if use_first else rng.choice(w["pos"])), float("nan")
+            if use_first:  # the pieces concatenated, cut to 5 s
+                parts, left = [], 5.0
+                for a, b in self.first[c][si]:
+                    if left <= 0: break
+                    parts.append((a, min(b - a, left))); left -= b - a
+            else:
+                s, d, _ = self.span[c][si]; parts = [(s, min(d, 5.0))]
+            e = np.concatenate([read_span(w["path"], a, dd) for a, dd in parts]); m = read_span(w["path"], lo, hi - lo)
             near = c == "alimeeting" and spk in self.near[(c, w["path"])] and rng.random() < NEAR_PROB
             if near:
-                h = read_span(self.near[(c, w["path"])][spk], s, ed)[: len(e)]
+                h = np.concatenate([read_span(self.near[(c, w["path"])][spk], a, dd) for a, dd in parts])[: len(e)]
                 if rms(h) < 1e-6:
                     continue
                 e = h * (rms(e) / rms(h))
@@ -282,7 +357,7 @@ class Meetings(torch.utils.data.IterableDataset):
             e1, m1 = prepare_ts_clips([e, m], 16000)
             enc = template.encode({"messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": "<audio>"},
                                                 {"role": "assistant", "content": content}], "audios": [e1], "mix_wav": m1})
-            yield enc, (bool(neg), sim, near, noisy, crop)
+            yield enc, (bool(neg), sim, near, noisy, crop, use_first)
 
 
 replay_set = CatalogSwiftDataset(read_data_config(REPLAY_CONFIG), encode=template.encode, message_format="qwen3_asr")
@@ -376,15 +451,23 @@ if rank == 0:
                                  "sim_present_splits": len(splits), "speaker_embeddings": SPK_EMB} if SIM_NEG else {}),
                              **({"asr_replay_config": ASR_REPLAY_CONFIG, "asr_replay_records": len(asr_set),
                                  "asr_replay_loss": "token KL(11.17 || student), one more batch per step, weight kl_weight"} if asr_set else {}),
+                             **({"dialog_loss": "token KL(11.17 || student), one more batch per step, weight kl_weight",
+                                 "dialog_seconds": DIALOG_SECONDS, "dialog_opening": DIALOG_OPENING, "dialog_gap": DIALOG_GAP,
+                                 "dialog_three_speakers": DIALOG_THREE_SPEAKERS, "dialog_level_db": DIALOG_LEVEL_DB,
+                                 "dialog_floor_db": DIALOG_FLOOR_DB, "dialog_batch": DIALOG_BATCH} if DIALOG_KL else {}),
                              **({"meeting_plan": MEETING_PLAN, "meeting_loss": "target-text CE, weight 1", "meeting_weights": M_WEIGHTS,
                                  "meeting_windows": {c: len(meetings.windows[c]) for c in meetings.corpora},
                                  "meeting_neg_prob": NEG_PROB, "meeting_sim_temp": SIM_TEMP, "meeting_near_prob": NEAR_PROB,
                                  "meeting_crop_prob": CROP_PROB, "meeting_crop_pad": CROP_PAD, "meeting_noise_prob": NOISE_PROB,
+                                 "meeting_first_share": FIRST_SHARE,
                                  "meeting_noise_snr_db": NOISE_SNR, "meeting_enroll_snr_min_db": ENROLL_SNR_MIN,
                                  "meeting_noise": "@".join(NOISE[:2]) + ":" + NOISE[2]} if meetings else {})})
     print(f"{sum(p.numel() for p in params) / 1e6:.1f}M trainable; speakers {n_spk}; replay {len(replay_set)}; {run.url}", flush=True)
 model.train(); teacher_tower.eval(); t0 = time.time(); it = iter(loader); rit = replay_batches()
 ait = replay_batches(asr_set, asr_sampler, int(os.environ.get("ASR_REPLAY_WORKERS", "4"))) if asr_set else None
+dit = iter(torch.utils.data.DataLoader(Dialogues(), batch_size=DIALOG_BATCH, num_workers=2, collate_fn=collate, prefetch_factor=2,
+                                       persistent_workers=True)) if DIALOG_KL else None
+d_facts = []  # (opening seconds, speakers) of the dialogues since the last log, this rank
 SIM_FAMS = ("present", "swap") + NEG_FAMILIES
 s_facts = []  # (family, hard cosine or nan) of the simulated samples since the last log, this rank
 task_sum = torch.zeros(len(TASKS), device=dev); task_n = torch.zeros(len(TASKS), device=dev)
@@ -423,6 +506,12 @@ for step in range(1, steps + 1):
             kl_a, _ = replay_kl(to_dev(next(ait)))
             (kl_w * kl_a).backward()
         for v in cap.values(): v.clear()
+    if dit is not None:
+        dbatch, facts = next(dit); d_facts += facts
+        with torch.autocast("cuda", dtype=torch.bfloat16):
+            kl_d, _ = replay_kl(to_dev(dbatch))
+            (kl_w * kl_d).backward()
+        for v in cap.values(): v.clear()
     task_sum.index_add_(0, tasks, per); task_n.index_add_(0, tasks, torch.ones_like(per))
     if ddp:
         allreduce(trainable)
@@ -432,12 +521,13 @@ for step in range(1, steps + 1):
         if ddp: dist.all_reduce(stats)
         mlog = {}
         if mloader is not None:  # what the meeting stream actually sent since the last log, over all ranks
-            f = np.array([(n, n and s >= 0.4, nr, nz, cr) for n, s, nr, nz, cr in m_facts], dtype=np.float64)
+            f = np.array([(n, n and s >= 0.4, nr, nz, cr, fu) for n, s, nr, nz, cr, fu in m_facts], dtype=np.float64)
             fs = torch.tensor(np.concatenate([f.sum(0), [len(f)]]), device=dev)
             if ddp: dist.all_reduce(fs)
-            fs = (fs[:5] / fs[5].clamp_min(1)).tolist(); m_facts.clear()
+            fs = (fs[:6] / fs[6].clamp_min(1)).tolist(); m_facts.clear()
             mlog = {"train/ce_meeting": ce_m.item(), "train/meeting_neg_frac": fs[0], "train/meeting_neg_sim_ge_0.4_frac": fs[1],
-                    "train/meeting_near_frac": fs[2], "train/meeting_noise_frac": fs[3], "train/meeting_crop_frac": fs[4]}
+                    "train/meeting_near_frac": fs[2], "train/meeting_noise_frac": fs[3], "train/meeting_crop_frac": fs[4],
+                    "train/meeting_first_frac": fs[5]}
             if rank == 0 and (step % 200 == 0 or os.environ.get("SMOKE")):
                 print("meeting stream", {k.split("/")[1]: round(v, 3) for k, v in mlog.items()}, flush=True)
         if SIM_NEG:  # what the simulated stream actually sent since the last log, over all ranks
@@ -454,6 +544,15 @@ for step in range(1, steps + 1):
             s_facts.clear()
         if ait is not None:
             mlog["train/replay_kl_asr_stream"] = kl_a.item()
+        if dit is not None:  # what the dialogue stream sent since the last log, over all ranks
+            f = torch.tensor([sum(o >= 10 for o, _ in d_facts), sum(o for o, _ in d_facts), sum(k == 3 for _, k in d_facts), len(d_facts)],
+                             device=dev, dtype=torch.float64)
+            if ddp: dist.all_reduce(f)
+            f = (f[:3] / f[3].clamp_min(1)).tolist(); d_facts.clear()
+            mlog.update({"train/replay_kl_dialog": kl_d.item(), "train/dialog_opening_ge10_frac": f[0], "train/dialog_opening_mean_s": f[1],
+                         "train/dialog_three_speaker_frac": f[2]})
+            if rank == 0 and (step % 200 == 0 or os.environ.get("SMOKE")):
+                print("dialog stream", {k.split("/")[1]: round(v, 3) for k, v in mlog.items() if "dialog" in k}, flush=True)
         if rank == 0:
             run.log({**mlog, "train/ce_sim": ce.item(), "train/aux_mask_mse": aux.item(), "train/replay_kl": kl.item(), "train/grad_norm": gn.item(),
                      "train/lr": sched.get_last_lr()[0], **{f"train/aux_mask_mse_l{li + 1}": v.item() for li, v in per_layer.items()},
@@ -461,7 +560,7 @@ for step in range(1, steps + 1):
                     step=step)
         task_sum.zero_(); task_n.zero_()
     if rank == 0 and (step % 200 == 0 or step <= 3 or (os.environ.get("SMOKE") and step % 10 == 0)):
-        print(f"step {step} ce {ce.item():.4f} {'ce_m %.4f ' % ce_m.item() if mloader is not None else ''}aux {aux.item():.4f} kl {kl.item():.5f} {'kl_a %.5f ' % kl_a.item() if ait is not None else ''}gn {gn.item():.2f} mem {torch.cuda.max_memory_allocated() / 2**30:.1f}G {time.time() - t0:.0f}s", flush=True)
+        print(f"step {step} ce {ce.item():.4f} {'ce_m %.4f ' % ce_m.item() if mloader is not None else ''}aux {aux.item():.4f} kl {kl.item():.5f} {'kl_a %.5f ' % kl_a.item() if ait is not None else ''}{'kl_d %.5f ' % kl_d.item() if dit is not None else ''}gn {gn.item():.2f} mem {torch.cuda.max_memory_allocated() / 2**30:.1f}G {time.time() - t0:.0f}s", flush=True)
     if (step % save_every == 0 or step == steps) and rank == 0:
         state = {n: p.detach().to(torch.bfloat16).cpu() for n, p in model.named_parameters() if p.requires_grad}
         torch.save({"arm": "encreplay", "step": step, "init_step": 0, "state": state,

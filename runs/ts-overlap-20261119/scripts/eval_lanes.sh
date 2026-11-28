@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Evaluate one cached model on 11.17's suites, each lane = one ASR + one TS server on two GPUs (pack-mtp/serve.sh, no MTP,
 # the stack of the 11.17 gate runs). Configs are written to configs/eval-TAG/ from the 11.17-era templates.
-# Usage: [PACK=DIR] [TEMPLATES=DIR] [CATALOG=DIR] [ROOTS=FILE] [AE_ENV=DIR] eval_lanes.sh CACHE_NAME TAG GPU_BASE PORT_BASE "LANE1 suites" ...
+# Usage: [PACK=DIR] [TEMPLATES=DIR] [CATALOG=DIR] [ROOTS=FILE] [AE_ENV=DIR] [NO_REUSE=1] eval_lanes.sh CACHE_NAME TAG GPU_BASE PORT_BASE "LANE1 suites" ...
 # (suite = <template dir>/<name>; TEMPLATES holds the template dirs, CATALOG is the data catalog, default the registry;
 # AE_ENV = a venv made with --system-site-packages on the shared amphion-eval env plus a pinned amphion-eval, for eval
 # sets and scoring newer than that env, e.g. the Arabic sets. Not PYTHONPATH: after-training drops it when it starts the
 # evaluator, which then scores with the shared env's version.)
+# NO_REUSE=1 writes `reuse: false`: amphion-eval >= 0.15 otherwise takes predictions of earlier runs of the same weights
+# and options, and its inference identity does not see a runtime change such as the output cap of shared/pack-mtp-cap.
 set -u; umask 000
 NAME=$1; T=$2; GB=$3; PB=$4; shift 4
 ENVS=/workspace/workspace/mingdong/miniconda3/envs; PY=$ENVS/vllm-serving/bin/python
@@ -26,6 +28,7 @@ mk() { local src=$1 s=$2 pa=$3 pt=$4
       -e "s#^server_url: .*#server_url: http://127.0.0.1:$pa#" -e "s#^served_model: .*#served_model: $T-asr-$pa#" \
       -e "s#^tsasr_server_url: .*#tsasr_server_url: http://127.0.0.1:$pt#" -e "s#^tsasr_served_model: .*#tsasr_served_model: $T-tsasr-$pt#" \
       $G/$src/after-training-$s.yaml > $O/after-training-$s.yaml
+  [ "${NO_REUSE:-0}" = 1 ] && echo "reuse: false" >> $O/after-training-$s.yaml
   # stale-template check on the template's own fields; the lines rewritten above carry this run's NAME/TAG, which
   # may legitimately contain these strings (e.g. evaluating the v18avg3 model itself)
   grep -v -E "^\s*#|^(model_name|output_root|server_url|served_model|tsasr_server_url|tsasr_served_model):" $O/after-training-$s.yaml \
