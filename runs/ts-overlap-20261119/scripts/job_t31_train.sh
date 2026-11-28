@@ -5,7 +5,7 @@
 #   - final v4 text: POOLS=train_final4, configs/train-data-{enc,asr}replay-t31.yaml (make_t31_configs.py);
 #   - the deployment-rule meeting enrollments: task31-meeting-plan-first, FIRST_SHARE 0.8;
 # and per ARM
-#   dialog:   plus the dialogue KL stream (DIALOG_KL=1), the candidate;
+#   dialog:   plus the dialogue KL stream (DIALOG_KL=1; half built dialogues, half real clips of task31-dialog-real), the candidate;
 #   nodialog: without it, the control.
 # Checkpoints every 10k steps. No evaluation on the nodes: the gate runs on the deployment stack afterwards.
 # Runs the copy in the durable runtime dir task31-stage1/runtime (gen/, tse/, stems_lib.py; SHA256SUMS there).
@@ -20,7 +20,7 @@ export POOLS=train_final4 REPLAY_CONFIG=$E/configs/train-data-encreplay-t31.yaml
 export SIM_NEG=0.15 SPK_EMB=$D/task29-simneg-asranchor/speaker-embeddings.npz
 export ASR_REPLAY_CONFIG=$E/configs/train-data-asrreplay-t31.yaml ASR_REPLAY_WORKERS=4 FIRST_SHARE=0.8
 case $ARM in
-  dialog) export DIALOG_KL=1 ;;
+  dialog) export DIALOG_KL=1 DIALOG_REAL=$D/task31-dialog-real/dialog-real.jsonl ;;
   nodialog) ;;
   *) echo "unknown ARM $ARM" >> $O/logs/node-$NR.txt; exit 2 ;;
 esac

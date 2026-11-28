@@ -23,9 +23,12 @@ tasks/31 (off when unset or 0, then the script is task 29's):
 - DIALOG_KL = 1: a third replay batch per step of plain-ASR turn-taking dialogues built from the simulator's train
   pools (Dialogues below), same token KL to 11.17 and weight. Task 29's scene-asr drops of later speakers grew where
   the first speaker talks alone for >= 10 s before the next one (tasks/31 scene_opening_report.py); the replay's
-  multi-speaker plain ASR (real meetings, short alternating turns) has few such openings.
+  multi-speaker plain ASR (real meetings, short alternating turns) has few such openings. DIALOG_REAL = a JSONL of real
+  conversation clips (path, start, duration, text, opening_s, speakers; amphiondata-58's cut of two diarization corpora)
+  sent with probability DIALOG_REAL_SHARE (default 0.5) instead of a built dialogue.
 usage: [POOLS=train_final2 HEAD_LAYERS=5,11 WANDB_READY_FILE=F MEETING_PLAN=DIR SIM_NEG=p SPK_EMB=F.npz
-        ASR_REPLAY_CONFIG=A.yaml ASR_REPLAY_WORKERS=n FIRST_SHARE=p DIALOG_KL=1] REPLAY_CONFIG=Y.yaml torchrun ...
+        ASR_REPLAY_CONFIG=A.yaml ASR_REPLAY_WORKERS=n FIRST_SHARE=p DIALOG_KL=1 DIALOG_REAL=F.jsonl DIALOG_REAL_SHARE=p]
+        REPLAY_CONFIG=Y.yaml torchrun ...
        ft_enc_replay.py OUT_DIR STEPS [MICRO_BATCH WORKERS LAMBDA TAG SAVE_EVERY KL_WEIGHT REPLAY_WORKERS]   (oal-train python)"""
 import copy, gzip, json, math, os, random, sys, time
 from pathlib import Path
@@ -128,6 +131,7 @@ FIRST_SHARE = float(os.environ.get("FIRST_SHARE", "0"))
 DIALOG_KL = os.environ.get("DIALOG_KL") == "1"
 DIALOG_SECONDS, DIALOG_OPENING, DIALOG_GAP = (30.0, 60.0), (3.0, 25.0), (0.15, 0.8)
 DIALOG_THREE_SPEAKERS, DIALOG_LEVEL_DB, DIALOG_FLOOR_DB, DIALOG_BATCH = 0.3, (-6.0, 0.0), -45.0, 2
+DIALOG_REAL = os.environ.get("DIALOG_REAL"); DIALOG_REAL_SHARE = float(os.environ.get("DIALOG_REAL_SHARE", "0.5")) if DIALOG_REAL else 0.0
 NOISE_PROB, NOISE_SNR, ENROLL_SNR_MIN = 0.35, (3.0, 15.0), 6.0
 NOISE = ("meeting_room_noise", "v2-20261014", "train")  # the recipe's interference source
 
@@ -202,13 +206,25 @@ class Dialogues(torch.utils.data.IterableDataset):
     """Plain-ASR turn-taking dialogues from the simulator's train pools (POOLS, the union pool "mixed"): S1 talks alone
     for DIALOG_OPENING s (whole utterances), then the 1-2 others and S1 take turns of 1-2 utterances, never the same
     speaker twice in a row, until DIALOG_SECONDS; each utterance RMS-normalized at its speaker's level. Answer: every
-    utterance's text in time order. Yields (encoding, (opening seconds, speakers))."""
+    utterance's text in time order. With DIALOG_REAL, a share of the items is a real conversation clip instead (whole
+    turns, its own level). Yields (encoding, (opening seconds, speakers, real))."""
 
     def __iter__(self):
-        import io
         info = torch.utils.data.get_worker_info(); rng = random.Random(f"dialog-{tag}-r{rank}-w{info.id if info else 0}")
         spk = pools["mixed"]["speakers"]; names = sorted(spk)
+        real = [json.loads(l) for l in open(DIALOG_REAL)] if DIALOG_REAL else []
         while True:
+            if real and rng.random() < DIALOG_REAL_SHARE:
+                r = real[rng.randrange(len(real))]
+                a = read_span(r["path"], r["start"], r["duration"]).astype(np.float32); lvl = rms(a)
+                if lvl < 1e-4 or not r["text"].strip():
+                    continue
+                a *= 0.05 * 10 ** (rng.uniform(*DIALOG_LEVEL_DB) / 20) / lvl
+                peak = np.abs(a).max()
+                if peak > 0.99: a *= 0.99 / peak
+                # spacing rule 5 as the simulator pools (the list keeps a space after full-width marks in 14% of clips)
+                yield self.encode(a, tse_data.final_text(r["text"])), (float(r["opening_s"]), int(r["speakers"]), True)
+                continue
             who = rng.sample(names, 3 if rng.random() < DIALOG_THREE_SPEAKERS else 2)
             total, opening = rng.uniform(*DIALOG_SECONDS), rng.uniform(*DIALOG_OPENING)
             level = {x: 0.05 * 10 ** (rng.uniform(*DIALOG_LEVEL_DB) / 20) for x in who}
@@ -231,13 +247,17 @@ class Dialogues(torch.utils.data.IterableDataset):
             a += np.random.default_rng(rng.randrange(2 ** 32)).standard_normal(len(a)).astype(np.float32) * (0.05 * 10 ** (DIALOG_FLOOR_DB / 20))
             peak = np.abs(a).max()
             if peak > 0.99: a *= 0.99 / peak
-            buf = io.BytesIO(); tse_data.sf.write(buf, a, 16000, format="WAV", subtype="FLOAT")
-            content = "language Chinese<asr_text>" + "".join(texts)
-            enc = template.encode({"messages": [{"role": "system", "content": ""}, {"role": "user", "content": "<audio>"},
-                                                {"role": "assistant", "content": content}], "audios": [buf.getvalue()]})
+            content = "".join(texts); enc = self.encode(a, content)
             if os.environ.get("SMOKE") and rank == 0 and (info is None or info.id == 0) and not getattr(self, "_shown", False):
                 self._shown = True; print(f"dialog sample: {len(a) / 16000:.1f}s opening {opened:.1f}s speakers {len(who)}: {content[:200]}", flush=True)
-            yield enc, (opened, len(who))
+            yield enc, (opened, len(who), False)
+
+    @staticmethod
+    def encode(a, text):
+        import io
+        buf = io.BytesIO(); tse_data.sf.write(buf, a, 16000, format="WAV", subtype="FLOAT")
+        return template.encode({"messages": [{"role": "system", "content": ""}, {"role": "user", "content": "<audio>"},
+                                             {"role": "assistant", "content": "language Chinese<asr_text>" + text}], "audios": [buf.getvalue()]})
 
 
 def collate(items):
@@ -454,7 +474,8 @@ if rank == 0:
                              **({"dialog_loss": "token KL(11.17 || student), one more batch per step, weight kl_weight",
                                  "dialog_seconds": DIALOG_SECONDS, "dialog_opening": DIALOG_OPENING, "dialog_gap": DIALOG_GAP,
                                  "dialog_three_speakers": DIALOG_THREE_SPEAKERS, "dialog_level_db": DIALOG_LEVEL_DB,
-                                 "dialog_floor_db": DIALOG_FLOOR_DB, "dialog_batch": DIALOG_BATCH} if DIALOG_KL else {}),
+                                 "dialog_floor_db": DIALOG_FLOOR_DB, "dialog_batch": DIALOG_BATCH, "dialog_real": DIALOG_REAL,
+                                 "dialog_real_share": DIALOG_REAL_SHARE} if DIALOG_KL else {}),
                              **({"meeting_plan": MEETING_PLAN, "meeting_loss": "target-text CE, weight 1", "meeting_weights": M_WEIGHTS,
                                  "meeting_windows": {c: len(meetings.windows[c]) for c in meetings.corpora},
                                  "meeting_neg_prob": NEG_PROB, "meeting_sim_temp": SIM_TEMP, "meeting_near_prob": NEAR_PROB,
@@ -467,7 +488,7 @@ model.train(); teacher_tower.eval(); t0 = time.time(); it = iter(loader); rit = 
 ait = replay_batches(asr_set, asr_sampler, int(os.environ.get("ASR_REPLAY_WORKERS", "4"))) if asr_set else None
 dit = iter(torch.utils.data.DataLoader(Dialogues(), batch_size=DIALOG_BATCH, num_workers=2, collate_fn=collate, prefetch_factor=2,
                                        persistent_workers=True)) if DIALOG_KL else None
-d_facts = []  # (opening seconds, speakers) of the dialogues since the last log, this rank
+d_facts = []  # (opening seconds, speakers, real) of the dialogues since the last log, this rank
 SIM_FAMS = ("present", "swap") + NEG_FAMILIES
 s_facts = []  # (family, hard cosine or nan) of the simulated samples since the last log, this rank
 task_sum = torch.zeros(len(TASKS), device=dev); task_n = torch.zeros(len(TASKS), device=dev)
@@ -545,12 +566,12 @@ for step in range(1, steps + 1):
         if ait is not None:
             mlog["train/replay_kl_asr_stream"] = kl_a.item()
         if dit is not None:  # what the dialogue stream sent since the last log, over all ranks
-            f = torch.tensor([sum(o >= 10 for o, _ in d_facts), sum(o for o, _ in d_facts), sum(k == 3 for _, k in d_facts), len(d_facts)],
-                             device=dev, dtype=torch.float64)
+            f = torch.tensor([sum(o >= 10 for o, _, _ in d_facts), sum(o for o, _, _ in d_facts), sum(k >= 3 for _, k, _ in d_facts),
+                              sum(r for _, _, r in d_facts), len(d_facts)], device=dev, dtype=torch.float64)
             if ddp: dist.all_reduce(f)
-            f = (f[:3] / f[3].clamp_min(1)).tolist(); d_facts.clear()
+            f = (f[:4] / f[4].clamp_min(1)).tolist(); d_facts.clear()
             mlog.update({"train/replay_kl_dialog": kl_d.item(), "train/dialog_opening_ge10_frac": f[0], "train/dialog_opening_mean_s": f[1],
-                         "train/dialog_three_speaker_frac": f[2]})
+                         "train/dialog_three_speaker_frac": f[2], "train/dialog_real_frac": f[3]})
             if rank == 0 and (step % 200 == 0 or os.environ.get("SMOKE")):
                 print("dialog stream", {k.split("/")[1]: round(v, 3) for k, v in mlog.items() if "dialog" in k}, flush=True)
         if rank == 0:

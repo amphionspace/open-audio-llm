@@ -13,7 +13,7 @@ E=/workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119
 D=/workspace/data/ts-overlap-20261119; R=$D/task31-stage1/runtime; O=$D/task31-stage1/smoke; mkdir -p $O/logs
 export POOLS=train_final4 REPLAY_CONFIG=$E/configs/train-data-encreplay-t31.yaml MEETING_PLAN=$D/task31-meeting-plan-first/plan HEAD_LAYERS=5,11
 export SIM_NEG=0.15 SPK_EMB=$D/task29-simneg-asranchor/speaker-embeddings.npz ASR_REPLAY_CONFIG=$E/configs/train-data-asrreplay-t31.yaml ASR_REPLAY_WORKERS=4
-export FIRST_SHARE=0.8 DIALOG_KL=1
+export FIRST_SHARE=0.8 DIALOG_KL=1 DIALOG_REAL=$D/task31-dialog-real/dialog-real.jsonl
 export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 AUDIO_DATA_ROOTS_FILE=/workspace/data/registry/roots.json HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
 export SMOKE=1 WANDB_MODE=offline WANDB_DIR=$O PYTHONPATH=$E/shared/code-v4/src:$E/shared/code-v4/audio-data-contract-src
 echo "start $(hostname -I) gpu $G $(date -u +%FT%TZ)" > $O/logs/node.txt

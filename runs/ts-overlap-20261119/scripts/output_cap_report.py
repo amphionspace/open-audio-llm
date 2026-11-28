@@ -2,7 +2,9 @@
 id in the model's uncapped gate run (pack-mtp) and report
 - runaways: rows that hit the client limit (512) uncapped, and where the capped run stopped them (completion tokens
   next to the cap 48 + 20 x seconds, seconds = the sample's duration);
-- normal outputs cut: rows that stopped by themselves uncapped but end on the length limit capped (must be 0);
+- normal outputs the cap would cut: rows that stopped by themselves uncapped with more tokens than the cap (must be 0);
+- new runaways: rows that stopped by themselves uncapped but run to a length limit capped (a loop the rerun's BF16
+  batch-order noise started; shown with their text, the cap or the client limit stops them);
 - identical outputs among the rows that stopped by themselves both times (batch-order noise of BF16 serving, the same
   order as a rerun without the cap);
 - per set: errors uncapped vs capped, recomputed with the run's scoring module (shared amphion-eval env, v3).
@@ -37,10 +39,13 @@ for arg in sys.argv[1:]:
         cap = BASE + PER_SEC * a[i]["duration"]
         print(f"  {a[i]['source'].split('/')[0]:42s} {a[i]['duration']:6.1f}s cap {cap:6.0f}  capped: {b[i]['finish_reason']:6s} "
               f"{b[i]['completion_tokens']:4d} tokens  errors {errors(a[i])[0]} -> {errors(b[i])[0]}")
-    cut = [i for i in ids if a[i]["finish_reason"] == "stop" and b[i]["finish_reason"] == "length"]
-    print(f"normal outputs cut by the cap: {len(cut)}")
-    for i in cut[:20]:
-        print(f"  {i} {a[i]['duration']:.1f}s uncapped {a[i]['completion_tokens']} tokens -> capped {b[i]['completion_tokens']}: {b[i]['raw_text'][:80]!r}")
+    longer = [i for i in ids if a[i]["finish_reason"] == "stop" and a[i]["completion_tokens"] > BASE + PER_SEC * a[i]["duration"]]
+    print(f"normal outputs longer than the cap (would be cut): {len(longer)}")
+    new = [i for i in ids if a[i]["finish_reason"] == "stop" and b[i]["finish_reason"] == "length"]
+    print(f"new runaways in the capped run: {len(new)}")
+    for i in new[:20]:
+        print(f"  {i} {a[i]['duration']:.1f}s uncapped {a[i]['completion_tokens']} tokens -> capped {b[i]['completion_tokens']} "
+              f"(cap {BASE + PER_SEC * a[i]['duration']:.0f}): {b[i]['raw_text'][:80]!r}")
     both = [i for i in ids if a[i]["finish_reason"] == b[i]["finish_reason"] == "stop"]
     same = sum(a[i]["raw_text"] == b[i]["raw_text"] for i in both)
     print(f"identical outputs where both stopped by themselves: {same}/{len(both)} ({100 * same / max(1, len(both)):.2f}%)")
