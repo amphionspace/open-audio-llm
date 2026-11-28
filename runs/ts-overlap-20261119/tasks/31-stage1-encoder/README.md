@@ -128,6 +128,24 @@
   - 结论：上限没有截到任何正常输出，失控的大多数在上限处停下。中文普通识别的收益不大（11.17 上 TALCS −0.24），符合之前"这是部署侧的稳健性修补，不是中文问题的修法"的判断。
   - 0.32 运行时的 `InputProcessor.process_inputs` 与 `MultiModalFeatureSpec.mm_position` 结构相同，`output_cap.py` 可以原样用，还没实测。
 
+- 2026-11-28 19:39–19:42 UTC：两个回放配置的数据预检通过（`task31-stage1/preflight/data-preflight-{encreplay,asrreplay}.json`，16 卡、真实采样器、解码时长极值都查过）。
+- 2026-11-28 19:4x UTC：amphiondata-58 交付真实对话清单，199,602 段、2,369 小时（WenetSpeech 99,834 段，Emilia2 99,768 段；10–25 秒档 139,750，3–10 秒档 59,852）。
+  - 核对：`SHA256SUMS` 通过；抽 12 段按偏移读取，采样率都是 16k，长度与清单一致，opus 每段约 0.09 秒。
+  - 13.9% 的文本在全角标点后多一个空格，训练时按规则 5 去掉，与仿真池相同（`tse_data.final_text`）。
+- 2026-11-28 19:42–19:53 UTC：**单卡冒烟 100 步通过**（[job_t31_smoke.sh](../../scripts/job_t31_smoke.sh)，全部流打开，W&B 关闭），rc=0，检查点能存下。
+  - 第 1 步三路 KL 都是 0，说明老师确实是 11.17。
+  - 实际比例（每 20 步一次，共 5 次）：
+    - 会议流：按部署规则取注册 74–79%（0.8 × 可用率），负样本 29–34%；
+    - 仿真流：与任务 29 相同；
+    - 对话流：真实对话 43–55%，开头独白 ≥ 10 秒 65–85%，平均独白 13.8–15.7 秒。
+  - 拼接对话的样例：47.4 秒，第一人独白 26.6 秒，文本按顺序拼接。
+  - 显存峰值 28 GB；单卡每步约 2.1–2.6 秒，GPU 与一个 vLLM 服务共用。
+  - 梯度范数（裁剪前）最高 135，任务 29 冒烟时最高 84，量级相同；正式训练盯着 `train/grad_norm`。
+- 2026-11-28 19:54 UTC：提交 ACP 2 节点作业 `pt-3vgbtyn4`（`AmphionASR-ts-overlap-t31-stage1-dialog-v4text-firstenroll08-dialogkl-real50-30k`，[job_t31_submit.sh](../../scripts/job_t31_submit.sh)），输出 `/workspace/data/ts-overlap-20261119/task31-stage1/dialog`。
+  - 在排队，要等数据线的清洗节点 22:20 和 23:05 UTC 释放。
+  - 提交前已通知其他会话：榜单线近期不加节点；数据线清洗完不再用 ACP。
+  - 对照组 `nodialog` 暂不提交，等有空闲节点再说。
+
 ## 证据
 
 - 运行时：`/workspace/data/ts-overlap-20261119/task31-stage1/runtime/`（`SHA256SUMS`）
