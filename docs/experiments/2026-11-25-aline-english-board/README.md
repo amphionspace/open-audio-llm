@@ -632,7 +632,8 @@ GRPO v27 配方加英文块（AMI 近讲、GigaSpeech、SPGISpeech 2.0，占回�
 - **英文没有任何保持项。**保持项 KL 只作用在西语普通识别上（见 v99t 一节的更正），英文来源全是 CE。GigaSpeech 多出的删除来自 SPGISpeech 1.0 伪标注的写法外溢，没有东西把它拉回 mix025。
 - **Earnings22 的整句漏识，是换人后不再转写。**
   - 逐 chunk 对比 mix025，v99w 有 7 处连续 4 词以上的漏转，其中 6 处是 chunk 的后半段：前一个人说完，接下来的人整段没出字。例如分析师提问之后接线员的 “thank you as a reminder to ask a question…”，主持人的收尾 “yeah thanks a lot guys for attending our conference call…”。
-  - 交付线在中文多人对话上看到的“不给注册音频时，非首位说话人整段漏掉”是同一个现象。
+  - 漏转之前，前一个人大多已经说了很久：5 处在 chunk 内已说约 13–22 秒，其中 4 处是从上一个 chunk 延续过来的。剩下 1 处约 5 秒，但说话的是接线员，上一个 chunk 结尾也是他。时长按 chunk 时长乘以词数比例估算；没有说话人标注，没算基数。
+  - 交付线在中文多人对话上看到的“不给注册音频时，非首位说话人整段漏掉”是同一个现象。他们发现多丢的轮次集中在第一人先独白 ≥ 10 秒的对话里，与这里一致。
   - TS 训练样本都带独立的注册音频（抽查 emilia2_dialog turn-taking 的记录），数据格式没错。问题是模型还没学会按“有没有给注册音频”决定转谁。
   - 诊断脚本 `scratch/acp-dev/e22_chunkdrops.py`。
 
