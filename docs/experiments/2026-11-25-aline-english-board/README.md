@@ -80,6 +80,8 @@ Musci 的改动很小：语言模型部分 |Musci − 底座| = 1.19，只有 |1
 
 榜单英文 7 集（同口径本地镜像，错误率 %）：
 
+> 本地镜像已登记进共享注册表：`open_asr_leaderboard@v1-20261124`（测试集）和 `@hf-snapshots-20261124`（原始快照），见 audio-data-contract PR #298（11-28 合并，main ce72271）。条目和 PR 提交 723a3c8 逐字节相同。根目录别名 `open_asr_leaderboard` → `/workspace/data/datasets/open_asr_leaderboard`。本文所有榜单分数都由 `eval-sets/open-asr-leaderboard-v1-20261124.yaml` 算出，登记前后用的是同一份数据。
+
 | 数据集 | 11.17 | α = 1 | α = 2 | α = 3 | Musci（榜单） |
 | --- | --- | --- | --- | --- | --- |
 | AMI | 8.49 | 7.80 | 7.38 | 7.41 | 6.53 |
