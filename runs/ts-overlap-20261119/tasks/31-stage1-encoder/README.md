@@ -88,14 +88,15 @@
   | 客户 TS 字错率 / 误报 / 漏识 | 不差于 11.17 | 18.75 / 0 / 1 |
   | 会议误报 AISHELL-4 / AliMeeting / RAMC | ≤ 2.57 / 4.19 / 7.42 | 3.80 / 7.13 / 6.92 |
   | 会议漏识 AISHELL-4 / AliMeeting / RAMC | ≤ 10.10 / 7.34 / 4.36 | 5.74 / 5.21 / 3.96 |
-  | scene-asr 其他说话人丢掉的轮次（新增） | ≤ 11.17 × 1.10 | 待重跑 |
+  | scene-asr 其他说话人丢掉的轮次（新增） | ≤ 154（140 × 1.10） | 140 |
   | 西语普通识别 WER（新增，3 个测试集合并） | ≤ 5.36（5.258 × 1.02） | 5.26 |
   | 西语 TS 字错率 / 误报（新增） | ≤ 27.85 / ≤ 211（27.30 / 207 × 1.02） | 27.30 / 207 |
   | 语种标签（新增）：中文（不含 TALCS）、英文、西语普通识别里标成本语种的比例 | ≥ 98.97 / 98.47 / 98.83 | 99.97 / 99.47 / 99.83 |
 
-  - 基线记录（`/workspace/data/ae-runs/whitebox-merge-v18a-es116inc/runs/`，第 6 版打分，pack-mtp-cap，全部没有复用）：v12 `run-20261128T184947Z-f069bc7d`，英文 TS `190203Z-230c2cf2`，客户 TS `191231Z-164814cf`，普通识别 `184945Z-da779d94`，西语普通识别 `191341Z-42ceeab6`，西语 TS `193034Z-37ed636a`；会议 a4ramc `191447Z-e116683c`、alibase `194040Z-5e3307a1`、alinear `191547Z-543f1fa1`、alisnr `192921Z-b63a0d30`。
+  - 基线记录（`/workspace/data/ae-runs/whitebox-merge-v18a-es116inc/runs/`，第 6 版打分，pack-mtp-cap，全部没有复用）：v12 `run-20261128T184947Z-f069bc7d`，英文 TS `190203Z-230c2cf2`，客户 TS `191231Z-164814cf`，普通识别 `184945Z-da779d94`，西语普通识别 `191341Z-42ceeab6`，西语 TS `193034Z-37ed636a`；会议 a4ramc `191447Z-e116683c`、alibase `194040Z-5e3307a1`、alinear `191547Z-543f1fa1`、alisnr `192921Z-b63a0d30`；scene-asr `231208Z-59731251`（23:12 重跑，见进展）。
   - 计算：v12、英文 TS、普通识别、西语用 [summary_compare.py](../../scripts/summary_compare.py) 的口径（中文 = `asr/Chinese` 行，含 TALCS；英文 = `asr/English` 行）；会议用 [meeting_fa_report.py](../../scripts/meeting_fa_report.py)（meeting-v5 记录，`task31-stage1/report/meeting-r1117v6.txt`）；语种标签用 [lang_tag_report.py](../../scripts/lang_tag_report.py)（`task31-stage1/report/lang-tags-r1117v6.txt`），分母是参考文本有语音、输出带标签的条目，空输出算漏识，不算标签。
   - 与任务 29 第 3 版的 11.17 数字相比：v12 字错率 12.80 → 12.76、中文 4.39 → 4.34（第 6 版归一化和限长都有影响；限长核对里 TALCS 单项降 0.24）；误报、漏识、英文基本不变（英文 TS 误报 655 → 657，AliMeeting 误报 7.23 → 7.13，是同栈重跑的批处理波动）。门槛按同一规则从第 6 版数值重算。
+  - scene-asr 用任务 29 的口径（[sceneasr_drop_pairs.py](../../scripts/sceneasr_drop_pairs.py)，一轮匹配上不到 30% 算丢，`task31-stage1/report/sceneasr-drops-r1117v6.txt`）。11.17 旧栈那次是 147，新栈 140，逐条配对差 7 [2, 14]，即重跑本身约 5% 的波动，10% 的余量是它的两倍。任务 29 第 3 万步是 195，超这条线。
   - 任务 29 第 3 万步的语种标签与 11.17 几乎相同（中文 99.97 / 英文 99.48 / 西语 99.83），印证"只训编码器不动标签"。它在西语上第一次测：普通识别 5.28（11.17 5.26），西语 TS 字错率 25.27、误报 159、漏识 198（11.17 27.30 / 207 / 268），TS 变好、普通识别持平。
 
   - 新增的三项：scene-asr 是任务 29 发现的回退；西语和语种标签是阿拉伯语那次得出的规则：每一轮都守住已有语种（[任务 30](../30-arabic-baseline/README.md#语种判错是哪一步训练造成的)）。阶段 1 只训编码器，语种标签在 LLM 里，预期不变，但要实测。
@@ -155,7 +156,7 @@
 - 2026-11-28 23:08 UTC：**scene-asr 那一组卡了 3.5 小时，已修复并重跑**。
   - 原因：它紧接在同一组 GPU 上的 core 组之后启动。core 组的 ASR 服务进程还在释放 GPU 6 的显存，新服务做显存估计时 vLLM 断言失败退出（"Initial free memory 47.7 GiB, current free memory 73.26 GiB"）。
   - 卡住而不是报错，是 [eval_lanes.sh](../../scripts/eval_lanes.sh) 的存活检查写成了 `kill -0 $a $b`：两个进程里只要有一个活着就返回成功，TS 服务还在，于是一直等 ASR 服务就绪。
-  - 修复：两个服务分别检查；收尾时等整个进程组退出再返回，下一组才在空出来的 GPU 上启动。用修过的脚本在 GPU 6–7 上单独重跑 scene-asr。
+  - 修复：两个服务分别检查；收尾时等整个进程组退出再返回，下一组才在空出来的 GPU 上启动。用修过的脚本在 GPU 6–7 上单独重跑 scene-asr，23:15 rc=0。
 
 ## 证据
 
