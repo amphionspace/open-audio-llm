@@ -37,13 +37,16 @@ export no_proxy=localhost,127.0.0.1 NO_PROXY=localhost,127.0.0.1
 lane() { local ga=$1 gt=$2 pa=$3 pt=$4; shift 4
   CUDA_VISIBLE_DEVICES=$ga MODEL=$M PYTHON=$PY PORT=$pa NAME=$T-asr-$pa GPU_UTIL=0.5 AMPHION_MTP_TOKENS=0 setsid bash $P/serve.sh asr --max-num-seqs 48 > $L/serve-asr-$pa.log 2>&1 & local a=$!
   CUDA_VISIBLE_DEVICES=$gt MODEL=$M PYTHON=$PY PORT=$pt NAME=$T-tsasr-$pt GPU_UTIL=0.5 AMPHION_MTP_TOKENS=0 setsid bash $P/serve.sh tsasr --max-num-seqs 48 > $L/serve-tsasr-$pt.log 2>&1 & local b=$!
-  for p in $pa $pt; do until curl -s -m 5 http://127.0.0.1:$p/v1/models >/dev/null; do kill -0 $a $b 2>/dev/null || { echo "server died ($pa/$pt)"; kill -TERM -$a -$b 2>/dev/null; return 1; }; sleep 15; done; done
+  # each server on its own: `kill -0 $a $b` succeeds while either one lives, so a dead server left the lane waiting
+  for p in $pa $pt; do until curl -s -m 5 http://127.0.0.1:$p/v1/models >/dev/null; do kill -0 $a 2>/dev/null && kill -0 $b 2>/dev/null || { echo "server died ($pa/$pt)"; kill -TERM -$a -$b 2>/dev/null; return 1; }; sleep 15; done; done
   echo "servers $pa/$pt ready $(date -u +%FT%TZ)"
   local r=0
   for x in "$@"; do local src=${x%%/*} s=${x##*/}; mk $src $s $pa $pt || { r=1; continue; }
     env -u PYTHONPATH ${AE_ENV:-$ENVS/amphion-eval}/bin/ae open-audio-llm after-training --handoff $O/handoff.json --config $O/after-training-$s.yaml > $L/eval-$s.log 2>&1
     e=$?; echo "$T $s exit=$e $(date -u +%FT%TZ)"; [ $e = 0 ] || r=1; done
-  kill -TERM -$a -$b; wait $a $b 2>/dev/null; return $r; }
+  # wait for the whole process groups (the EngineCore outlives the API server): a lane started next on these GPUs
+  # otherwise profiles memory while it is being freed and vLLM aborts ("Initial free memory ... current free memory")
+  kill -TERM -$a -$b; wait $a $b 2>/dev/null; while pgrep -g $a >/dev/null || pgrep -g $b >/dev/null; do sleep 5; done; return $r; }
 source /workspace/workspace/mingdong/.config/open-audio-llm/wandb-cluster.sh >/dev/null 2>&1
 export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 PYTHONUNBUFFERED=1 AMPHION_EVAL_HOME=/workspace/data/ae-state
 # W&B goes through a dev-machine forwarder that only admits listed node IPs; WB_PROXY picks which one.
