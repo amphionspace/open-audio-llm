@@ -3,9 +3,13 @@
 # 1. export step 30k (audio tower only over 11.17, export_e2e_ckpt.py) and put it in the ae cache as ts-overlap-t31-dialog-s30000;
 # 2. build the stage-2 start dir base-t31-dialog-s30000 = a copy of that entry + mtp -> the 11.17 package's mtp/ (cmp-checked;
 #    train-t32-stage2.yaml points init_model and export_base at it);
-# 3. submit stage 2 (configs/train-t32-stage2.yaml, 2 nodes) and admit its pods on the W&B forwarder (job_t32_admit.sh);
-# 4. submit the step-30k gate (job_t31_gate_submit.sh, 1 node; it queues until a node is free).
+# 3. start the step-30k gate on dev-machine GPUs 0-5 (dev_t31_gate.sh, background);
+# 4. submit stage 2 (configs/train-t32-stage2.yaml, 2 nodes) and admit its pods on the W&B forwarder (job_t32_admit.sh);
+# 5. submit S2-noctx (configs/train-t32-stage2-noctx.yaml, 1 node: the node d9 frees at 21:45Z) and admit it. The two
+#    admits run one after the other: each restarts the forwarder with the allow list it read, so in parallel one could
+#    drop the other's IPs.
 # Stage 2 starts before the gate result: the nodes would sit idle for the gate's ~1.5 h otherwise; a failed gate stops it.
+# The gate runs on the dev machine so that the 5th ACP node can take S2-noctx (11-29 "没有用上所有节点").
 # usage (dev machine, background): launch_t32_after_t31.sh
 set -eu; umask 002
 E=/workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119; D=/workspace/data/ts-overlap-20261119
@@ -26,11 +30,15 @@ mkdir -p $B; cp -p $M/* $B/; chmod u+w $B/*; ln -sfn $MTP $B/mtp
 cmp $M/model.safetensors $B/model.safetensors
 echo "copied from $M (ae cache $NAME) + mtp -> $MTP $(date -u +%FT%TZ)" > $B/SOURCE.txt
 log "start dir $B"
+bash $E/scripts/dev_t31_gate.sh $NAME dialog-s30000 &
+log "gate started on dev GPUs 0-5"
 cd /workspace/workspace/mingdong/repo/oal-clean-teacher
-PYTHONPATH=$E/shared/code-v5/src timeout 400 $PY -m open_audio_llm.cli train --config $E/configs/train-t32-stage2.yaml 2>&1 \
-  | grep -v -i "secret\|access_key" | tail -2
-A=$(ls -d $E/tasks/32-stage2-llm-arabic/attempts/[0-9]* | tail -1)
-grep -q '"execution": "submitted"' $A/status.json || { log "stage 2 not submitted ($A)"; exit 1; }
-bash $E/scripts/job_t32_admit.sh $A &
-bash $E/scripts/job_t31_gate_submit.sh $NAME dialog-s30000
-wait; log "hand-off done ($A)"
+submit() {  # CONFIG ATTEMPTS_DIR: launcher submit, then admit the pods (blocks until they run)
+  PYTHONPATH=$E/shared/code-v5/src timeout 400 $PY -m open_audio_llm.cli train --config $1 2>&1 \
+    | grep -v -i "secret\|access_key" | tail -2
+  local a=$(ls -d $2/[0-9]* | tail -1)
+  grep -q '"execution": "submitted"' $a/status.json || { log "not submitted ($a)"; return 1; }
+  bash $E/scripts/job_t32_admit.sh $a; log "admitted $a"; }
+submit $E/configs/train-t32-stage2.yaml $E/tasks/32-stage2-llm-arabic/attempts || exit 1
+submit $E/configs/train-t32-stage2-noctx.yaml $E/tasks/32-stage2-llm-arabic/attempts-noctx
+wait; log "hand-off done"

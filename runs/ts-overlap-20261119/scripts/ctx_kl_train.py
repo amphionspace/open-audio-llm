@@ -4,7 +4,9 @@ Copy for oal-clean-teacher runs/ts-overlap-20261119 tasks/32 (stage 2) of oal-ct
 44c80e0 (sha256 333d41126cda9f43...), with one change: an optional parameters.steps sets the step count directly
 instead of views x the CE batches of one epoch per rank (a 10,000-hour Arabic CE stream makes the views rule
 meaningless). Without parameters.steps the views rule applies unchanged. The loss is unchanged. Also: the exported
-model.safetensors is made world-readable (save_file writes it 0600, unreadable off ACP when the job runs as root).
+model.safetensors is made world-readable (save_file writes it 0600, unreadable off ACP when the job runs as root); and an
+optional parameters.grad_accum (default 1, the old loop exactly): each step takes that many CE + replay micro-batches per
+rank, each loss divided by it, so 1 node x 8 GPUs x 2 gives the global batch of 2 nodes x 8 GPUs x 1 (tasks/32 S2-noctx).
 
 The cause it answers (runs/zh-ctx-grpo-k-20261122 README "TS 回退的来源"): SFT continued on a GRPO model with CE on the
 recipe's labels pulls the model back toward its SFT state and undoes GRPO's TS calibration (the spelling-think control,
@@ -161,7 +163,9 @@ def main():
         dc_sampler = CatalogBatchSampler(dc_set, batch_size=1, rank=rank, world_size=world, shuffle=True)
     per_epoch = torch.tensor([len(ce_sampler)], device=dev)
     dist.all_reduce(per_epoch, op=dist.ReduceOp.MIN)
-    steps = int(P["steps"]) if P.get("steps") is not None else math.ceil(P["views"] * int(per_epoch))
+    accum = int(P.get("grad_accum", 1))
+    assert accum >= 1 and not (accum > 1 and decision_n), "grad_accum > 1 is not wired into the decision stream"
+    steps = int(P["steps"]) if P.get("steps") is not None else math.ceil(P["views"] * int(per_epoch) / accum)
     warmup = max(1, round(P["warmup_ratio"] * steps))
     saves = sorted({max(1, round(f * steps)) for f in P["save_fractions"]})
 
@@ -258,7 +262,7 @@ def main():
 
     if rank == 0:
         print(f"{sum(p.numel() for p in params) / 1e6:.1f}M trainable in {len(params)} tensors; CE records {len(ce_set)}, "
-              f"replay records {len(rp_set)}; {int(per_epoch)} CE batches per rank per epoch, {steps} steps "
+              f"replay records {len(rp_set)}; {int(per_epoch)} CE batches per rank per epoch, {steps} steps x grad_accum {accum} "
               f"({'parameters.steps' if P.get('steps') is not None else str(P['views']) + ' views'}), "
               f"warmup {warmup}, saves at {saves}", flush=True)
     model.train()
@@ -280,17 +284,24 @@ def main():
         lr = lr_at(step)
         for group in opt.param_groups:
             group["lr"] = lr
-        cb = to_dev(next(ce_it))
-        if text_only:
-            cb["labels"] = drop_prefix(cb["labels"])
-        with torch.autocast("cuda", dtype=torch.bfloat16):
-            ce = model(**{k: v for k, v in cb.items() if k not in DROP}, use_cache=False).loss
-        ce.backward()
-        rb = to_dev(next(rp_it))
-        tasks = rb["catalog_task"]
-        with torch.autocast("cuda", dtype=torch.bfloat16):
-            kl, dec, per, per_dec = replay_kl(rb)
-            (P["kl_weight"] * (kl + replay_decision_weight * dec)).backward()
+        for _ in range(accum):  # accum = 1: one pass, the division by 1 is exact (same gradients as before)
+            cb = to_dev(next(ce_it))
+            if text_only:
+                cb["labels"] = drop_prefix(cb["labels"])
+            with torch.autocast("cuda", dtype=torch.bfloat16):
+                ce = model(**{k: v for k, v in cb.items() if k not in DROP}, use_cache=False).loss
+            (ce / accum).backward()
+            rb = to_dev(next(rp_it))
+            tasks = rb["catalog_task"]
+            with torch.autocast("cuda", dtype=torch.bfloat16):
+                kl, dec, per, per_dec = replay_kl(rb)
+                (P["kl_weight"] * (kl + replay_decision_weight * dec) / accum).backward()
+            # per micro-batch / accum, so acc[2] still counts steps and the logged means are over all micro-batches
+            acc += torch.stack([ce.detach().float(), kl.detach().float(), torch.ones((), device=dev),
+                                dec.detach().float()]) / accum
+            task_sum.index_add_(0, tasks, per)
+            task_dec.index_add_(0, tasks, per_dec)
+            task_n.index_add_(0, tasks, torch.ones_like(per))
         if decision_n:
             kept = []
             while len(kept) < decision_n:
@@ -308,10 +319,6 @@ def main():
         grad_norm = torch.nn.utils.clip_grad_norm_(params, P["max_grad_norm"])
         opt.step()
         opt.zero_grad(set_to_none=True)
-        acc += torch.stack([ce.detach().float(), kl.detach().float(), torch.ones((), device=dev), dec.detach().float()])
-        task_sum.index_add_(0, tasks, per)
-        task_dec.index_add_(0, tasks, per_dec)
-        task_n.index_add_(0, tasks, torch.ones_like(per))
         if step % P["log_every"] == 0 or step == steps or step <= 3:
             stats = torch.cat([acc, task_sum, task_dec, task_n, dcb_sum, dcb_n])
             dist.all_reduce(stats)

@@ -30,6 +30,7 @@ DATA_ROOT = Path("/workspace/data")  # roots.json aidc_data
 SRC = E / "configs/train-data-encreplay-t31.yaml"
 ASR_REPLAY = E / "configs/train-data-asrreplay-t31.yaml"
 CE_OUT = E / "configs/t32-ce-data.yaml"
+CE_NOCTX_OUT = E / "configs/t32-ce-data-noctx.yaml"  # S2-noctx (ctx spec section 3)
 REPLAY_OUT = E / "configs/t32-replay-data.yaml"
 FORMAL_OUT = E / "configs/train-data-t32-stage2.yaml"  # superseded
 RECORDS = E / "configs/records"
@@ -281,6 +282,23 @@ def main():
 #   batching of the ctx run's CE stream (configs/ce-data-real.yaml).
 """ + yaml.safe_dump(ce, sort_keys=False, allow_unicode=True, width=160))
     print("wrote", CE_OUT, len(ce["train"]), "sources")
+
+    # ---- CE stream of S2-noctx (ctx spec section 3: same config without the 5 ctx sources, same seed and steps):
+    # the same epoch, all of it Arabic, from the same unrounded block weights.
+    ar_n = arabic(entries, es, w_es, 1.0, lists)
+    for s, w in zip(ar_n, integer_weights([s["weight"] for s in ar_n], epoch)):
+        s["weight"] = w
+        s.pop("replay_kl")
+    noctx = copy.deepcopy(ce)
+    noctx["train"] = ar_n
+    assert sum(s["weight"] for s in noctx["train"]) == epoch
+    CE_NOCTX_OUT.write_text(f"""\
+# tasks/32 S2-noctx (ctx stage-2 spec section 3, oal-ctx-grpo 1299ff9), CE stream of scripts/ctx_kl_train.py; written by
+# scripts/make_t32_configs.py. = configs/t32-ce-data.yaml without the 5 context-correction lists: the same {epoch} CE
+# samples ({RANKS} x {steps} steps), all Arabic, split by the same unrounded Spanish-block weights (largest remainder),
+# so each Arabic quota is that of t32-ce-data.yaml x {epoch}/{ar_samples}. Every other section as t32-ce-data.yaml.
+""" + yaml.safe_dump(noctx, sort_keys=False, allow_unicode=True, width=160))
+    print("wrote", CE_NOCTX_OUT, len(noctx["train"]), "sources")
 
     # ---- replay stream (current design)
     asr = yaml.safe_load(ASR_REPLAY.read_text())

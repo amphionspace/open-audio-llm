@@ -165,6 +165,7 @@ CE 流的来源（版本都已按 catalog 的 `superseded_by` 走到底）。“
     - 0.1 左右大致相当于正确标签的概率从 0.999 降到 0.9：最高分还是对的，但这是任务 30 那种语种回退的早期信号。
   - 停下后先用回放 KL 按任务分的日志和输出定位，不调参重跑。
   - G1、G2 要 S2-noctx：同配置去掉纠偏 5 个来源、同种子、同步数。CE 流去掉 6,225 条后，阿语按同样的块比例补满 164,640。节点不够时按规格退一步，G1、G2 对阶段 1 比。
+  - S2-noctx 和 S2 同时跑（11-29 20Z 定，见“待定”9）。G1 不成立时，本轮阶段 2 的产出就是它。第 3 万步守门也在阶段 1 的 ctx-v2 上打分，作为退一步时的参照。
 - **并列报告，不设门槛**：阿语 TS（ts-asr-benchmark-ar v1 / v2、跨语注册、热词、babble），对任务 30 的 11.17 基线；Casablanca 8 种方言；阿语输出里阿拉伯文的比例；回放 KL 按任务分（`replay-kl-by-task.jsonl`）。
 
 ## 待定
@@ -196,7 +197,22 @@ CE 流的来源（版本都已按 catalog 的 `superseded_by` 走到底）。“
      - **发现并修复**：`model.safetensors` 是 root 写的 0600 文件，开发机用户读不了。safetensors 的 `save_file` 就是用 0600 建文件，单卡冒烟时属主是本人才没暴露。`ctx_kl_train.py` 的导出在写完后改成 0644；这份预演导出不再用。
      - 回放 KL 第 200 步 0.005。按任务分见上面“中途检查”新加的那条。
 8. **热词列表是本任务生成的**（`configs/records/include-hotwords-*.txt`，没有登记），条数与 catalog 的 `rows_with_hotwords` 逐个相等。`ts_scene_pool@ar-1spk-v1-20261129` 没有登记 Lance 记录索引，预检时在本实验的 metadata cache 里建了。
-9. S2-noctx 的配置还没写。
+9. ~~S2-noctx 的配置还没写~~：11-29 20Z 写好，和 S2 同时跑。
+   - 起因：原来没节点给它，只能等 S2 训完再跑，G1 / G2 要晚 3–6 小时。而 G1 不成立时，本轮的产出就是它。
+   - 节点安排：用 d9 21:45Z 让出的第 5 个 ACP 节点。第 3 万步守门改在开发机 GPU 0–5 跑（[dev_t31_gate.sh](../../scripts/dev_t31_gate.sh)），不再占 ACP 节点。
+   - 配置：[configs/train-t32-stage2-noctx.yaml](../../configs/train-t32-stage2-noctx.yaml)。
+     - CE 流 [t32-ce-data-noctx.yaml](../../configs/t32-ce-data-noctx.yaml)：make_t32_configs.py 生成，同样 164,640 条，全是阿语。23 个来源与 t32-ce-data.yaml 的阿语部分逐项相同，只是条数按同一组未取整的块权重重新分配，每项是原来的 1.039 倍。其余各节相同。
+     - 1 节点 8 卡、`grad_accum: 2`：每步 16 条 CE + 16 条回放，与 S2 的全局批相同。种子、步数、学习率相同。checkpoint 目录、执行记录（`attempts-noctx`）和 W&B 名各自独立。
+   - `ctx_kl_train.py` 加了可选的 `parameters.grad_accum`，默认 1，S2 用的就是默认值。每个微批的损失除以累积数，日志按步计。
+   - 回归冒烟 `attempts-smoke/002`：原冒烟配置，只把 GPU 7 换成 GPU 2。与 001 相比：
+     - 第 1–3 步的 CE、KL、grad_norm 完全相同，说明梯度没变；
+     - 之后随 GPU 非确定性小幅漂开，CE 相对差 ≤ 0.6%。
+   - noctx 冒烟 `attempts-smoke-noctx/001`：单卡，`grad_accum` 2，30 步，11.17 作起点。
+     - 读到 12,887,784 条 CE 记录；
+     - 最后 10 步 1.60 秒/步，估正式 10,290 步约 6 小时；
+     - 导出的 checkpoint-30 权限是 0644。
+   - W&B：两个冒烟远端都是 finished，global_step 分别为 100 和 30。
+   - G1 / G2 的 11.17 参照（[ctx_g12.py](../../scripts/ctx_g12.py)，打分第 6 版，pack-mtp-cap，关闭预测复用，`run-20261129T194025Z-bf4a8e92`）：G1（1,680 条）67.56，G2（662 条）88.22。第 4 版时 G1 是 67.20。
 
 ## 已弃用的正式训练器方案（2026-11-29 前的草案，保留）
 
