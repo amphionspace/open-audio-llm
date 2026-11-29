@@ -958,6 +958,13 @@ c = 0.85 的榜单（只测这一次，各集 WER）：
 - 所以 URGENT24 的领先不是那 114 条泄漏造成的。
 - 局限：干净子集是按 b1 的训练源算的。起点 β 来自 11.17，11.17 早期训练时还没有这份名单，它见过哪些测试条目要另外核。
 
+**整条血统的扫描（11-29）**
+
+- 范围：β 的血统共 27 个数据配置（`scratch/acp-dev/lineage-beta.md`），train 和 interference 合计 355 个源，测试集一侧名单在 `.../b1-en-contam-20261129/lineage/test-side/*.lineage.txt`。
+- 比只扫 b1 多看过的：SPGISpeech +503（spgispeech2 train 里的接线员话术和前瞻声明，按音频比对不是同一通电话）、GigaSpeech +3、AMI +2、Monsoon +2。URGENT24 仍是同一音频 89 条（名单 116 条），没有新的同一录音。
+- 没覆盖的：最早三段 ms-swift SFT 的 JSONL 已经不在磁盘上；ts_interference_pool v1-20261015 没有 records，读不到。
+- 在整条血统都没见过的子集上（去掉 2,606 条），b1 对 Musci 官方输出是 −0.218，区间 [−0.342, −0.103]；URGENT24 剩 884 条，−1.63；去掉 URGENT24 后 +0.017。结论不变。
+
 **处理**
 
 - q1 训练数据里有新命中，按写定的规则 q1 不能当发布候选。q1 只训了约 30 分钟，16:35Z 停掉（attempt 146，interrupted）。
