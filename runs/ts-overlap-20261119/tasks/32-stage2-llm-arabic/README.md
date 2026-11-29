@@ -181,7 +181,11 @@ CE 流的来源（版本都已按 catalog 的 `superseded_by` 走到底）。“
    - 导出 11 秒；改了 290 个 LLM 张量。音频塔 398 个、embed / lm_head 2 个与 export_base 逐个相同；另有 19 个是归一化层权重，100 步的小更新在存成 BF16 时被舍掉，FP32 主权重里是在更新的。
    - W&B：`AmphionASR-ts-overlap-t32-stage2-ctxkl-smoke100-from1117-1gpu-codev5-001`，远端 finished，`global_step` 100，13 条指标事件（`wandb-verification.json`）。
    - 启动器 dry-run 通过（生成了 2 节点的 sco 命令，没有建执行记录）。
-7. **ACP 提交**：`sco_home` 写的是 quarkfs 上的那份（配置检查不允许挂载点以外的路径），如果仍有 11-24 那种自检超时，要用 /dev/shm 的副本提交。W&B 走开发机转发 17922，节点 0 的 IP 要先放行。
+7. **ACP 提交**：`sco_home` 写的是 quarkfs 上的那份（配置检查不允许挂载点以外的路径）。11-29 15:4x UTC 测过，quarkfs 的 sco 正常（2.5 秒），不用 /dev/shm。
+   - W&B 走开发机转发 17922。启动器提交的作业里没有等待放行的步骤：rank 0 一启动就开 W&B 记录，`tracking.startup_timeout` 内连不上，整个作业就失败。节点 IP 也事先不知道，第 2 万步守门落在了 10.119.16.44，不在任何已知名单里。
+   - 做法：提交后立刻在开发机后台跑 [job_t32_admit.sh](../../scripts/job_t32_admit.sh) ATTEMPT。它轮询 `sco acp jobs get-workers` 的 POD_IP（在 pt-jzi0k9sj 上核过，等于节点的 `hostname -I`），作业的所有 pod 都有 IP 后重启转发，保留已放行的 IP。
+   - 预演（11-29）：[configs/rehearsal-train-t32-stage2-1node.yaml](../../configs/rehearsal-train-t32-stage2-1node.yaml)，ACP 1 节点 8 卡 200 步。起点、老师和 export_base 用阶段 1 第 2 万步的完整目录 `/workspace/data/ts-overlap-20261119/task32-stage2/base-t31-dialog-s20000`：缓存条目的副本，`model.safetensors` 已用 cmp 核过与条目相同，另加 mtp 链接。startup_timeout 放宽到 600 秒。
+   - 预演核对：启动器集群模式、放行脚本、8 卡梯度平均的每步秒数、带 mtp 的起点目录和导出。作业 `pt-ks3tcfow`，排队等第 2 万步守门让出节点。
 8. **热词列表是本任务生成的**（`configs/records/include-hotwords-*.txt`，没有登记），条数与 catalog 的 `rows_with_hotwords` 逐个相等。`ts_scene_pool@ar-1spk-v1-20261129` 没有登记 Lance 记录索引，预检时在本实验的 metadata cache 里建了。
 9. S2-noctx 的配置还没写。
 

@@ -160,6 +160,11 @@
   - 原因：它紧接在同一组 GPU 上的 core 组之后启动。core 组的 ASR 服务进程还在释放 GPU 6 的显存，新服务做显存估计时 vLLM 断言失败退出（"Initial free memory 47.7 GiB, current free memory 73.26 GiB"）。
   - 卡住而不是报错，是 [eval_lanes.sh](../../scripts/eval_lanes.sh) 的存活检查写成了 `kill -0 $a $b`：两个进程里只要有一个活着就返回成功，TS 服务还在，于是一直等 ASR 服务就绪。
   - 修复：两个服务分别检查；收尾时等整个进程组退出再返回，下一组才在空出来的 GPU 上启动。用修过的脚本在 GPU 6–7 上单独重跑 scene-asr，23:15 rc=0。
+- 2026-11-29 15:34 UTC：**第 2 万步中途守门开跑**。ACP 有 1 个整节点空着，开发机 GPU 0–5 被另一位用户占用。
+  - 只用来看趋势，不作达标判定。达标只看第 3 万步，见“完成条件”。
+  - 导出只换音频塔（398 个张量），缓存名 `ts-overlap-t31-dialog-s20000`，条目 `model-becc63619fc597aacde55489`。
+  - 1 节点作业 `pt-jzi0k9sj`（10.119.16.44），脚本 [job_t31_gate.sh](../../scripts/job_t31_gate.sh) / [job_t31_gate_submit.sh](../../scripts/job_t31_gate_submit.sh)。套件、服务栈、打分和 11.17 基线相同（[job_t31_baseline.sh](../../scripts/job_t31_baseline.sh)）：pack-mtp-cap，ca7d87f 第 6 版，不复用预测。
+  - 4 条 lane：asrfull | v12、英文 TS、客户 TS，然后 scene-asr | 西语普通识别和 TS | 会议 4 套。W&B 走开发机转发 17922，节点已放行。第 3 万步守门用同一套脚本。
 
 ## 证据
 
