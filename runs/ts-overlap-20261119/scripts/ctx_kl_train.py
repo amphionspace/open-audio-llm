@@ -3,7 +3,8 @@
 Copy for oal-clean-teacher runs/ts-overlap-20261119 tasks/32 (stage 2) of oal-ctx-grpo feat/ctx-grpo-context-plan
 44c80e0 (sha256 333d41126cda9f43...), with one change: an optional parameters.steps sets the step count directly
 instead of views x the CE batches of one epoch per rank (a 10,000-hour Arabic CE stream makes the views rule
-meaningless). Without parameters.steps the views rule applies unchanged. The loss is unchanged.
+meaningless). Without parameters.steps the views rule applies unchanged. The loss is unchanged. Also: the exported
+model.safetensors is made world-readable (save_file writes it 0600, unreadable off ACP when the job runs as root).
 
 The cause it answers (runs/zh-ctx-grpo-k-20261122 README "TS 回退的来源"): SFT continued on a GRPO model with CE on the
 recipe's labels pulls the model back toward its SFT state and undoes GRPO's TS calibration (the spelling-think control,
@@ -240,6 +241,9 @@ def main():
             ref = handle.get_tensor(k)
             weights[k] = (trained[k].to(ref.dtype) if k in trained else ref).contiguous()
         save_file(weights, str(tmp / "model.safetensors"), metadata=handle.metadata())
+        # save_file creates the file 0600; ACP jobs run as root, so the dev-machine user could not read the export
+        # (tasks/32 rehearsal checkpoint-200).
+        os.chmod(tmp / "model.safetensors", 0o644)
         for f in base.iterdir():
             if f.is_file() and f.name != "model.safetensors":
                 shutil.copy2(f, tmp / f.name)

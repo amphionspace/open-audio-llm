@@ -160,6 +160,9 @@ CE 流的来源（版本都已按 catalog 的 `superseded_by` 走到底）。“
   - 阿语词错率的 1.3 倍取自西语交付时与原版的相对差距（1.15–1.37 倍），71 11-29 写定。
 - **中途检查**（第 0.25 处，约 2,573 步，预先写定）：跑 v12、英文 TS、中文普通识别、ar-asr-test。只用来决定停不停，不作达标判定（任务 29 第 1 万步的误报上升到第 2 万步就回落了）。
   - 停训：v12 误报或英文 TS 误报超过 11.17 的 1.2 倍（> 413 / > 788），或中文普通识别 > 4.70（11.17 × 1.08），或阿语标签 < 50%（没在学）。
+  - 加一条（11-29 17:1x UTC，正式运行启动前）：中文（不含 TALCS）或英文普通识别标成本语种的比例低于语种标签门槛（98.97 / 98.47），也停训。数据取自本来就跑的中文普通识别（asrfull），用 [lang_tag_report.py](../../scripts/lang_tag_report.py) 算。
+    - 起因：预演里回放 KL 涨得最快的是普通识别的判断项，也就是语言标签那个 token。第 51–120 步均值 0.17，TS 判断项只有 0.03–0.06，热词 0.02。阿语 CE 在推动中英西的标签分布偏移。
+    - 0.1 左右大致相当于正确标签的概率从 0.999 降到 0.9：最高分还是对的，但这是任务 30 那种语种回退的早期信号。
   - 停下后先用回放 KL 按任务分的日志和输出定位，不调参重跑。
   - G1、G2 要 S2-noctx：同配置去掉纠偏 5 个来源、同种子、同步数。CE 流去掉 6,225 条后，阿语按同样的块比例补满 164,640。节点不够时按规格退一步，G1、G2 对阶段 1 比。
 - **并列报告，不设门槛**：阿语 TS（ts-asr-benchmark-ar v1 / v2、跨语注册、热词、babble），对任务 30 的 11.17 基线；Casablanca 8 种方言；阿语输出里阿拉伯文的比例；回放 KL 按任务分（`replay-kl-by-task.jsonl`）。
@@ -186,6 +189,12 @@ CE 流的来源（版本都已按 catalog 的 `superseded_by` 走到底）。“
    - 做法：提交后立刻在开发机后台跑 [job_t32_admit.sh](../../scripts/job_t32_admit.sh) ATTEMPT。它轮询 `sco acp jobs get-workers` 的 POD_IP（在 pt-jzi0k9sj 上核过，等于节点的 `hostname -I`），作业的所有 pod 都有 IP 后重启转发，保留已放行的 IP。
    - 预演（11-29）：[configs/rehearsal-train-t32-stage2-1node.yaml](../../configs/rehearsal-train-t32-stage2-1node.yaml)，ACP 1 节点 8 卡 200 步。起点、老师和 export_base 用阶段 1 第 2 万步的完整目录 `/workspace/data/ts-overlap-20261119/task32-stage2/base-t31-dialog-s20000`：缓存条目的副本，`model.safetensors` 已用 cmp 核过与条目相同，另加 mtp 链接。startup_timeout 放宽到 600 秒。
    - 预演核对：启动器集群模式、放行脚本、8 卡梯度平均的每步秒数、带 mtp 的起点目录和导出。作业 `pt-ks3tcfow`，排队等第 2 万步守门让出节点。
+   - 预演结果（16:46–17:03 UTC，节点 10.119.16.255，exit 0）：
+     - 放行脚本 16:46:09 放行，W&B 起步核验通过。远端 finished，`global_step` 200。
+     - 8 卡第 11–200 步平均 1.09 秒/步（0.91–1.28），单卡冒烟约 1.0 秒，节点内梯度平均几乎不加时间。跨节点仍没测。显存 53.1 GiB。
+     - 导出 checkpoint-200：309 个张量；mtp 链接经起点目录指到 11.17 包的 `mtp/`。
+     - **发现并修复**：`model.safetensors` 是 root 写的 0600 文件，开发机用户读不了。safetensors 的 `save_file` 就是用 0600 建文件，单卡冒烟时属主是本人才没暴露。`ctx_kl_train.py` 的导出在写完后改成 0644；这份预演导出不再用。
+     - 回放 KL 第 200 步 0.005。按任务分见上面“中途检查”新加的那条。
 8. **热词列表是本任务生成的**（`configs/records/include-hotwords-*.txt`，没有登记），条数与 catalog 的 `rows_with_hotwords` 逐个相等。`ts_scene_pool@ar-1spk-v1-20261129` 没有登记 Lance 记录索引，预检时在本实验的 metadata cache 里建了。
 9. S2-noctx 的配置还没写。
 
