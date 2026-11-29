@@ -14,6 +14,11 @@ echo "dev machine $(hostname) GPUs 0-5 $(date -u +%FT%TZ)" > $L/node-0.txt
 export PACK=$E/shared/pack-mtp-cap AE_ENV=/workspace/data/ts-overlap-20261119/ar-baseline/ae-ca7d87f-venv NO_REUSE=1
 export WB_PROXY=http://127.0.0.1:7890
 st() { echo "$1 $(date -u +%FT%TZ)" >> $L/status.txt; }
+# GPUs 0-5 may still be lent out (d9 until 21:40Z): vLLM aborts when another process frees memory while it profiles.
+for _ in $(seq 60); do
+  [ $(nvidia-smi -i 0,1,2,3,4,5 --query-gpu=memory.used --format=csv,noheader,nounits | awk '$1 > 1000' | wc -l) = 0 ] && break
+  [ -f $L/waited-gpus ] || { touch $L/waited-gpus; st "waiting for GPUs 0-5"; }; sleep 30
+done
 cd $E; st start
 ( TEMPLATES=$G bash scripts/eval_lanes.sh $NAME $T-asrfull 0 19800 "eval-v18avg3-ckpt400-asrfull/asrfull" > $L/eval-asrfull.log 2>&1
   st "asrfull rc=$?" ) &
