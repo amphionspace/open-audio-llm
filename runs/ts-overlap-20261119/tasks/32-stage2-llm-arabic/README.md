@@ -1,0 +1,224 @@
+# 32 阶段 2：训 LLM（阿拉伯语 + 上下文纠偏 + 对阶段 1 的 KL）
+
+状态：**草案，没有启动**。训练器用纠偏线的 `ctx_kl_train.py`（11-29 协调方定），配置和两条数据流的预检已完成；起点和老师是占位名，等阶段 1 第 3 万步导出。
+
+## 要回答的问题
+
+从阶段 1（[任务 31](../31-stage1-encoder/README.md)）第 3 万步起训，能不能同时做到：
+
+1. **阿拉伯语可用**：语种标签回到 `language Arabic`，转写接近原版 Qwen3-ASR-1.7B（CV 16.8 / FLEURS 9.8 / MGB-2 17.2）。[任务 30](../30-arabic-baseline/README.md) 已定位：标签坏在 LLM，这一轮必须训 LLM。
+2. **纠偏收益成立**：上下文纠偏规格（oal-ctx-grpo 1299ff9，`runs/zh-ctx-mainline-pair-20261127/README.md`“并入阶段 2 的规格”）的 G1–G3。
+3. **已有能力不回退**：中文、英文、西语、TS、会议、scene-asr、语种标签，沿用任务 31 的全部门槛。
+
+## 输入
+
+- **起点 = KL 老师**：阶段 1 `dialog` 第 3 万步导出，ae 缓存名 `ts-overlap-t31-dialog-s30000`（**占位**）。老师是同一目录的第二份冻结加载。
+- **训练器**：[scripts/ctx_kl_train.py](../../scripts/ctx_kl_train.py)，复制自 oal-ctx-grpo `runs/zh-ctx-kl-anchor-20261126/scripts/ctx_kl_train.py`（44c80e0，sha256 333d4112…），只加了可选的 `parameters.steps`（见“方法”）。
+- **代码**：[shared/code-v5](../../shared/code-v5/SNAPSHOT.md)（e3dd43b：阿语标签、`include_records`）。
+- **配置**（[scripts/make_t32_configs.py](../../scripts/make_t32_configs.py) 生成数据配置）：
+  - [configs/train-t32-stage2.yaml](../../configs/train-t32-stage2.yaml)：启动器配置，格式同纠偏线的 `configs/train-real-deckl.yaml`，2 个 ACP 节点 × 8 卡；
+  - [configs/t32-ce-data.yaml](../../configs/t32-ce-data.yaml)：CE 流 = 阿语 + 纠偏 5 个列表；
+  - [configs/t32-replay-data.yaml](../../configs/t32-replay-data.yaml)：回放流 = 11.17 的配比（阶段 1 回放的内容），只算 KL。
+
+CE 流的来源（版本都已按 catalog 的 `superseded_by` 走到底）。“全程样本”是权重，CE 流的一个 epoch 就是整个训练，所以权重就是整个训练里抽到的次数：
+
+| 来源 · split | 版本 | 小时 / 条数 | 全程样本 | 损失 | 排除名单（`train_exclude_records`） |
+|---|---|---|---:|---|---|
+| **阿语普通识别**（`task: asr`，`require_clean_pass: true`） | | | | | |
+| common_voice_ar · train | `ar-train-v1-20261128` | 37.27 h / 32,353 | 1,431 | CE | 3 条 |
+| fleurs_ar · train | `ar-train-v1-20261128` | 5.98 h / 2,088 | 716 | CE | 无 |
+| mgb2 · train | `ar-train-v1-20261128` | 914.13 h / 352,186 | 5,723 | CE | 1 条 |
+| yodas_ar · train | `ar-train-v1.1-20261128`（v1 已退役：377 条 wav 被截短） | 202.99 h / 195,696 | 5,723 | CE | 6 条 |
+| masc · train | `ar-train-v1-20261128` | 795.49 h / 799,866 | 5,723 | CE | 19 条 |
+| opendatalab_multilingual · train | `ar-train-v1-20261128` | 1,037.96 h / 345,656 | 5,723 | CE | 7 条 |
+| emilia2 · train（伪标签，单独一份权重，不按时长加权） | `ar-train-v1-20261128` | 8,333.71 h / 10,366,492 | 5,723 | CE | 33 条 |
+| **阿语热词识别**（`task: asr_hotwords`，只取带 `custom.hotwords` 的行，列表在 `configs/records/include-hotwords-*.txt`） | | | | | |
+| common_voice_ar | 同上 | 5,615 行 | 2,110 | CE | 3 条 |
+| fleurs_ar | 同上 | 918 行 | 1,055 | CE | 无 |
+| mgb2 | 同上 | 195,343 行 | 8,438 | CE | 1 条 |
+| yodas_ar | `ar-train-v1.1-20261128` | 36,571 行 | 8,438 | CE | 6 条 |
+| masc | 同上 | 117,296 行 | 8,438 | CE | 19 条 |
+| opendatalab_multilingual | 同上 | 92,192 行 | 8,438 | CE | 7 条 |
+| **阿语 TS**（`online_mix` 原样取西语对应条目） | | | | | |
+| ts_scene_pool · ar | `ar-near-20261129-punchw-20261129` | 58.36 h / 60,000 | 27,686 | CE | 3 条 |
+| ts_scene_pool · ar | `ar-alt-twins-20261129-punchw-20261129` | 35.34 h / 40,000 | 7,691 | CE | 无 |
+| ts_scene_pool · ar | `ar-hard-20261129-punchw-20261129` | 21.54 h / 25,000 | 2,153 | CE | 无 |
+| ts_scene_pool · ar | `ar-handover-20261129-punchw-20261129` | 17.52 h / 20,000 | 3,076 | CE | 无 |
+| ts_scene_pool · ar | `ar-solo-20261129-punchw-20261129` | 20.15 h / 30,000 | 7,998 | CE | 无 |
+| ts_scene_pool · ar（单人在线混音 3 条：常规 / 只有场景内干扰 / 目标缺席） | `ar-1spk-v1-20261129` | 45.1 h / 48,867 | 23,491 / 5,537 / 3,876 | CE | 3 条 |
+| ts_interference_pool · ar（`interference_sources`，language ar） | `ar-v1-20261129` | 46.9 h / 38,500 | 干扰人池 | — | 无 |
+| ts_nonspeech_pool · all（空目标背景人声，`nonspeech` 选项同西语） | `ar-babble-20261129` | 19.4 h / 12,000 | 4,614 | CE | 无 |
+| asr_babble_speech_pool · ar（CV ar 句子加背景人声，接法同中英） | `ar-v1-20261129` | 30.37 h / 12,000 | 4,614 | CE | 2 条 |
+| **上下文纠偏**（5 个说明录音列表，`include_records`） | | | | | |
+| wenetspeech_clean · train（`task: asr`、`require_clean_pass: true`、`max_duration: 120`；列表用 ctx 仓库按 v4 改写的那份） | `train-punc-v1-20261102-final-v4-20261127` | 923 条 | 2,769 | CE | 无 |
+| emilia2_mix · train_2spk | `mix-20261013-utts-final-v4-20261127` | 326 条 | 978 | CE | 无 |
+| emilia2_mix · train_3spk | 同上 | 316 条 | 948 | CE | 无 |
+| emilia2_short · train_zh | `short-lance-20261023-final-v4-20261127` | 281 条 | 843 | CE | 无 |
+| emilia2_dialog · train_2spk | `dialog-turn-taking-20261013-enroll-final-v4-20261127` | 229 条 | 687 | CE | 无 |
+
+- 排除名单都直接引用版本自己的 `train_exclude_records`（绝对路径，生成时核对 sha256），和已有配置引用 `exclude_records` 的方式相同。普通识别版本的编号是 `<dataset>@<version>:train:<supervision id>`（PR #175 规则）；TS 池和背景人声池的编号是池里记录自己的编号（如 `ts_scene_pool:ar:full:0010883`）。两种都和加载器的记录编号一致。
+- `babble_noise_train@ar-v1-20261129` 不直接进配置：它是两个背景人声池的来源。西语的 babble 在 11.17 里也只经由这两个池使用，没有进共用的 `noise_sources` / `nonspeech_sources`，因为那两个池对所有样本加噪。
+- 纠偏 5 个列表和回放里同一来源的排除名单没有重叠（已核对）。
+- 西语普通识别已经在 11.17 配比里，留在回放流。本轮不加葡语。
+
+## 方法
+
+### 为什么不用正式训练器
+
+阶段 2 的设计是“中英、TS、西语回放只算对阶段 1 的 KL”。open-audio-llm 的正式训练器（code-v5 = e3dd43b，路径前缀 `src/open_audio_llm/`）做不到：
+
+| 位置 | 内容 |
+|---|---|
+| `data/catalog_dataset.py:1367-1371` | `objective.sample_mean` 下只有 `task == "asr"` 的样本读 `replay_kl`：true → `catalog_task 0`，false → `5` |
+| `data/catalog_dataset.py:1372-1379` | TS → `1` / `2`，说话人归属 → `3`，热词识别 → `4`，与 `replay_kl` 无关 |
+| `integrations/ms_swift/retention.py:339` | 只有 `catalog_task == 0` 的行算 KL |
+| `integrations/ms_swift/retention.py:346-348` | 老师前向去掉注册输入（“基座老师没有注册输入”），所以 TS 行也算不了 KL |
+| `integrations/ms_swift/retention.py:90-107` | 算 KL 的行仍然算 CE：损失 = CE + 权重 × KL |
+
+按正式训练器写的配置去训，预检的配额里已有来源有 66.8% 只算 CE，只有 18.85% 有 KL。这接近任务 04（同一配比的 CE，从 11.17 放开 LLM），而任务 04 全面退化了。对应的文件保留在“已弃用的正式训练器方案”里。
+
+### 训练器：ctx_kl_train.py
+
+- 每步每卡：CE 流一个 batch、回放流一个 batch。损失 = CE + `kl_weight` × KL(老师 ‖ 学生)。
+  - 回放 KL 对回放 batch 的全部监督 token 取平均，不算 CE。TS、热词、普通识别行都算（`ctx_kl_train.py:186-202`、`:286-289`，本实验副本的行号）。
+  - CE 是 CE 流那一条的模型自带损失（`:283`）。CE 和 KL 各自取平均再相加，长的纠偏样本不改变 KL 的分量，满足纠偏规格第 2 节的要求。
+- 老师 = `init_model` 第二次经 `get_model_processor` 加载、冻结、BF16（`:108-118`），不是 deepcopy，所以 `sep_token` 和注册输入都能用。纠偏线 attempt 001 的 deepcopy 问题就出在这里，已修复。
+- 可训练：除 `parameters.frozen_prefixes` 以外全部（`:136-147`），FP32 主权重，AdamW，手动平均梯度后裁剪。
+- **本实验唯一的改动**（`:163`）：`parameters.steps` 存在时直接用作步数，否则仍是 `views` × 每卡一个 CE epoch 的批数。损失没动，与原文件的差异只有这一行、启动日志的一行和文档字符串。
+- 每步组成（16 卡）：CE 流 batching `max_samples: 1`，所以 **16 条 CE 样本**；回放流沿用纠偏线 klreal 的 batching（320 秒 / 8 条，`CatalogBatchSampler` 取数据配置的 `max_samples`，`catalog_sampler.py:37-39`），所以 **每卡 1 个回放 batch，最多 8 条，16 卡最多 128 条**。交给本任务时说的“16 + 16”与代码不符；要做到每卡 1 条回放，需要把回放流的 `max_samples` 改成 1，那就和 klreal 不同了，这里没改。
+
+### 证据：klreal
+
+纠偏规格把 klreal（`runs/zh-ctx-kl-anchor-20261126` 臂 A，`configs/train-real.yaml`）列为和阶段 2 同形态的最近证据：
+
+- 做法：从 11.17 起训，CE 只有 5 个说明录音列表，11.17 的任务回放只算对 11.17 的 KL，权重 1.0；冻结词嵌入和音频塔卷积前端；4 卡 1,557 步（每条 CE 记录约 3 次）。
+- 收益：训练没见过的真实题 1,680 条 +3.40 [+2.08, +4.77]（对 11.17）。
+- 代价：TS 判定项都在 0.5 个点以内（v12 误报 +0.25\*、跟错人误报 +0.37\*、英文 TS 漏识 +0.34\*）；超过 0.5 个点的显著变差：西语 TS v1 / v2 WER +1.40 / +1.39，跨语种误报 +0.68，跨语种（英文）漏识 +0.91，英文 TS WER +0.54，ts-hotwords-es / customer-hotwords / ts-hotwords CER +1.21 / +1.62 / +0.61。交付 27 组里 12 组有显著变差。
+- 和阶段 2 的差别：
+  - 老师是阶段 1（编码器变了，LLM 还是 11.17 的）；
+  - CE 流以阿语为主；
+  - 剂量大很多：klreal 共 6,228 条 CE 样本、1,557 步；阶段 2 是 164,640 条 CE 样本、10,290 步，CE 26 倍，步数 6.6 倍。
+  - klreal 的代价是在小剂量下测的，大剂量下 KL 能不能同样拉住，没有证据。
+
+### CE 流：阿语 + 纠偏
+
+- 权重直接写成全程样本数，`replay.epoch_samples = window_samples` = 合计 = 16 × 步数 = 164,640。CE 流的一个 epoch 就是整个训练，窗口只有一个，每个来源的配额就是它的权重。
+- **纠偏**：每条 3 次，共 3 × 2,075 = 6,225（3.78%），5 个来源之间按条数。
+- **阿语**：剩下的 158,415（96.22%），按 11.17 配比里西语各块的比例分：普通识别 5.0、热词 6.0、TS 场景池 7.9、单人在线混音 5.3482、空目标背景人声 0.75、带背景人声的语音 0.75（合计 25.7482）。
+  - 块内：普通识别按 11.17 自己的来源档次分（单位 u = gigaspeech / kespeech / vitw / aishell2 的 1.9091）：CV zh（29,560 条）0.25 u，FLEURS zh / en（3,246 / 2,602 条）0.125 u，大来源 1 u，伪标签的 emilia2_short en 1 u。阿语的 CV、FLEURS 对应前两档，其余 4 个大来源和 emilia2 各 1 u。emilia2 占阿语总时长的 74%，这样只占普通识别块的 1 / 5.375。
+  - 热词块用同样的档次，只取带 `custom.hotwords` 的行（西语 hwconf 版本也正好是带热词的行：165,693 / 165,693）。emilia2 不进热词块：伪标签，且 194 万行的列表约 200 MB。阿语记录没有 `confusable_hotwords`，近音词那条路径不起作用。
+  - 曝光：FLEURS 普通识别 0.34 遍、热词行 1.15 遍；CV 0.04 / 0.38 遍；其余都远不到 1 遍。
+- 非训练部分（增强、噪声、RIR、干扰人池、热词选项、种子）取自回放流，加阿语干扰人池；batching 同纠偏线的 CE 流（240 秒，1 条）。
+
+### 回放流：阶段 1 回放的 11.17 配比
+
+- 用的是 `configs/train-data-encreplay-t31.yaml`（125 个来源，阶段 1 的主回放，也就是 klreal 回放的同一配比换到 v4），加上 `configs/train-data-asrreplay-t31.yaml` 里它唯一没有的来源 `talcs@clean-dual-qwen-moss-v1-20261009`（权重 1.9091，同那边）。
+- 为什么不整份合并：普通识别回放的另外 30 个来源，版本和权重都已在主回放里。阶段 1 把它们当成每步多一个 batch 的第二条流；`ctx_kl_train` 只有一条回放流，再加一遍会把普通识别的份额翻倍，偏离 klreal 的回放配比。
+- 为什么要 TALCS：它是阶段 1 用 KL 守着、主回放里没有的唯一来源。任务 28 / 29 的中文普通识别漂移主要在 TALCS（0.27 个点里占 0.155；任务 29 的中文 4.60 来自 TALCS 翻成英文后的循环）。阶段 2 训 LLM，语种判断和循环正是 LLM 的行为。
+- 没进来的：阶段 1 的对话 KL 流（`ft_enc_replay.py` 里自己拼的长独白对话和真实对话清单）不是 catalog 配置，`ctx_kl_train` 读不了。scene-asr 丢轮次的修法在阶段 1 老师身上，但阶段 2 的回放里没有长独白对话，见“待定”。
+- `replay_kl` 标记原样留着，`ctx_kl_train` 不读它；`objective.sample_mean` 留着，用来给每行打 `catalog_task`（按任务记 KL）。
+
+### 步数
+
+阿语全程样本 = es116 里西语的全程样本：
+
+- es116：6,000 步 × 每步最多 8 卡 × 3 × 8 = 192 条 = 1,152,000 条；西语占 25.7482 / 187.2356 = 13.7518%，即 158,420 条。
+- 加纠偏 3 × 2,075 = 6,225 条，共 164,645 条。
+- 每步 16 条 CE：164,645 / 16 = 10,290.3，取 **10,290 步**（164,640 条，阿语 158,415）。
+- 192 条是 es116 每步的上限，每个 micro-batch 同时受 320 秒限制，所以西语的实际样本数可能略少，阿语按上限算是偏多的一侧。
+
+### 学习率（klreal 原样）和冻结范围（整个音频塔，71 11-29 定）
+
+- `kl_weight 1.0`，`lr 3.55e-6`，cosine 到 `min_lr 1e-6`，`warmup_ratio 0.1`（1,029 步），`weight_decay 0`，`max_grad_norm 1.0`；`ce_text_only false`，`decision_kl_weight 0`，`decision_batch 0`。
+- `frozen_prefixes`：词嵌入（与 lm_head 共享）和整个音频塔 `thinker.audio_tower`（含 `sep_token`、aligner）。与 klreal 不同（klreal 只冻音频塔的 4 个卷积前端），理由：
+  - 编码器归阶段 1：重叠收益在编码器里，是用阶段 2 不回放的几路流（仿真场景 CE + 掩码辅助、会议流、对话 KL 流）训出来的；阶段 2 的回放 KL 只约束输出分布，放开音频塔会让这些收益随阿语 CE 漂走。
+  - es116 也整个冻结音频塔：v95 / v96 发现音频塔更新单独把英文 TS 误报 954 推到 1,111。
+  - 阿语不需要动编码器：任务 30 换模块，11.17 的编码器配原版 LLM 就有 93.2% 判成阿语。
+
+### 与纠偏线代码的接口核对
+
+`ctx_kl_train` 用到的 `CatalogSwiftDataset`、`read_data_config`、`CatalogBatchSampler`（`set_epoch` / `__len__`）、`get_model_processor`、`get_template` 的签名，以及 `amphion_asr_1.7b` 的模型和模板注册，在 code-v5 和纠偏线的 `shared/code`（15eacbf）里逐项相同（同一个 ms-swift 4.5.3，`inspect.signature` 对照）。`catalog_sampler.py` 和 audio-data-contract 逐字节相同。源码差异只有：
+
+- `data/qwen3_asr.py`：多了 `ar` → `Arabic`（需要的那一项）；
+- 干净原句老师的代码（`catalog_dataset.py`、`ts_online.py`、`register_qwen3_asr.py`）：只在数据配置有 `objective.clean_teacher_kl_weight` / `clean_teacher_feature_weight` 时生效。两份配置都没有，所以不会多出 `clean_input_features` 这类 batch 键；`ctx_kl_train` 的 `DROP` 不认识这些键，出现时会传进模型前向；
+- `retention.py`、`train.py`、GRPO 奖励、vLLM 插件、`sync_wandb.py`：`ctx_kl_train` 不导入（`sync_wandb.py` 给 W&B 记录器多认一个 `ce_think`，不影响）。
+
+## 完成条件（草案）
+
+- **执行完成**：训练 10,290 步、导出、下面的评测全部跑完，W&B 远端核验。
+- **达标**（以下全部满足）。打分用 amphion-eval ca7d87f（第 6 版），部署栈 pack-mtp-cap，关闭预测复用。
+
+  | 项 | 门槛（草案） | 参照 |
+  |---|---|---|
+  | 阿语语种标签：ar-asr-test 普通识别判成 Arabic 的比例 | ≥ 93% | 任务 30 换模块：只要 LLM 是原版，不管编码器是哪个，九成以上判成阿语；11.17 编码器 + 原版 LLM 21,546 / 23,109 = 93.2%，全原版 96.6%，11.17 0.6% |
+  | 阿语词错率 CV / FLEURS / MGB-2 | 各自 ≤ 原版 × 1.3：≤ 21.8 / 12.7 / 22.4 | 原版 16.8 / 9.8 / 17.2；西语交付时与原版差 1.15–1.37 倍（es113 5.38 / 4.21 / 5.37 对 4.57 / 3.08 / 4.65） |
+  | 任务 31 的全部门槛 | 原样沿用，基线仍是 11.17 | v12 三项和重叠 ≥ 0.9、英文 TS 误报、中文 / 英文普通识别、客户 TS、会议误报和漏识、scene-asr 丢轮、西语普通识别和西语 TS、中英西语种标签（≥ 98.97 / 98.47 / 98.83） |
+  | ctx G1 收益 | ctx-v2 Emilia 训练没见过的 1,680 条，S2 − S2-noctx 配对 95% CI 下限 > 0 | klreal 对 11.17 +3.40 |
+  | ctx G2 保持 | “原转写已对 · 明确说明” 662 条不显著变差 | |
+  | ctx G3 回退 | 交付 27 组没有“显著且 > 0.5 个点”的变差；规格里的门槛移动规则、scene-ts / chime4 余量 2 个点照用 | klreal 12 组显著变差，列在“证据：klreal” |
+
+  - 阿语词错率的 1.3 倍取自西语交付时与原版的相对差距（1.15–1.37 倍），71 11-29 写定。
+- **中途检查**（第 0.25 处，约 2,573 步，预先写定）：跑 v12、英文 TS、中文普通识别、ar-asr-test。只用来决定停不停，不作达标判定（任务 29 第 1 万步的误报上升到第 2 万步就回落了）。
+  - 停训：v12 误报或英文 TS 误报超过 11.17 的 1.2 倍（> 413 / > 788），或中文普通识别 > 4.70（11.17 × 1.08），或阿语标签 < 50%（没在学）。
+  - 停下后先用回放 KL 按任务分的日志和输出定位，不调参重跑。
+  - G1、G2 要 S2-noctx：同配置去掉纠偏 5 个来源、同种子、同步数。CE 流去掉 6,225 条后，阿语按同样的块比例补满 164,640。节点不够时按规格退一步，G1、G2 对阶段 1 比。
+- **并列报告，不设门槛**：阿语 TS（ts-asr-benchmark-ar v1 / v2、跨语注册、热词、babble），对任务 30 的 11.17 基线；Casablanca 8 种方言；阿语输出里阿拉伯文的比例；回放 KL 按任务分（`replay-kl-by-task.jsonl`）。
+
+## 待定
+
+1. **起点 / 老师 / export_base 是占位**：`ts-overlap-t31-dialog-s30000` 还没导出。三处 `PLACEHOLDER-…` 要换成 `/workspace/data/ae-state/model-cache/aliases/ts-overlap-t31-dialog-s30000` 里记的条目。阶段 1 本身是否达标还没出结果。
+2. **export_base 没有 `mtp/`**：`export()` 会把 `<export_base>/mtp` 链到每个 checkpoint，而 ae 缓存的条目（包括 11.17 的 `model-afea989…`）都没有 `mtp/`，会留下一个断开的链接。klreal 的 export_base 是 11.17 的交付包目录。评测不开 MTP 时没有影响；要出交付包，就得用一个带 `mtp/` 的阶段 1 目录（MTP 不训练，用 11.17 的即可）。
+3. ~~音频塔是否整个冻结~~：已定，整个冻结（见“学习率和冻结范围”）。
+4. **剂量远超 klreal**（上文）：KL 在 10,290 步、16 万条 CE 下是否仍把 TS 代价压在 0.5 个点内，没有证据。处理：`save_fractions: [0.25, 0.5, 1.0]`，第 0.25 处做预先写定的中途检查（见“完成条件”）。
+5. **回放没有长独白对话**：阶段 1 的对话 KL 流进不来，scene-asr 丢轮次只靠老师和现有回放守。
+6. **没做的验证**：没有冒烟。显存和速度没测：学生 FP32 + 老师 BF16，回放每卡最多 8 条 / 320 秒，和 klreal 相同；CE 流现在有在线混音，`ce_workers 2` 是否够用没测。启动器 dry-run 通过（生成了 2 节点的 sco 命令，没有建执行记录）。
+7. **ACP 提交**：`sco_home` 写的是 quarkfs 上的那份（配置检查不允许挂载点以外的路径），如果仍有 11-24 那种自检超时，要用 /dev/shm 的副本提交。W&B 走开发机转发 17922，节点 0 的 IP 要先放行。
+8. **热词列表是本任务生成的**（`configs/records/include-hotwords-*.txt`，没有登记），条数与 catalog 的 `rows_with_hotwords` 逐个相等。`ts_scene_pool@ar-1spk-v1-20261129` 没有登记 Lance 记录索引，预检时在本实验的 metadata cache 里建了。
+9. S2-noctx 的配置还没写。
+
+## 已弃用的正式训练器方案（2026-11-29 前的草案，保留）
+
+- 文件：[configs/train-data-t32-stage2.yaml](../../configs/train-data-t32-stage2.yaml)（153 个来源：11.17 配比 + 阿语按西语份额 13.75% 乘 K = 1.1668 + 纠偏），[configs/train-t32-stage2-formal.yaml](../../configs/train-t32-stage2-formal.yaml)（open-audio-llm 正式训练器，es116 的步数和学习率；执行记录目录改成 `attempts-formal-superseded`，避免误启动时和正式记录混在一起）。两份文件头都标了 SUPERSEDED。
+- 弃用原因：见“为什么不用正式训练器”。
+- 它的预检：第一次因 `replay.epoch_samples must be divisible by window_samples`（`catalog_sampler.py:83-84`，窗口 3000 除不尽 2,000,000）失败，改成 3125 后通过（`data-preflight-t32-stage2.json`）。按代码实际的损失分：TS 在线混音只算 CE 46.88%，按记录任务 24.19%，中英西普通识别 CE + KL 18.85%，热词 6.34%，阿语 / 纠偏普通识别只算 CE 3.74%。
+
+## 证据
+
+- 预检脚本 [job_t32_preflight.sh](../../scripts/job_t32_preflight.sh)（`ctxkl` 模式：两条流，batch 1，16 卡，code-v5，CPU），输出 `/workspace/data/ts-overlap-20261119/task32-stage2/preflight/`，状态记在 `status.txt`。
+- **两条流都通过**（`status: passed`，16 卡、batch 1、真实采样器，每个来源解码了最短和最长样本）：CE 流 `data-preflight-t32-ce.json`（2026-11-29 04:44 UTC，rc=0），回放流 `data-preflight-t32-replay.json`（04:49 UTC，rc=0）。
+- 加载条数和排除名单一一对得上：emilia2 10,366,459（−33）、masc 799,847（−19）、opendatalab 345,649（−7）、yodas v1.1 195,690（−6）、CV 32,350（−3）、mgb2 352,185（−1）；场景池 near 59,997（−3）、单人 48,864（−3）；背景人声语音 11,998（−2）；纠偏 923 / 326 / 316 / 281 / 229；TALCS 347,533。
+- `native_language("ar")` 在 code-v5 里得到 `Arabic`，并通过 `qwen_asr` 的 `validate_language`；阿语 TS、背景人声池记录的语言都是 `ar`，空目标池的目标为空（标签 `language None`）。
+- 启动器 dry-run（`open_audio_llm.cli train --config configs/train-t32-stage2.yaml --dry-run`）通过，生成 2 节点 sco 命令（作业名 `AmphionASR-ts-overlap-t32-stage2-ctxkl-…-001`），没有建执行记录。
+
+**CE 流实际配比**（一个窗口 = 整个训练，164,640 条，每个来源的配额等于权重）：
+
+| 按来源组 | 全程样本 | 占比 |
+|---|---:|---:|
+| 阿语 | 158,415 | 96.22% |
+| 纠偏 | 6,225 | 3.78% |
+
+| 按任务 | 全程样本 | 占比 | 其中 |
+|---|---:|---:|---|
+| TS 在线混音 | 81,508 | 49.51% | 全是阿语 |
+| 普通识别（含空目标、背景人声） | 42,759 | 25.97% | 阿语 39,990，纠偏 wenetspeech_clean 2,769 |
+| 热词识别 | 36,917 | 22.42% | 全是阿语 |
+| 按记录任务（TS 记录等） | 3,456 | 2.10% | 纠偏 emilia2_mix / dialog / short |
+
+**回放流实际配比**（每窗 2,500 条；中英归类按来源名粗分，混合池单列）：
+
+| 按语种 / 来源组 | 配额 | 占比 |
+|---|---:|---:|
+| 中文（含中英会议、对话、TALCS） | 1,429 | 57.16% |
+| 英文 | 466 | 18.64% |
+| 西语 | 341 | 13.64% |
+| 中英混合池（hw_sft、hard_hw_sft、split `all` 的空目标池） | 264 | 10.56% |
+
+| 按任务 | 配额 | 占比 |
+|---|---:|---:|
+| TS 在线混音 | 1,152 | 46.08% |
+| 按记录任务（TS 记录、会议、allspk、热词 SFT） | 688 | 27.52% |
+| 普通识别（含空目标、背景人声、TALCS 25） | 570 | 22.80% |
+| 热词识别 | 90 | 3.60% |
+
+- 回放流全部只算 KL。配额为 1 的 10 个都是原有的小来源（任务 31 也是 1）。
+- **回放里抽到说明录音**：按上面的配额和记录数，整个训练（≤ 10,290 × 16 × 8 条回放）经由完整来源抽到说明录音约 18 次（wenetspeech_clean 3.0、emilia2_mix 1.6 + 1.6、emilia2_short 5.0、emilia2_dialog 6.7）。这是 CE 6,225 次的 0.3%，低于规格的 1%，不加排除名单。
