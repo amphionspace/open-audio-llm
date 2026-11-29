@@ -1014,3 +1014,4 @@ c = 0.85 的榜单（只测这一次，各集 WER）：
 | 11-29 | 开发集 v1 选出汤 λ = 0.50（qmix-l050，不含 Musci 权重）；q1（b1 做法 + Musci 伪标注，Musci 只当老师）训练前写定 |
 | 11-29 | q1（attempt 146）16:05Z 开训，W&B 已核对（loss、replay_kl、ce_asr）。预检通过，133 个源，4 个 Musci 伪标注源各占 35 份配额。预计 22:00Z 训完，之后自动评测 |
 | 11-29 | 数据侧全量污染核查：URGENT24 有 78 条原音频进过训练（作为 ASR 目标的已排除），GigaSpeech test 6.1% 被 Emilia2 收过，新增排除 14,604 条。干净子集上 b1 对 Musci 官方仍是 −0.22，URGENT24 −1.62。q1 停掉，改训 q1c（干净数据，code-v41） |
+| 11-29 | q1c（attempt 147）16:58Z 开训，W&B 已核对。预检通过：GigaSpeech 有效 8,269,409 条；Musci 伪标注 GigaSpeech 24,487 条（−44）、SPGISpeech 24,595 条（−67）、AMI 22,128 条。预计 23:30Z 训完，之后自动评测 |
