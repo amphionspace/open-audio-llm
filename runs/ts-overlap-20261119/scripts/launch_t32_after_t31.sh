@@ -5,9 +5,11 @@
 #    train-t32-stage2.yaml points init_model and export_base at it);
 # 3. start the step-30k gate on dev-machine GPUs 0-5 (dev_t31_gate.sh, background);
 # 4. submit stage 2 (configs/train-t32-stage2.yaml, 2 nodes) and admit its pods on the W&B forwarder (job_t32_admit.sh);
-# 5. submit S2-noctx (configs/train-t32-stage2-noctx.yaml, 1 node: the node d9 frees at 21:45Z) and admit it. The two
+# 5. submit S2-noctx (configs/train-t32-stage2-noctx.yaml, 1 node: the node d9 freed, held meanwhile by a holder job
+#    that is stopped once S2-noctx is queued) and admit it. The two
 #    admits run one after the other: each restarts the forwarder with the allow list it read, so in parallel one could
 #    drop the other's IPs.
+# 6. after each submit, start its 0.25 early check (t32_early_check.sh; it waits for checkpoint-2572 and the dev gate).
 # Stage 2 starts before the gate result: the nodes would sit idle for the gate's ~1.5 h otherwise; a failed gate stops it.
 # The gate runs on the dev machine so that the 5th ACP node can take S2-noctx (11-29 "没有用上所有节点").
 # usage (dev machine, background): launch_t32_after_t31.sh
@@ -33,12 +35,21 @@ log "start dir $B"
 bash $E/scripts/dev_t31_gate.sh $NAME dialog-s30000 &
 log "gate started on dev GPUs 0-5"
 cd /workspace/workspace/mingdong/repo/oal-clean-teacher
-submit() {  # CONFIG ATTEMPTS_DIR: launcher submit, then admit the pods (blocks until they run)
+SCO=/workspace/workspace/mingdong/.claude/tmp/claude-1001/-workspace-workspace-mingdong-repo-open-audio-llm/318bdda7-689c-4e40-984e-5390ca3a2d12/scratchpad/sco.sh
+submit() {  # CONFIG ATTEMPTS_DIR [HOLDER]: launcher submit, stop HOLDER once queued, then admit the pods (blocks until they run)
   PYTHONPATH=$E/shared/code-v5/src timeout 400 $PY -m open_audio_llm.cli train --config $1 2>&1 \
     | grep -v -i "secret\|access_key" | tail -2
   local a=$(ls -d $2/[0-9]* | tail -1)
   grep -q '"execution": "submitted"' $a/status.json || { log "not submitted ($a)"; return 1; }
+  if [ -n "${3:-}" ]; then
+    timeout 120 bash $SCO acp jobs stop --workspace-name=workspace-whai $3 2>&1 | grep -v -i "secret\|access_key" | tail -1
+    log "stopped holder $3"; fi
   bash $E/scripts/job_t32_admit.sh $a; log "admitted $a"; }
+K=$D/task32-stage2  # early checks at checkpoint 2572 = round(0.25 x 10290) (README "中途检查"), dev GPU pairs 0/2/4
 submit $E/configs/train-t32-stage2.yaml $E/tasks/32-stage2-llm-arabic/attempts || exit 1
-submit $E/configs/train-t32-stage2-noctx.yaml $E/tasks/32-stage2-llm-arabic/attempts-noctx
+bash $E/scripts/t32_early_check.sh $K/checkpoints 2572 ts-overlap-t32-s2-ck2572 t32s2-ck2572 0 2 4 > $K/early-s2.log 2>&1 &
+# pt-ku7fwmns: holder on the node d9 freed at 20:38Z (acp_holder.py, 20:40Z), released once S2-noctx is queued
+submit $E/configs/train-t32-stage2-noctx.yaml $E/tasks/32-stage2-llm-arabic/attempts-noctx pt-ku7fwmns \
+  && bash $E/scripts/t32_early_check.sh $K/checkpoints-noctx 2572 ts-overlap-t32-noctx-ck2572 t32noctx-ck2572 2 4 4 \
+       > $K/early-noctx.log 2>&1 &
 wait; log "hand-off done"
