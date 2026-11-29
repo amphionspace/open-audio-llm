@@ -1,0 +1,91 @@
+# 冒烟：tasks/32 阶段 2（train-t32-stage2.yaml）单卡 100 步，用 11.17 代替阶段 1 第 3 万步（起点、老师、export_base）。
+# 核对：显存（fp32 学生 + bf16 老师）、每步秒数、CE 流（在线混音，ce_workers 2）跟不跟得上、回放 KL 起点近 0 且 TS/热词行都有 KL、
+# 第 100 步导出能跑通（11.17 缓存条目没有 mtp/，链接会悬空，正式运行前另给 export_base）。其余参数同正式配置。
+version: 1
+runtime:
+  python: /workspace/workspace/mingdong/miniconda3/envs/oal-train/bin/python
+  cwd: /workspace/workspace/mingdong/repo/oal-clean-teacher
+  pythonpath:
+  - /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/shared/code-v5/src
+  - /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/shared/code-v5/audio-data-contract-src
+  - /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/scripts
+  gpus:
+  - 7
+  threads:
+    omp: 2
+    openblas: 1
+  environment:
+    TOKENIZERS_PARALLELISM: false
+    HF_HUB_OFFLINE: '1'
+    PYTHONUNBUFFERED: '1'
+    PYTORCH_ALLOC_CONF: expandable_segments:True
+    WANDB_HTTP_PROXY: http://127.0.0.1:7890
+    WANDB_HTTPS_PROXY: http://127.0.0.1:7890
+    PATH: /workspace/workspace/mingdong/.local-tools/ffmpeg-7.0.2-static/bin:/workspace/workspace/mingdong/miniconda3/envs/oal-train/bin:/usr/local/nvidia/bin:/usr/local/cuda/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+  distributed:
+    processes: 1
+    port: 29871
+task:
+  kind: train
+  module: ctx_kl_train
+  accepts_config: true
+  arguments:
+    --output_dir:
+      path: '{attempt}/artifacts/training'
+parameters:
+  init_model: /workspace/data/ae-state/model-cache/entries/model-afea989da22b77adc0ce9365
+  export_base: /workspace/data/ae-state/model-cache/entries/model-afea989da22b77adc0ce9365
+  ce_data: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/t32-ce-data.yaml
+  replay_data: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/t32-replay-data.yaml
+  steps: 100
+  kl_weight: 1.0
+  ce_text_only: false
+  decision_kl_weight: 0.0
+  decision_batch: 0
+  lr: 3.55e-06
+  min_lr: 1.0e-06
+  warmup_ratio: 0.1
+  weight_decay: 0.0
+  max_grad_norm: 1.0
+  frozen_prefixes:
+  - thinker.model.embed_tokens
+  - thinker.audio_tower
+  save_fractions:
+  - 1.0
+  checkpoint_root: /workspace/data/ts-overlap-20261119/task32-stage2/smoke/checkpoints
+  seed: 20261129
+  ce_workers: 2
+  replay_workers: 6
+  log_every: 10
+preflight:
+- kind: prepare
+  module: open_audio_llm.data.catalog_cache
+  arguments:
+    --data_config: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/t32-ce-data.yaml
+    --batch-size: 1
+    --world-size: 1
+    --preflight-report:
+      path: '{attempt}/artifacts/data-preflight-ce.json'
+- kind: prepare
+  module: open_audio_llm.data.catalog_cache
+  arguments:
+    --data_config: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/t32-replay-data.yaml
+    --batch-size: 1
+    --world-size: 1
+    --preflight-report:
+      path: '{attempt}/artifacts/data-preflight-replay.json'
+recording:
+  attempts_dir:
+    path: ../tasks/32-stage2-llm-arabic/attempts-smoke
+tracking:
+  pythonpath:
+  - /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/shared/code-v5/src
+  enabled: true
+  python: /workspace/workspace/mingdong/miniconda3/envs/oal-train/bin/python
+  credentials_file: /workspace/workspace/mingdong/.config/open-audio-llm/wandb-cluster.sh
+  entity: 1016097967-amphion
+  project: open-audio-llm
+  name: AmphionASR-ts-overlap-t32-stage2-ctxkl-smoke100-from1117-1gpu-codev5
+  interval: 5
+  startup_timeout: 180
+  finish_timeout: 300

@@ -168,10 +168,19 @@ CE 流的来源（版本都已按 catalog 的 `superseded_by` 走到底）。“
 
 1. **起点 / 老师 / export_base 是占位**：`ts-overlap-t31-dialog-s30000` 还没导出。三处 `PLACEHOLDER-…` 要换成 `/workspace/data/ae-state/model-cache/aliases/ts-overlap-t31-dialog-s30000` 里记的条目。阶段 1 本身是否达标还没出结果。
 2. **export_base 没有 `mtp/`**：`export()` 会把 `<export_base>/mtp` 链到每个 checkpoint，而 ae 缓存的条目（包括 11.17 的 `model-afea989…`）都没有 `mtp/`，会留下一个断开的链接。klreal 的 export_base 是 11.17 的交付包目录。评测不开 MTP 时没有影响；要出交付包，就得用一个带 `mtp/` 的阶段 1 目录（MTP 不训练，用 11.17 的即可）。
+   - **不能直接用 klreal 的 11.17 交付包**：`export()` 只写训练过的张量，其余（整个音频塔，本任务冻结）取自 export_base 的 `model.safetensors`。export_base 是 11.17 的包，导出的 checkpoint 就带回 11.17 的音频塔，阶段 1 的成果被丢掉。
+   - 定法（11-29）：阶段 1 第 3 万步导出成完整模型目录后，在目录里加 `mtp -> /workspace/data/packages/amphionasr-1.7b-v3-v18aes-mtp-candidate/model/mtp`（11.17 的 MTP，113 MB），init_model 和 export_base 都指向这个目录。启动前核对：这个目录的 `model.safetensors` 与 ae 缓存条目 `ts-overlap-t31-dialog-s30000` 的逐张量相同。
 3. ~~音频塔是否整个冻结~~：已定，整个冻结（见“学习率和冻结范围”）。
 4. **剂量远超 klreal**（上文）：KL 在 10,290 步、16 万条 CE 下是否仍把 TS 代价压在 0.5 个点内，没有证据。处理：`save_fractions: [0.25, 0.5, 1.0]`，第 0.25 处做预先写定的中途检查（见“完成条件”）。
 5. **回放没有长独白对话**：阶段 1 的对话 KL 流进不来，scene-asr 丢轮次只靠老师和现有回放守。
-6. **没做的验证**：没有冒烟。显存和速度没测：学生 FP32 + 老师 BF16，回放每卡最多 8 条 / 320 秒，和 klreal 相同；CE 流现在有在线混音，`ce_workers 2` 是否够用没测。启动器 dry-run 通过（生成了 2 节点的 sco 命令，没有建执行记录）。
+6. ~~没有冒烟~~：11-29 单卡冒烟通过（[configs/smoke-train-t32-stage2.yaml](../../configs/smoke-train-t32-stage2.yaml)，执行记录 `attempts-smoke/001`，开发机 GPU 7，11.17 代替阶段 1 作起点、老师和 export_base，100 步，其余同正式配置）。
+   - 显存：峰值分配 52.2 GiB（nvidia-smi 55.7 GB / 80 GB）。
+   - 速度：第 11–100 步每 10 步平均 0.74–1.35 秒/步（单卡，不含跨节点梯度平均）。正式 10,290 步算力约 3 小时；每步还要在 16 卡间平均 1.41B 个 FP32 梯度，跨节点这部分没测，估 3–6 小时。
+   - CE 流在线混音跟得上：训练的 100 秒里 GPU 平均利用率 60%，最长的 0% 只有 2 秒，集中在开头约 20 秒（读数据进程启动），之后没有持续空等。利用率不满是因为每卡每步只有 1 条 CE 样本，不是读数据慢。
+   - 回放 KL：第 1 步 0.0002（老师 = 学生，只差 FP32 / BF16），第 100 步 0.0019。按任务分（第 4–100 步）普通识别、热词、TS 正 / 负样本、`asr_no_kl` 来源都有 KL，确认 KL 作用在每一种回放行上。在场判断项的 KL 涨得比整体快（普通识别 0.0125），中途检查要看。
+   - 导出 11 秒；改了 290 个 LLM 张量。音频塔 398 个、embed / lm_head 2 个与 export_base 逐个相同；另有 19 个是归一化层权重，100 步的小更新在存成 BF16 时被舍掉，FP32 主权重里是在更新的。
+   - W&B：`AmphionASR-ts-overlap-t32-stage2-ctxkl-smoke100-from1117-1gpu-codev5-001`，远端 finished，`global_step` 100，13 条指标事件（`wandb-verification.json`）。
+   - 启动器 dry-run 通过（生成了 2 节点的 sco 命令，没有建执行记录）。
 7. **ACP 提交**：`sco_home` 写的是 quarkfs 上的那份（配置检查不允许挂载点以外的路径），如果仍有 11-24 那种自检超时，要用 /dev/shm 的副本提交。W&B 走开发机转发 17922，节点 0 的 IP 要先放行。
 8. **热词列表是本任务生成的**（`configs/records/include-hotwords-*.txt`，没有登记），条数与 catalog 的 `rows_with_hotwords` 逐个相等。`ts_scene_pool@ar-1spk-v1-20261129` 没有登记 Lance 记录索引，预检时在本实验的 metadata cache 里建了。
 9. S2-noctx 的配置还没写。
