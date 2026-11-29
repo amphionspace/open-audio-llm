@@ -220,6 +220,19 @@ CE 流的来源（版本都已按 catalog 的 `superseded_by` 走到底）。“
    - W&B：两个冒烟远端都是 finished，global_step 分别为 100 和 30。
    - G1 / G2 的 11.17 参照（[ctx_g12.py](../../scripts/ctx_g12.py)，打分第 6 版，pack-mtp-cap，关闭预测复用，`run-20261129T194025Z-bf4a8e92`）：G1（1,680 条）67.56，G2（662 条）88.22。第 4 版时 G1 是 67.20。
 
+## 进展
+
+- **11-29 21:44 UTC 两个臂都已启动**：交接脚本 [launch_t32_after_t31.sh](../../scripts/launch_t32_after_t31.sh) 在阶段 1 训完（21:37:48，两个节点都是 rc=0）后自动接上。
+  - 起点目录 `base-t31-dialog-s30000`：ae 缓存条目 `model-1ed2031d9b8bbb0a89536a35`（`ts-overlap-t31-dialog-s30000`）的副本，加 mtp 链接，`model.safetensors` 已用 cmp 核过与条目相同。
+  - S2：`attempts/001`，作业 `pt-8xkku6i5`，2 节点（10.119.17.0、10.119.17.233）。21:44:10 放行 W&B。
+  - S2-noctx：`attempts-noctx/001`，作业 `pt-szk8mz46`，1 节点（10.119.18.29）。这个节点在 d9 20:38 让出后由空占作业 `pt-ku7fwmns` 占着，S2-noctx 排进队列后停掉（21:44:16）。21:45:15 放行 W&B。
+  - 速度：S2 跨 2 节点第 10 步 1.24 秒/步，与单节点预演的 1.09 接近，跨节点梯度平均几乎不加时间。S2-noctx 第 10 步 2.29 秒/步（每步 2 个微批）。
+  - 预计：S2 约 22:55 到第 2,572 步（0.25），约 01:45 训完；S2-noctx 约 23:35 到 0.25，约 04:15 训完。
+  - W&B：两个 run 远端都是 running，有指标（S2 第 90 步，S2-noctx 第 60 步，21:59 核）。
+    - [S2](https://wandb.ai/1016097967-amphion/open-audio-llm/runs/AmphionASR-ts-overlap-t32-stage2-ctxkl-from-t31s30k-ce-ar-ctx3x-replaykl1-t31-10290steps-16gpu-codev5-001)
+    - [S2-noctx](https://wandb.ai/1016097967-amphion/open-audio-llm/runs/AmphionASR-ts-overlap-t32-stage2-noctx-from-t31s30k-ce-ar-replaykl1-t31-10290steps-8gpux2acc-codev5-001)
+  - 中途检查由 [t32_early_check.sh](../../scripts/t32_early_check.sh) 自动跑，两个臂各一份，在开发机 GPU 上。它会等 checkpoint-2572 出现，也等开发机上的第 3 万步守门跑完。
+
 ## 已弃用的正式训练器方案（2026-11-29 前的草案，保留）
 
 - 文件：[configs/train-data-t32-stage2.yaml](../../configs/train-data-t32-stage2.yaml)（153 个来源：11.17 配比 + 阿语按西语份额 13.75% 乘 K = 1.1668 + 纠偏），[configs/train-t32-stage2-formal.yaml](../../configs/train-t32-stage2-formal.yaml)（open-audio-llm 正式训练器，es116 的步数和学习率；执行记录目录改成 `attempts-formal-superseded`，避免误启动时和正式记录混在一起）。两份文件头都标了 SUPERSEDED。
