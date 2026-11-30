@@ -305,6 +305,11 @@ CE 流的来源（版本都已按 catalog 的 `superseded_by` 走到底）。“
   - 训练配置 `configs/train-t32-stage2-lid.yaml`、`train-t32-stage2-noctx-lid.yaml`：只改 CE 数据、检查点目录（`checkpoints-lid`、`checkpoints-noctx-lid`）和 W&B 名（加 `-arlid`），执行记录接着编号（002）。
   - 交接脚本 [launch_t32_lid.sh](../../scripts/launch_t32_lid.sh)：等新 CE 流的数据预检通过（`job_t32_preflight.sh lid`），提交 S2（停 2 个空占作业）和 S2-noctx（停 1 个），各自起 0.25 中途检查，离训完约半小时（第 9,300 步）再排最终守门。守门作业排在队列里时会抢任何空出来的节点，最多只等 90 分钟模型，所以不提前排。
   - `job_t32_admit.sh` 重启 W&B 转发时也用本机锁，和守门的放行不会互相冲掉。
+- **11-30 05:38 UTC 第二轮开训**（[launch_t32_lid.sh](../../scripts/launch_t32_lid.sh)，日志 `task32-stage2/handoff-lid.log`）。新 CE 流的数据预检 05:34 / 05:36 通过（`task32-stage2/preflight/data-preflight-t32-ce{,-noctx}-lid.json`）。
+  - S2：`attempts/002`，作业 `pt-zhdykkku`，2 节点（10.119.18.31、10.119.18.98），05:38 放行。约 1.2 秒一步，W&B `AmphionASR-ts-overlap-t32-stage2-ctxkl-from-t31s30k-ce-ar-ctx3x-replaykl1-t31-10290steps-16gpu-codev5-arlid-002`，远端 running，05:5x 已有 19 行指标。
+  - S2-noctx：`attempts-noctx/002`，作业 `pt-hiam5u1m`，1 节点（10.119.17.3），05:53 放行。W&B `…-8gpux2acc-codev5-arlid-002`。
+  - 中途检查：两份 `t32_early_check.sh`（缓存名 `ts-overlap-t32-s2lid-ck2572`、`ts-overlap-t32-noctxlid-ck2572`），开发机 GPU 对 0/2/4 和 2/4/4，锁在 `/dev/shm`。
+  - **误排守门（已处理）**：S2-noctx 的提交在后台跑，它的守门等待在 05:38 读到的最新执行记录还是已训完的 `attempts-noctx/001`，于是立刻排了 3 个守门作业。其中 `pt-gsegi02x` 占了一个空节点等模型，按 90 分钟上限会白白超时。05:52 停掉这 3 个作业（`pt-gsegi02x`、`pt-dl1qawnz`、`pt-rf88h5zt`），旧的 node-0 和 wandb-ready 标记挪到 `gate-noctxlid-s10290-t31gates/stray-0538/`。脚本改成直接指定执行记录目录（002），S2-noctx 的守门等待另起一个进程补上。主启动进程也停了：它停在 `wait`，返回后会按旧的字节偏移读改过的脚本。它派生的子进程照常在跑。
 
 ## 已弃用的正式训练器方案（2026-11-29 前的草案，保留）
 

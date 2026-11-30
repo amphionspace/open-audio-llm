@@ -38,11 +38,13 @@ submit $E/configs/train-t32-stage2-noctx-lid.yaml $E/tasks/32-stage2-llm-arabic/
      > $K/early-noctxlid.log 2>&1 &
 # Gates are queued about half an hour before each training ends: a queued gate job takes any node that frees and waits
 # at most 90 min for its model, so queued at the start it could time out on another job's freed node.
-gate() {  # ATTEMPTS_DIR CKPT_ROOT NAME TAG
-  local a=$(ls -d $1/[0-9]* | tail -1)
+# The attempt dir is named, not taken as the newest: the S2-noctx submit runs in the background, and on 11-30 05:38 the
+# newest dir was still attempts-noctx/001 (finished), so its gates were queued at once (stopped at 05:52).
+gate() {  # ATTEMPT_DIR CKPT_ROOT NAME TAG
+  local a=$1
   until [ "$(grep -oE '^step [0-9]+/' $a/logs/process.log 2>/dev/null | tail -1 | grep -oE '[0-9]+')" -ge 9300 ] 2>/dev/null; do sleep 120; done
   log "queue gates $4"
   bash $E/scripts/launch_t32_gate.sh $2 10290 $3 $4 "t31gates ar d27" > /dev/null 2>&1; }
-gate $E/tasks/32-stage2-llm-arabic/attempts $K/checkpoints-lid ts-overlap-t32-s2lid-s10290 s2lid-s10290 &
-gate $E/tasks/32-stage2-llm-arabic/attempts-noctx $K/checkpoints-noctx-lid ts-overlap-t32-noctxlid-s10290 noctxlid-s10290 &
+gate $E/tasks/32-stage2-llm-arabic/attempts/002 $K/checkpoints-lid ts-overlap-t32-s2lid-s10290 s2lid-s10290 &
+gate $E/tasks/32-stage2-llm-arabic/attempts-noctx/002 $K/checkpoints-noctx-lid ts-overlap-t32-noctxlid-s10290 noctxlid-s10290 &
 wait; log done
