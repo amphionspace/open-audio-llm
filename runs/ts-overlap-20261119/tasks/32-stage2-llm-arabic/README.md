@@ -274,6 +274,23 @@ CE 流的来源（版本都已按 catalog 的 `superseded_by` 走到底）。“
   - 判成阿语的英文几乎都在 GigaSpeech：34.2%（8,684 / 25,376，按全部英文条目算），LibriSpeech test_other 0.7%、test_clean 0.3%。输出是整句译成阿拉伯文，例如 "the three modes of management" → "الطرق الثلاثة للإدارة."。
   - 定位（只用已有日志和输出）：`ctx_kl_train` 对回放的每一条都算 KL，`replay_kl: false` 的来源（GigaSpeech train 在内）只是记成 `asr_no_kl` 这一类，也受 KL 约束。按任务分的判断项 KL（`artifacts/training/replay-kl-by-task.jsonl`）全程平稳：普通识别 0.024–0.068，无 KL 标记的普通识别 0.019–0.033。这是对整个回放的平均，英文口语只占一小份，它的漂移在平均里看不出来。下一步：算回放里英文口语的份额，按语种拆判断项 KL。
   - S2-noctx 中途检查（`/workspace/data/ae-runs/ts-overlap-t32-noctx-ck2572/runs/`）：v12 字错率 / 误报 / 漏识 10.34 / 233 / 222，英文 TS 误报 550、漏识 340，ar-asr-test 判成阿语 99.7%，误报和阿语两条停训线都没碰；asrfull 还在跑。和 S2 比，S2 往"不出字"挪得更多（v12 误报 136 / 漏识 299，英文 TS 458 / 440），这次偏移跟着纠偏数据走。
+- **11-30 03:4x UTC 英文判成阿语：定位到训练数据**（只用已有模型和数据，没有训练）。
+  - **根因：`yodas_ar@ar-train-v1.1-20261128` 将近一半是英文语音，标注是阿语翻译字幕**。[ar_train_lid_probe.py](../../scripts/ar_train_lid_probe.py) 从阶段 2 用的 7 个阿语来源各抽 300 条（2–30 秒，固定种子），整段送给原版 Qwen3-ASR-1.7B（`ar-lid-swap-origall-on1117`，自动判语种，任务 30 里 ar-asr-test 96.6% 判成阿语）：
+
+  | 来源 | 判成阿语 | 判成英语 | 其中输出 ≥ 3 个英文词 | 其他 |
+  |---|---:|---:|---:|---|
+  | common_voice_ar / fleurs_ar / mgb2 / emilia2 | 100% | 0 | 0 | |
+  | opendatalab_multilingual | 99.7% | 0.3% | 1 | |
+  | masc | 92.0% | 7.3% | 16（5.3%） | |
+  | **yodas_ar** | **40.0%** | **45.7%** | **133（44.3%）** | 韩语 11、无语音 11、土耳其语 6、法语 5 |
+
+    - 例："This is the back of the brain." 标成 "هذا هو الجزء الخلفي من الدماغ."；"And I absolutely love how the team brought them together." 标成 "وأحب تماما كيف كونها الفريق."。原文和标注逐句对应，是 YouTube 英文视频配阿语字幕。
+    - 怎么过的清洗：双引擎都按 `language = "ar"` 强制解码（`clean-ar.toml`）。英文语音被强制解成阿语时，引擎输出的就是阿语译文，能和翻译字幕对上。上面那条记录 Qwen3-ASR 对字幕的字错率 33.33%、whisper 66.67%，门槛 50%，`pass: true`。试跑报告只看了被拒的样本（"字幕是英、韩、西、法语翻译……"），留下来的没核对。
+    - 份额：阿语普通识别 CE（含热词）里 yodas_ar 和 masc 各占约 21%（各 14,161 / 67,679）。按抽样比例估，约 11% 的阿语 CE 样本是"英文语音 → language Arabic + 阿语译文"。
+  - 和症状对得上：S2 终版判成阿语的 GigaSpeech 里，YouTube 部分 39.3%，播客 25.9%，LibriSpeech（朗读）不到 1%，和句子长短基本无关；输出是整句译文，不是阿语字母拼写英文。
+  - 放大因素：回放里英文普通识别只占 2.65%（GigaSpeech 1.01%，common_voice_en、librispeech 各 0.76%），平均每步约 0.2 条，英文的语种判断几乎没被约束住。按任务分的判断项 KL 是全回放的平均，看不出英文这一小块的漂移。
+  - 不是纠偏数据造成的：S2-noctx 第 2,572 步 GigaSpeech 也有 22.2% 判成阿语（中途检查 asrfull 的中间结果，240,204 条预测），LibriSpeech 0.4%。
+  - 修法（数据层，最小）：yodas_ar、masc 用不强制语种的语种判别重新过滤，只留阿语语音，出新版本；其他阿语来源抽检已干净。葡语 pt-train-v2 用同样的强制语种清洗，进葡语轮之前先按同一办法抽检。
 
 ## 已弃用的正式训练器方案（2026-11-29 前的草案，保留）
 
