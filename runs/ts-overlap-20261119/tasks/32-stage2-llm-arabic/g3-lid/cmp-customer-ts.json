@@ -1,0 +1,89 @@
+{
+  "run_a": "/workspace/data/ae-runs/ts-overlap-t32-noctxlid-s10290/runs/run-20261130T124342Z-b6391708",
+  "run_b": "/workspace/data/ae-runs/ts-overlap-t32-s2lid-s10290/runs/run-20261130T103433Z-79af0196",
+  "scoring": {
+    "version": 6,
+    "normalization": "v4: zh varieties and ja by character, others by word (CJK ideographs one each); zh: NFKC, lower, GigaSpeech tags, OpenCC t2s, Arabic numerals read in Chinese (4+ digit runs digit by digit, else cn2an an2cn), punctuation and symbols, SpeechIO fillers 呃啊 and erhua; v3: 幺/两/〇 read as 一/二/零 inside 3+ Chinese digit runs; v4: ja by character on v1 text; v5: zh Chinese numerals written as Arabic digits (zh-num-v1) before the numerals are read; ar: Open Universal Arabic ASR Leaderboard normalizer (no diacritics, tatweel or superscript alef; alef/hamza seats unified; Western digits; lone wa joined) on v1 text; v6: zh-num-v1 decided without spaces, punctuation and 儿, each Arabic number read the way closest to the other side (value, digits, 两, original Chinese), reference units as written; en: Whisper EnglishTextNormalizer; presence on v1 text",
+    "normalizers": {
+      "cn2an": "0.5.24",
+      "opencc": "0.1.7",
+      "whisper-normalizer": "0.1.15"
+    }
+  },
+  "resamples": 2000,
+  "confidence": 0.95,
+  "seed": 20261112,
+  "cluster_by": null,
+  "samples": 6,
+  "clusters": 6,
+  "protocol_differences": {},
+  "skipped_sources": [],
+  "overall": {
+    "all/CER": {
+      "error_rate": {
+        "a": 0.17708333333333334,
+        "b": 0.17708333333333334,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      },
+      "false_alarm_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.2,
+        "b": 0.2,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    }
+  },
+  "sources": {
+    "tdtech_customer_bench@v4-20261104:owner/ts_asr/zh": {
+      "error_rate": {
+        "a": 0.17708333333333334,
+        "b": 0.17708333333333334,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      },
+      "false_alarm_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.2,
+        "b": 0.2,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    }
+  }
+}
