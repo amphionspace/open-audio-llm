@@ -4,7 +4,8 @@ language=ar, which can turn English speech into an Arabic translation that agree
 N records (2-30 s, fixed seed) of each source version stage 2 trained on, sends the audio whole to a served model with
 automatic language (the original Qwen3-ASR-1.7B: 96.6% Arabic on ar-asr-test, task 30) and records its language tag and
 text next to the record's Arabic text.
-usage: ar_train_lid_probe.py URL MODEL N OUT_JSONL   (amphion-eval python)
+usage: ar_train_lid_probe.py URL MODEL N OUT_JSONL [SOURCES_JSON]   (amphion-eval python; SOURCES_JSON = {dataset:
+[version dir, file prefix]} for other sources, e.g. another language's train versions)
 """
 import base64
 import gzip
@@ -51,8 +52,9 @@ def wav(s, r):
 
 def main():
     url, model, n, out = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
+    sources = json.load(open(sys.argv[5])) if len(sys.argv) > 5 else SOURCES
     jobs = []
-    for ds, (version, prefix) in SOURCES.items():
+    for ds, (version, prefix) in sources.items():
         rows = records(ds, version, prefix)
         random.Random(20261130).shuffle(rows)
         jobs += [(ds, s, r) for s, r in rows[:n]]
