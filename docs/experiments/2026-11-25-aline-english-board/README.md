@@ -1171,6 +1171,13 @@ run id：普通识别 run-20261129T223242Z-594135a8、西语 run-20261129T223342
 - **测试侧名单换成 eval_overlap v2**（`board-en-v2-20261130`，数据侧 11-30 修了 ≥ 13 词规则的漏记）。
   - q2 的干净子集用 v2 的 lineage 名单，加上 URGENT24 的 RIR 名单。
   - q1c 按 v2 重算：−0.004 [−0.139, +0.104]，和 v1 相同，结论不变。
+- **VoxPopuli 语种核查**（数据侧 11-30，`/workspace/workspace/mingdong/data/amphiondata/voxpopuli-lid-20261130`）：
+  - 查的问题：打标时强制英文，混在里面的非英语语音可能被 Musci 翻译成英文后留下来。
+  - 判据：whisper-large-v3 和原版 Qwen3-ASR 都不强制语种，两个都判为非英语才算。
+  - 保留的 78,443 条：非英语 3 条（0.004%），逐条看都不是真翻译。一条是开头有法语串场，一条是带口音的英语，一条是 1.2 秒的单词听错。
+  - 被拒的 1,557 条：非英语 36 条，其中 5 条是 Musci 把外语翻译成了英文，都已被错误率规则挡掉。
+  - 所以 q2 不需要重训，也不排除这 3 条。
+
 - **训练**：attempt 148，05:12Z 出第一步。W&B 远端已核对 train/loss 和 train/replay_kl，与本地日志一致。
   - 名称：AmphionASR-ts-robust-q2-board-nomusci-from-q1cc055-musci-kd-v2-giga220k-ami61k-vox80k-10k-codev41-148。
 - **训练后的评测**按上面写定的规则自动接上（`scratch/acp-dev/q2-post.sh`），判定用 `q2-verdict.sh`。
