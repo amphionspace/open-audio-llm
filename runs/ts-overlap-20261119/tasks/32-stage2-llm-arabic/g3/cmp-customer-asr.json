@@ -1,0 +1,91 @@
+{
+  "run_a": "/workspace/data/ae-runs/ts-overlap-t32-noctx-s10290/runs/run-20261130T043324Z-a19de2fe",
+  "run_b": "/workspace/data/ae-runs/ts-overlap-t32-s2-s10290/runs/run-20261130T023804Z-bebeb7de",
+  "scoring": {
+    "version": 6,
+    "normalization": "v4: zh varieties and ja by character, others by word (CJK ideographs one each); zh: NFKC, lower, GigaSpeech tags, OpenCC t2s, Arabic numerals read in Chinese (4+ digit runs digit by digit, else cn2an an2cn), punctuation and symbols, SpeechIO fillers 呃啊 and erhua; v3: 幺/两/〇 read as 一/二/零 inside 3+ Chinese digit runs; v4: ja by character on v1 text; v5: zh Chinese numerals written as Arabic digits (zh-num-v1) before the numerals are read; ar: Open Universal Arabic ASR Leaderboard normalizer (no diacritics, tatweel or superscript alef; alef/hamza seats unified; Western digits; lone wa joined) on v1 text; v6: zh-num-v1 decided without spaces, punctuation and 儿, each Arabic number read the way closest to the other side (value, digits, 两, original Chinese), reference units as written; en: Whisper EnglishTextNormalizer; presence on v1 text",
+    "normalizers": {
+      "cn2an": "0.5.24",
+      "opencc": "0.1.7",
+      "whisper-normalizer": "0.1.15"
+    }
+  },
+  "resamples": 2000,
+  "confidence": 0.95,
+  "seed": 20261112,
+  "cluster_by": null,
+  "samples": 155,
+  "clusters": 155,
+  "protocol_differences": {},
+  "skipped_sources": [],
+  "overall": {
+    "all/CER": {
+      "error_rate": {
+        "a": 0.32992700729927005,
+        "b": 0.24525547445255474,
+        "diff": -0.0846715328467153,
+        "ci": [
+          -0.29035115058957967,
+          0.01742338050202658
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0064516129032258064,
+        "diff": 0.0064516129032258064,
+        "ci": [
+          0.0,
+          0.01935483870967742
+        ],
+        "significant": false
+      }
+    }
+  },
+  "sources": {
+    "tdtech_customer_bench@v5-20261105:general/asr/zh": {
+      "error_rate": {
+        "a": 0.45023696682464454,
+        "b": 0.16587677725118483,
+        "diff": -0.2843601895734597,
+        "ci": [
+          -1.1214953271028036,
+          0.010702532761356265
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.05555555555555555,
+        "diff": 0.05555555555555555,
+        "ci": [
+          0.0,
+          0.1875
+        ],
+        "significant": false
+      }
+    },
+    "tdtech_customer_bench@v5-20261105:police-cmd/asr/zh": {
+      "error_rate": {
+        "a": 0.27637130801687765,
+        "b": 0.2805907172995781,
+        "diff": 0.004219409282700426,
+        "ci": [
+          -0.021146156862921883,
+          0.0286980556614563
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    }
+  }
+}

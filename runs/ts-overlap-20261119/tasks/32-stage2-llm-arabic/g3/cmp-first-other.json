@@ -1,0 +1,417 @@
+{
+  "run_a": "/workspace/data/ae-runs/ts-overlap-t32-noctx-s10290/runs/run-20261130T041844Z-21fdb8bb",
+  "run_b": "/workspace/data/ae-runs/ts-overlap-t32-s2-s10290/runs/run-20261130T022239Z-ef2cdc23",
+  "scoring": {
+    "version": 6,
+    "normalization": "v4: zh varieties and ja by character, others by word (CJK ideographs one each); zh: NFKC, lower, GigaSpeech tags, OpenCC t2s, Arabic numerals read in Chinese (4+ digit runs digit by digit, else cn2an an2cn), punctuation and symbols, SpeechIO fillers 呃啊 and erhua; v3: 幺/两/〇 read as 一/二/零 inside 3+ Chinese digit runs; v4: ja by character on v1 text; v5: zh Chinese numerals written as Arabic digits (zh-num-v1) before the numerals are read; ar: Open Universal Arabic ASR Leaderboard normalizer (no diacritics, tatweel or superscript alef; alef/hamza seats unified; Western digits; lone wa joined) on v1 text; v6: zh-num-v1 decided without spaces, punctuation and 儿, each Arabic number read the way closest to the other side (value, digits, 两, original Chinese), reference units as written; en: Whisper EnglishTextNormalizer; presence on v1 text",
+    "normalizers": {
+      "cn2an": "0.5.24",
+      "opencc": "0.1.7",
+      "whisper-normalizer": "0.1.15"
+    }
+  },
+  "resamples": 2000,
+  "confidence": 0.95,
+  "seed": 20261112,
+  "cluster_by": null,
+  "samples": 9030,
+  "clusters": 9030,
+  "protocol_differences": {},
+  "skipped_sources": [],
+  "overall": {
+    "all/CER": {
+      "error_rate": {
+        "a": 0.22440226250122064,
+        "b": 0.22237036814470393,
+        "diff": -0.0020318943565167114,
+        "ci": [
+          -0.004439547673969697,
+          0.0004444245378585205
+        ],
+        "significant": false
+      },
+      "false_alarm_rate": {
+        "a": 0.04893194237456532,
+        "b": 0.04272230501738698,
+        "diff": -0.0062096373571783395,
+        "ci": [
+          -0.009031384703340086,
+          -0.003458412670852047
+        ],
+        "significant": true
+      },
+      "miss_rate": {
+        "a": 0.008992805755395683,
+        "b": 0.009992006394884092,
+        "diff": 0.0009992006394884088,
+        "ci": [
+          -0.00039936301637771013,
+          0.002437724328745814
+        ],
+        "significant": false
+      }
+    }
+  },
+  "sources": {
+    "ts_asr_nearfar@firstother-v3-20261105:control-aishell4-ef-mf-neg/ts_asr/zh": {
+      "false_alarm_rate": {
+        "a": 0.1016260162601626,
+        "b": 0.08943089430894309,
+        "diff": -0.01219512195121951,
+        "ci": [
+          -0.028228663314614075,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "ts_asr_nearfar@firstother-v3-20261105:control-aishell4-ef-mf-pos/ts_asr/zh": {
+      "error_rate": {
+        "a": 0.16530900401868143,
+        "b": 0.16310053944462546,
+        "diff": -0.0022084645740559627,
+        "ci": [
+          -0.010132315958749253,
+          0.003738129053186841
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0040650406504065045,
+        "b": 0.0040650406504065045,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "ts_asr_nearfar@firstother-v3-20261105:control-alimeeting-ed-mf-neg/ts_asr/zh": {
+      "false_alarm_rate": {
+        "a": 0.045454545454545456,
+        "b": 0.045454545454545456,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "ts_asr_nearfar@firstother-v3-20261105:control-alimeeting-ed-mf-pos/ts_asr/zh": {
+      "error_rate": {
+        "a": 0.0841181086913871,
+        "b": 0.07985089268196979,
+        "diff": -0.0042672160094173045,
+        "ci": [
+          -0.009818838064230211,
+          4.7259837952439806e-05
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "ts_asr_nearfar@firstother-v3-20261105:control-alimeeting-ef-mf-neg/ts_asr/zh": {
+      "false_alarm_rate": {
+        "a": 0.06818181818181818,
+        "b": 0.056818181818181816,
+        "diff": -0.01136363636363636,
+        "ci": [
+          -0.030679580398394298,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "ts_asr_nearfar@firstother-v3-20261105:control-alimeeting-ef-mf-pos/ts_asr/zh": {
+      "error_rate": {
+        "a": 0.07774180890720031,
+        "b": 0.07602511281145773,
+        "diff": -0.0017166960957425842,
+        "ci": [
+          -0.005369884629649265,
+          0.0020679250582901114
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "ts_asr_nearfar@firstother-v3-20261105:control-alimeeting-en-mf-neg/ts_asr/zh": {
+      "false_alarm_rate": {
+        "a": 0.045454545454545456,
+        "b": 0.03977272727272727,
+        "diff": -0.005681818181818184,
+        "ci": [
+          -0.026881720430107524,
+          0.01205001825483752
+        ],
+        "significant": false
+      }
+    },
+    "ts_asr_nearfar@firstother-v3-20261105:control-alimeeting-en-mf-pos/ts_asr/zh": {
+      "error_rate": {
+        "a": 0.07749656660780851,
+        "b": 0.0726407690798509,
+        "diff": -0.004855797527957617,
+        "ci": [
+          -0.00816415892258311,
+          -0.0019446857886239448
+        ],
+        "significant": true
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "ts_asr_nearfar@firstother-v3-20261105:crowded-aishell4-ef-mf-neg/ts_asr/zh": {
+      "false_alarm_rate": {
+        "a": 0.0859375,
+        "b": 0.08072916666666667,
+        "diff": -0.005208333333333329,
+        "ci": [
+          -0.016394565461486633,
+          0.00503810141719462
+        ],
+        "significant": false
+      }
+    },
+    "ts_asr_nearfar@firstother-v3-20261105:crowded-aishell4-ef-mf-pos/ts_asr/zh": {
+      "error_rate": {
+        "a": 0.3562936258341643,
+        "b": 0.3560635115440669,
+        "diff": -0.00023011429009739404,
+        "ci": [
+          -0.01394911842053373,
+          0.011125352927092639
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.036458333333333336,
+        "b": 0.036458333333333336,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "ts_asr_nearfar@firstother-v3-20261105:crowded-alimeeting-ed-mf-neg/ts_asr/zh": {
+      "false_alarm_rate": {
+        "a": 0.04288702928870293,
+        "b": 0.034518828451882845,
+        "diff": -0.008368200836820085,
+        "ci": [
+          -0.014493129083126832,
+          -0.003194803208483448
+        ],
+        "significant": true
+      }
+    },
+    "ts_asr_nearfar@firstother-v3-20261105:crowded-alimeeting-ed-mf-pos/ts_asr/zh": {
+      "error_rate": {
+        "a": 0.26499312568150574,
+        "b": 0.2617218982600863,
+        "diff": -0.0032712274214194426,
+        "ci": [
+          -0.010819225863119467,
+          0.004027421282915408
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.009414225941422594,
+        "b": 0.011506276150627616,
+        "diff": 0.002092050209205021,
+        "ci": [
+          0.0,
+          0.005302791602718081
+        ],
+        "significant": false
+      }
+    },
+    "ts_asr_nearfar@firstother-v3-20261105:crowded-alimeeting-ef-mf-neg/ts_asr/zh": {
+      "false_alarm_rate": {
+        "a": 0.03556485355648536,
+        "b": 0.03347280334728033,
+        "diff": -0.0020920502092050264,
+        "ci": [
+          -0.00758417096941737,
+          0.004061535908909431
+        ],
+        "significant": false
+      }
+    },
+    "ts_asr_nearfar@firstother-v3-20261105:crowded-alimeeting-ef-mf-pos/ts_asr/zh": {
+      "error_rate": {
+        "a": 0.2560091025458683,
+        "b": 0.2606077845730811,
+        "diff": 0.004598682027212808,
+        "ci": [
+          -0.0012440101812053906,
+          0.010895053250703099
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0041841004184100415,
+        "b": 0.0031380753138075313,
+        "diff": -0.0010460251046025102,
+        "ci": [
+          -0.0032538844178142683,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "ts_asr_nearfar@firstother-v3-20261105:crowded-alimeeting-en-mf-neg/ts_asr/zh": {
+      "false_alarm_rate": {
+        "a": 0.03765690376569038,
+        "b": 0.030334728033472803,
+        "diff": -0.007322175732217575,
+        "ci": [
+          -0.013043478260869563,
+          -0.002229161662262795
+        ],
+        "significant": true
+      }
+    },
+    "ts_asr_nearfar@firstother-v3-20261105:crowded-alimeeting-en-mf-pos/ts_asr/zh": {
+      "error_rate": {
+        "a": 0.25693357986061727,
+        "b": 0.2521926705542123,
+        "diff": -0.004740909306404972,
+        "ci": [
+          -0.011750147475154307,
+          0.0016840986673197964
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.007322175732217573,
+        "b": 0.010460251046025104,
+        "diff": 0.003138075313807531,
+        "ci": [
+          -0.0010695187165775397,
+          0.008163473765399927
+        ],
+        "significant": false
+      }
+    },
+    "ts_asr_nearfar@firstother-v3-20261105:crowded-lowsim-aishell4-ef-mf-pos/ts_asr/zh": {
+      "error_rate": {
+        "a": 0.3951165371809101,
+        "b": 0.3954864964853866,
+        "diff": 0.00036995930447647485,
+        "ci": [
+          -0.02103013377442504,
+          0.017408211124322857
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.041237113402061855,
+        "b": 0.041237113402061855,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "ts_asr_nearfar@firstother-v3-20261105:crowded-lowsim-alimeeting-ed-mf-pos/ts_asr/zh": {
+      "error_rate": {
+        "a": 0.3164179104477612,
+        "b": 0.3105099502487562,
+        "diff": -0.005907960199004969,
+        "ci": [
+          -0.019949438590777847,
+          0.008680108723973004
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0078125,
+        "b": 0.0078125,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "ts_asr_nearfar@firstother-v3-20261105:crowded-lowsim-alimeeting-ef-mf-pos/ts_asr/zh": {
+      "error_rate": {
+        "a": 0.37635239567233386,
+        "b": 0.3753587988518437,
+        "diff": -0.0009935968204901613,
+        "ci": [
+          -0.016823797775407982,
+          0.014433084279967315
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.00847457627118644,
+        "b": 0.00423728813559322,
+        "diff": -0.00423728813559322,
+        "ci": [
+          -0.013392857142857142,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "ts_asr_nearfar@firstother-v3-20261105:crowded-lowsim-alimeeting-en-mf-pos/ts_asr/zh": {
+      "error_rate": {
+        "a": 0.32632313365892557,
+        "b": 0.32542609389016247,
+        "diff": -0.0008970397687630971,
+        "ci": [
+          -0.015339798688406923,
+          0.01403119413126117
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0038314176245210726,
+        "b": 0.011494252873563218,
+        "diff": 0.007662835249042146,
+        "ci": [
+          -0.007462686567164179,
+          0.023622047244094488
+        ],
+        "significant": false
+      }
+    }
+  }
+}
