@@ -29,8 +29,10 @@ CATALOG = Path("/workspace/data/registry/catalog")
 DATA_ROOT = Path("/workspace/data")  # roots.json aidc_data
 SRC = E / "configs/train-data-encreplay-t31.yaml"
 ASR_REPLAY = E / "configs/train-data-asrreplay-t31.yaml"
-CE_OUT = E / "configs/t32-ce-data.yaml"
-CE_NOCTX_OUT = E / "configs/t32-ce-data-noctx.yaml"  # S2-noctx (ctx spec section 3)
+# Second round (11-30): yodas_ar and masc re-filtered by language. The first round's t32-ce-data.yaml / -noctx.yaml
+# (yodas_ar v1.1, masc v1, both retired) stay as attempts 001 read them; this script now writes the -lid files.
+CE_OUT = E / "configs/t32-ce-data-lid.yaml"
+CE_NOCTX_OUT = E / "configs/t32-ce-data-noctx-lid.yaml"  # S2-noctx (ctx spec section 3)
 REPLAY_OUT = E / "configs/t32-replay-data.yaml"
 FORMAL_OUT = E / "configs/train-data-t32-stage2.yaml"  # superseded
 RECORDS = E / "configs/records"
@@ -52,10 +54,13 @@ FORMAL_BATCHING = {"accumulation": 2, "max_duration": 240, "max_samples": 6}
 # non-primary language) 1 u. Arabic: CV ar (32,353) and FLEURS ar (2,088) take the CV / FLEURS tiers, every large
 # source 1 u; emilia2 (8,333.71 h of Qwen3-ASR-like pseudo labels) is one source at 1 u, not weighted by its hours.
 AR = "ar-train-v1-20261128"
-# yodas_ar v1 was retired for 377 truncated wav files; v1.1 is the end of its superseded_by chain.
+# yodas_ar v1 was retired for 377 truncated wav files, v1.1 (45.7% English speech with Arabic translated subtitles,
+# tasks/32 README) and masc v1 for non-Arabic speech; ar-train-lid-20261130 keeps the rows an unforced language check
+# calls Arabic (audio-data-contract PR #350).
+LID = "ar-train-lid-20261130"
 PLAIN = [("common_voice_ar", AR, 0.25), ("fleurs_ar", AR, 0.125), ("mgb2", AR, 1.0),
-         ("yodas_ar", "ar-train-v1.1-20261128", 1.0),
-         ("masc", AR, 1.0), ("opendatalab_multilingual", AR, 1.0), ("emilia2", AR, 1.0)]
+         ("yodas_ar", LID, 1.0),
+         ("masc", LID, 1.0), ("opendatalab_multilingual", AR, 1.0), ("emilia2", AR, 1.0)]
 # Hotword rows (custom.hotwords) of the human-transcribed sources, same tiers. emilia2 is left out: pseudo labels, and
 # its 1.94 M hotword rows would be a ~200 MB include list read by every rank; the six sources hold 447,935 rows,
 # several times the hotword samples this run draws.
@@ -294,9 +299,9 @@ def main():
     assert sum(s["weight"] for s in noctx["train"]) == epoch
     CE_NOCTX_OUT.write_text(f"""\
 # tasks/32 S2-noctx (ctx stage-2 spec section 3, oal-ctx-grpo 1299ff9), CE stream of scripts/ctx_kl_train.py; written by
-# scripts/make_t32_configs.py. = configs/t32-ce-data.yaml without the 5 context-correction lists: the same {epoch} CE
+# scripts/make_t32_configs.py. = configs/{CE_OUT.name} without the 5 context-correction lists: the same {epoch} CE
 # samples ({RANKS} x {steps} steps), all Arabic, split by the same unrounded Spanish-block weights (largest remainder),
-# so each Arabic quota is that of t32-ce-data.yaml x {epoch}/{ar_samples}. Every other section as t32-ce-data.yaml.
+# so each Arabic quota is that of {CE_OUT.name} x {epoch}/{ar_samples}. Every other section as {CE_OUT.name}.
 """ + yaml.safe_dump(noctx, sort_keys=False, allow_unicode=True, width=160))
     print("wrote", CE_NOCTX_OUT, len(noctx["train"]), "sources")
 
@@ -325,6 +330,8 @@ def main():
     print(f"wrote {REPLAY_OUT} {len(rp['train'])} sources, total weight {sum(s['weight'] for s in rp['train']):.4f},"
           f" window {window}")
 
+    # The superseded formal-trainer variant below stays as first written (yodas_ar v1.1, masc v1); not rewritten.
+    return
     # ---- formal-trainer variant (superseded, reproduced unchanged)
     formal = copy.deepcopy(base_cfg)
     ctx_frac = CTX_VIEWS * CTX_RECORDS / ES116_SAMPLES

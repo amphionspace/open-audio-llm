@@ -14,8 +14,11 @@ while :; do
         | awk -F'|' '$2 ~ /pt-/ && $6 ~ /Running/ {gsub(/ /, "", $5); print $5}' | grep -E '^[0-9.]+$' | sort -u)
   [ $(echo "$ips" | grep -c .) -ge $n ] && break; sleep 10
 done
-cur=$(pgrep -af "^python3 -I $FWD 17922" | awk '{print $NF}' | head -1); allow=$cur
-for ip in $ips; do echo ",$allow," | grep -q ",$ip," || allow=${allow:+$allow,}$ip; done
-pkill -f "^python3 -I $FWD 17922"; sleep 2
-setsid nohup python3 -I $FWD 17922 7890 10.119.18.89 $allow >> $LOG 2>&1 < /dev/null &
-sleep 5; pgrep -af "^python3 -I $FWD 17922" | grep -q -- "$allow" && echo "admitted $(echo $ips) for $job ($allow) $(date -u +%FT%TZ)"
+# under the same tmpfs lock as job_t31_gate_submit.sh, so a gate admission at the same moment keeps this one's IPs
+( flock 9
+  cur=$(pgrep -af "^python3 -I $FWD 17922" | awk '{print $NF}' | head -1); allow=$cur
+  for ip in $ips; do echo ",$allow," | grep -q ",$ip," || allow=${allow:+$allow,}$ip; done
+  pkill -f "^python3 -I $FWD 17922"; sleep 2
+  setsid nohup python3 -I $FWD 17922 7890 10.119.18.89 $allow >> $LOG 2>&1 < /dev/null 9>&- &
+  sleep 5; pgrep -af "^python3 -I $FWD 17922" | grep -q -- "$allow" && echo "admitted $(echo $ips) for $job ($allow) $(date -u +%FT%TZ)"
+) 9> /dev/shm/fwd17922.lock
