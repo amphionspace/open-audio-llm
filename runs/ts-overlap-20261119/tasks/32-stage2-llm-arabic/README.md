@@ -232,6 +232,10 @@ CE 流的来源（版本都已按 catalog 的 `superseded_by` 走到底）。“
     - [S2](https://wandb.ai/1016097967-amphion/open-audio-llm/runs/AmphionASR-ts-overlap-t32-stage2-ctxkl-from-t31s30k-ce-ar-ctx3x-replaykl1-t31-10290steps-16gpu-codev5-001)
     - [S2-noctx](https://wandb.ai/1016097967-amphion/open-audio-llm/runs/AmphionASR-ts-overlap-t32-stage2-noctx-from-t31s30k-ce-ar-replaykl1-t31-10290steps-8gpux2acc-codev5-001)
   - 中途检查由 [t32_early_check.sh](../../scripts/t32_early_check.sh) 自动跑，两个臂各一份，在开发机 GPU 上。它会等 checkpoint-2572 出现，也等开发机上的第 3 万步守门跑完。
+- 11-29 23:47 UTC：阶段 1 守门 23:44 跑完后，两份中途检查同时在 GPU 2–5 上起了服务。S2 的 core 和 S2-noctx 的 asrfull 都在 GPU 2–3 上，端口都是 19920，可能给错模型打分。
+  - 原因：每条 lane 的 flock 锁文件放在 `/workspace`（quarkfs，FUSE）上，那一刻两边都拿到了同一把锁。事后单独测，锁又是生效的，原因没查清。
+  - 处理：S2-noctx 那份在服务就绪前停掉（23:50，没有产生评测 run）；锁改放本地 tmpfs `/dev/shm/t32-gpu-locks`；已缓存的模型重跑时不再放一遍。S2-noctx 的检查等 S2 的 core 和 ar 两条 lane 跑完再重跑（`early-t32noctx-ck2572/logs/rerun-launcher.log`）。
+  - S2 的三条 lane 没受影响，在 GPU 0–5 上照常跑。开发机上 6 个服务一起从 quarkfs 加载，起服务就用了 10 分钟以上。
 
 ## 已弃用的正式训练器方案（2026-11-29 前的草案，保留）
 
