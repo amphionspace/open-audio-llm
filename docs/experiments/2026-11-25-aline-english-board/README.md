@@ -1153,6 +1153,28 @@ run id：普通识别 run-20261129T223242Z-594135a8、西语 run-20261129T223342
    - 原因：数据侧 11-30 的 RIR 核查发现，原来那 477 条里有 144 条的 RIR 在训练池里。这批验证集的 RIR 取自 DNS5 里的 SLR26 模拟 RIR，和我们训练用的 sim_rir_slr26 / slr28 是同一批。
    - 名单：`urgent2024/versions/hf-231e45142538/eval_isolation/rir-in-training-validation.txt`。
 
+**q2 数据与训练的执行记录（11-30）**
+
+- **打标**：节点上 8 卡，03:21Z–04:56Z。36.1 万条全部成功，W&B run-20261130T032120Z-5867fd5f。
+- **过滤后保留的条数**（`build-report.json`）：
+
+| 来源 | 打标 | 错误过多 | 参考为空 | 输出为空 | 保留 | 小时 |
+| --- | --- | --- | --- | --- | --- | --- |
+| GigaSpeech | 220,000 | 3,690 | 71 | 1 | 216,238 | 263.4 |
+| AMI 近讲 | 61,407 | 4,705 | 2,205 | 13 | 54,484 | 50.1 |
+| VoxPopuli | 80,000 | 1,552 | 0 | 5 | 78,443 | 221.9 |
+
+- **训练前文本核查**：用数据侧修过的 `b1_contain.py`，结果在 `scan/`。
+  - 命中：GigaSpeech 20、AMI 23、VoxPopuli 3。
+  - 按数据侧的口径排除：同句和 ≥ 13 词连续相同一律排除；6–12 词的测试句被整句包含，只在它命中不超过 2 条记录时排除。实际排除 9 / 14 / 1 条。
+  - AMI 有 1 条和测试句完全相同（“what are your experiences with remote controls”），已排除。
+- **测试侧名单换成 eval_overlap v2**（`board-en-v2-20261130`，数据侧 11-30 修了 ≥ 13 词规则的漏记）。
+  - q2 的干净子集用 v2 的 lineage 名单，加上 URGENT24 的 RIR 名单。
+  - q1c 按 v2 重算：−0.004 [−0.139, +0.104]，和 v1 相同，结论不变。
+- **训练**：attempt 148，05:12Z 出第一步。W&B 远端已核对 train/loss 和 train/replay_kl，与本地日志一致。
+  - 名称：AmphionASR-ts-robust-q2-board-nomusci-from-q1cc055-musci-kd-v2-giga220k-ami61k-vox80k-10k-codev41-148。
+- **训练后的评测**按上面写定的规则自动接上（`scratch/acp-dev/q2-post.sh`），判定用 `q2-verdict.sh`。
+
 ## 工期
 
 约 4 周，数据登记的时间是最大变数。
@@ -1204,3 +1226,4 @@ run id：普通识别 run-20261129T223242Z-594135a8、西语 run-20261129T223342
 | 11-29 | q1c 完成：四个 c 都过 TS 门槛 v2，取 c = 0.55。榜单 5.149，和 Musci 官方输出 5.148 打平，R3 不过，不能发布；差在 AMI / GigaSpeech / SPGISpeech / VoxPopuli，开发集上方向一致。写定只用开发集选 c 的下一步 |
 | 11-30 | 开发集选 c：9 源宏平均最低的仍是 c = 0.55（6.291），按规则不再测榜单，q1c 结论定为“不能发布”。余量 v1 各行都过（中文 4.68、西语 5.03、热词 97.79、客户 TS 3.12 / 1 / 0、TS 热词 91.00、Earnings-21 7.19） |
 | 11-30 | 用户回复“继续”。写定 q2：放大 Musci 伪标注（GigaSpeech 22 万、AMI 6.1 万、VoxPopuli 8 万条，起点 q1c c0.55），挑选和判定规则训练前写定。标注池已建，Musci 打标在节点上开跑 |
+| 11-30 | q2 伪标注完成：保留 GigaSpeech 216,238、AMI 54,484、VoxPopuli 78,443 条，文本核查排除 24 条。试跑预检发现回放窗口要从 2,500 调到 3,125，已在训练前改好。测试侧名单换成 eval_overlap v2，q1c 结论不变。q2 训练（attempt 148）05:12Z 开始，W&B 已核对 |
