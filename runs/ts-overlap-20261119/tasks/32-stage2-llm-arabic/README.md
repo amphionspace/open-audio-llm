@@ -314,6 +314,8 @@ CE 流的来源（版本都已按 catalog 的 `superseded_by` 走到底）。“
   - S2-noctx：`attempts-noctx/002`，作业 `pt-hiam5u1m`，1 节点（10.119.17.3），05:53 放行。W&B `…-8gpux2acc-codev5-arlid-002`。
   - 中途检查：两份 `t32_early_check.sh`（缓存名 `ts-overlap-t32-s2lid-ck2572`、`ts-overlap-t32-noctxlid-ck2572`），开发机 GPU 对 0/2/4 和 2/4/4，锁在 `/dev/shm`。
   - **误排守门（已处理）**：S2-noctx 的提交在后台跑，它的守门等待在 05:38 读到的最新执行记录还是已训完的 `attempts-noctx/001`，于是立刻排了 3 个守门作业。其中 `pt-gsegi02x` 占了一个空节点等模型，按 90 分钟上限会白白超时。05:52 停掉这 3 个作业（`pt-gsegi02x`、`pt-dl1qawnz`、`pt-rf88h5zt`），旧的 node-0 和 wandb-ready 标记挪到 `gate-noctxlid-s10290-t31gates/stray-0538/`。脚本改成直接指定执行记录目录（002），S2-noctx 的守门等待另起一个进程补上。主启动进程也停了：它停在 `wait`，返回后会按旧的字节偏移读改过的脚本。它派生的子进程照常在跑。
+- 11-30 09:05 UTC：S2 第二轮训完（`attempts/002` completed），09:25 起最终守门在 ACP 上跑（`gate-s2lid-s10290-*`，交付 27 组 `pt-yrcy2nz2` 排队）。S2-noctx 第二轮 09:29 在第 6,120 步，约 11:50 训完。
+  - 第二轮两份中途检查 09:3x 停掉：模型 06:46 / 07:34 进了缓存，但开发机 GPU 0–6 从约 07:30 起被另一位用户占着（每卡约 21 GB），一直没有整对空闲的 GPU，lane 一条都没起。S2 的最终守门里就有英文那一项，在 ACP 上出结果更快；S2 终版英文仍坏的话就停 S2-noctx。
 
 ## 已弃用的正式训练器方案（2026-11-29 前的草案，保留）
 
