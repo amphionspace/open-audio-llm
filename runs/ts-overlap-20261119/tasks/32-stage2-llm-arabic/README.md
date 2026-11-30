@@ -252,7 +252,10 @@ CE 流的来源（版本都已按 catalog 的 `superseded_by` 走到底）。“
 - 11-30 01:35–01:40 UTC：其余守门都排进 ACP 队列，排队顺序就是取节点的顺序：
   - S2 的 G3：`pt-u2r2g31n`（[job_t32_d27.sh](../../scripts/job_t32_d27.sh)）。交付 27 组改在守门栈上跑：pack-mtp-cap，第 6 版打分，关闭复用。纠偏线那套用的是 code-v3 服务和 ae 0.14，所以不直接沿用。模板由 [make_d27_templates.py](../../scripts/make_d27_templates.py) 从 11.17 交付包验证的配置生成，配置之外只换模型、服务和输出目录。
   - S2-noctx：任务 31 门槛 `pt-foqe6bj7`、阿语和 ctx-v2 `pt-p1cxwntc`、G3 `pt-9z199yr2`。它的节点 d9 04:15 前不用，所以这三个作业也会用到它。
-  - G3 的配对比较（显著且 > 0.5 个点算回退；TS 误报和漏识反向移动、两者之和 ≤ 0.5 算门槛移动）等两个臂的 27 组都跑完后再算，判法用纠偏线 `gate.py` 的 `delivery_gate()`。
+  - G3 的配对比较用 [g3_compare.py](../../scripts/g3_compare.py)，判法同纠偏线 `gate.py` 的 `delivery_gate()`：
+    - ts-asr 组用固定版本 amphion-eval 的 `ae open-audio-llm compare`，按第 6 版从冻结的预测重打分；热词组按句子做 bootstrap。
+    - 显著且差超过余量算回退，余量 0.5 个点，scene-ts 和 chime4 为 2 个点；TS 误报和漏识反向移动、两者之和不超过余量的算门槛移动。
+    - 核对：在纠偏线已有的 k0grpo / kgrpo 交付结果上，判出的回退与它的 `gate.json` 逐项相同、数值一致。只少了 scene-ts（+1.06）一项，因为这里按规格把它的余量放宽到了 2 个点。
 
 ## 已弃用的正式训练器方案（2026-11-29 前的草案，保留）
 
