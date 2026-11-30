@@ -5,15 +5,21 @@
 # 25-35 min each): asrfull | v12 tsen custts, then scene-asr | esasr tses | the four meeting suites.
 # W&B goes through the dev-machine forwarder 10.119.18.89:17922, which admits this node once its IP is added (wandb-ready,
 # raised by job_t31_gate_submit.sh). Language tags are read afterwards from the asrfull and esasr runs (lang_tag_report.py).
-# usage: job_t31_gate.sh NAME TAG   (logs under /workspace/data/ts-overlap-20261119/task31-stage1/gate-TAG/logs)
+# tasks/32 runs the same gate on its stage-2 models (SUB task32-stage2); there the model may still be on its way into the
+# ae cache when the node starts, so the job waits for it (up to 90 min).
+# usage: job_t31_gate.sh NAME TAG [SUB]   (logs under /workspace/data/ts-overlap-20261119/SUB/gate-TAG/logs, SUB
+# default task31-stage1)
 set -u; umask 000
-NAME=$1; T=$2
+NAME=$1; T=$2; SUB=${3:-task31-stage1}
 E=/workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119
-O=/workspace/data/ts-overlap-20261119/task31-stage1/gate-$T; L=$O/logs
+O=/workspace/data/ts-overlap-20261119/$SUB/gate-$T; L=$O/logs
 G=/workspace/workspace/mingdong/repo/oal-grpo/runs/amphionasr2-grpo-20261101/configs
 echo "node ip $(hostname -I) $(date -u +%FT%TZ)" > $L/node-0.txt
 for _ in $(seq 120); do [ -f $O/wandb-ready ] && break; sleep 20; done
 [ -f $O/wandb-ready ] || { echo "no wandb-ready flag $(date -u +%FT%TZ)" >> $L/status.txt; exit 3; }
+AEM=/workspace/workspace/mingdong/scratch/acp-dev/ae-models.sh
+for _ in $(seq 90); do bash $AEM fetch $NAME > /dev/null 2>&1 && break; sleep 60; done
+bash $AEM fetch $NAME > /dev/null 2>&1 || { echo "$NAME not cached $(date -u +%FT%TZ)" >> $L/status.txt; exit 3; }
 export PACK=$E/shared/pack-mtp-cap AE_ENV=/workspace/data/ts-overlap-20261119/ar-baseline/ae-ca7d87f-venv NO_REUSE=1
 export WB_PROXY=http://10.119.18.89:17922
 st() { echo "$1 $(date -u +%FT%TZ)" >> $L/status.txt; }
