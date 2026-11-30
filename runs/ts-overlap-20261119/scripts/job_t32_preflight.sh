@@ -2,10 +2,11 @@
 # tasks/32: build the record indexes of the stage-2 data configs and run the loader's data preflight at 16 ranks,
 # outside the trainer (same reason as job_t31_preflight.sh: index building uses a spawn pool, and spawned children
 # re-run an unguarded training script's top level). Code = shared/code-v5.
-# usage: job_t32_preflight.sh [ctxkl|lid|formal]   (CPU only)
+# usage: job_t32_preflight.sh [ctxkl|lid|allspk|formal]   (CPU only)
 #   ctxkl (default): CE + replay streams of scripts/ctx_kl_train.py, batch 1 as the ctx run's preflight
 #   lid: the second round's CE streams (yodas_ar / masc re-filtered by language; the replay stream is unchanged)
 #   formal: the superseded formal-trainer config, batch 6
+#   allspk: the third round's CE streams (lid + allspk-asr under CE, make_t32_allspk_configs.py)
 set -u
 MODE=${1:-ctxkl}
 E=/workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119
@@ -21,6 +22,7 @@ run() {  # name data-config batch-size
 case $MODE in
   ctxkl) run t32-ce $E/configs/t32-ce-data.yaml 1; run t32-replay $E/configs/t32-replay-data.yaml 1 ;;
   lid) run t32-ce-lid $E/configs/t32-ce-data-lid.yaml 1; run t32-ce-noctx-lid $E/configs/t32-ce-data-noctx-lid.yaml 1 ;;
+  allspk) run t32-ce-allspk $E/configs/t32-ce-data-allspk.yaml 1; run t32-ce-noctx-allspk $E/configs/t32-ce-data-noctx-allspk.yaml 1 ;;
   formal) run t32-stage2 $E/configs/train-data-t32-stage2.yaml 6 ;;
   *) echo "unknown mode $MODE"; exit 2 ;;
 esac
