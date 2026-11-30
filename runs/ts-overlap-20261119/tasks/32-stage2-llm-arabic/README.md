@@ -247,7 +247,12 @@ CE 流的来源（版本都已按 catalog 的 `superseded_by` 走到底）。“
 
   - 和冒烟（从 11.17 起训、批 1）看到的方向相反：在场判断往"不出字"那边挪了。英文 TS 误报 −162、漏识 +158，加起来基本持平；v12 误报 −62、漏识 +55。中途检查不看漏识；最终守门里 v12 漏识的门槛是 369。
   - 阿语词错率（第 0.25 处，只记录）：CV 26.6、FLEURS 17.8、MGB-2 24.0，最终门槛 21.8 / 12.7 / 22.4。Casablanca 8 种方言 52.6–90.5。
-- 11-30 00:06 UTC：S2 的最终守门已排进 ACP（[launch_t32_gate.sh](../../scripts/launch_t32_gate.sh)），两个 1 节点作业等 S2 让出节点：`pt-aecs53hf` 跑任务 31 的全部门槛（[job_t31_gate.sh](../../scripts/job_t31_gate.sh)，日志 `task32-stage2/gate-s2-s10290-t31gates`），`pt-sbnpqhiv` 跑阿语各套件和 ctx-v2（[job_t32_gate_ar.sh](../../scripts/job_t32_gate_ar.sh)，`gate-s2-s10290-ar`）。checkpoint-10290 导出后放进 ae 缓存（`ts-overlap-t32-s2-s10290`），作业等缓存好了再开跑。G3（交付 27 组）要和 S2-noctx 比，等 S2-noctx 训完一起跑。
+- 11-30 00:06 UTC：S2 的最终守门已排进 ACP（[launch_t32_gate.sh](../../scripts/launch_t32_gate.sh)），两个 1 节点作业等 S2 让出节点：`pt-aecs53hf` 跑任务 31 的全部门槛（[job_t31_gate.sh](../../scripts/job_t31_gate.sh)，日志 `task32-stage2/gate-s2-s10290-t31gates`），`pt-sbnpqhiv` 跑阿语各套件和 ctx-v2（[job_t32_gate_ar.sh](../../scripts/job_t32_gate_ar.sh)，`gate-s2-s10290-ar`）。checkpoint-10290 导出后放进 ae 缓存（`ts-overlap-t32-s2-s10290`），作业等缓存好了再开跑。
+- 11-30 01:28 UTC：S2 训完（`attempts/001` execution completed，10,290 步，checkpoint-10290 共 309 个训练过的张量），01:30 放进 ae 缓存，两个守门作业同时分到节点开跑。两次放行依次进行，两个 IP 都在放行名单里。
+- 11-30 01:35–01:40 UTC：其余守门都排进 ACP 队列，排队顺序就是取节点的顺序：
+  - S2 的 G3：`pt-u2r2g31n`（[job_t32_d27.sh](../../scripts/job_t32_d27.sh)）。交付 27 组改在守门栈上跑：pack-mtp-cap，第 6 版打分，关闭复用。纠偏线那套用的是 code-v3 服务和 ae 0.14，所以不直接沿用。模板由 [make_d27_templates.py](../../scripts/make_d27_templates.py) 从 11.17 交付包验证的配置生成，配置之外只换模型、服务和输出目录。
+  - S2-noctx：任务 31 门槛 `pt-foqe6bj7`、阿语和 ctx-v2 `pt-p1cxwntc`、G3 `pt-9z199yr2`。它的节点 d9 04:15 前不用，所以这三个作业也会用到它。
+  - G3 的配对比较（显著且 > 0.5 个点算回退；TS 误报和漏识反向移动、两者之和 ≤ 0.5 算门槛移动）等两个臂的 27 组都跑完后再算，判法用纠偏线 `gate.py` 的 `delivery_gate()`。
 
 ## 已弃用的正式训练器方案（2026-11-29 前的草案，保留）
 
