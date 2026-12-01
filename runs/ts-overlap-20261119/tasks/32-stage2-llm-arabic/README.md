@@ -457,7 +457,7 @@ CE 流的来源（版本都已按 catalog 的 `superseded_by` 走到底）。“
   - 预检 03:46 / 03:51 通过（`data-preflight-t32-ce{,-noctx}-asrce.json`，16 卡、batch 1，总数 226,384）。
   - 启动：[launch_t32_allspk.sh](../../scripts/launch_t32_allspk.sh) `s2asrce` / `noctxasrce`（日志 `task32-stage2/launch-{s2,noctx}asrce.log`），作业 S2 `pt-zy0jhof0`（`attempts/005`）/ S2-noctx `pt-yomyjcpf`（`attempts-noctx/004`）。S2 第一次提交（`attempts/004`，`pt-xu6mmhr6`）在启动时失败：W&B run 名 132 个字符，超过 128 的上限，训练没开始；名字里的 `-replaykl1-t31` 缩成 `-kl1` 后重交。中途检查在 checkpoint-3537（第 2,707 步排队），只用来决定停不停，不下结论；最终守门第 13,229 步排队。
   - 12-01 04:1x 两个臂开训（S2 第 20 步 1.9 秒一步，S2-noctx 第 80 步 2.1 秒一步），W&B 两个 run 远端 running、训练指标在上传（已核验）。
-  - 12-01 58 通知：wenetspeech_clean 出了终版 v5（`train-punc-v1-20261102-final-v5-20261201`，adc #357），另有 1,324 条和评测参考同句（多在 test_net、ntuml2021，v4 里本来就有），名单是 v5 的 `exclude-records-eval-isolation.txt`。第四轮 CE 用的 v4 没有隔离名单：7,331 条抽自 14,480,879 条，抽到同句的期望约 0.7 条，11.17 当初也训过这批数据，所以不重训；下一次起训把 CE 和回放里的 wenetspeech_clean 都换成 v5 并加这份排除名单。
+  - 12-01 58 通知：wenetspeech_clean 出了终版 v5（`train-punc-v1-20261102-final-v5-20261201`，adc #357），另有 1,324 条和评测参考同句（多在 test_net、ntuml2021，v4 里本来就有），名单是 v5 的 `exclude-records-eval-isolation.txt`。第四轮 CE 用的 v4 没有隔离名单：7,331 条抽自 14,480,879 条，抽到同句的期望约 0.7 条，11.17 当初也训过这批数据，所以不重训；下一次起训把 CE 和回放里的 wenetspeech_clean 都换成 v5 并加这份排除名单（12-01 已改为 v6，见下）。
 
 ## 已弃用的正式训练器方案（2026-11-29 前的草案，保留）
 
@@ -506,3 +506,4 @@ CE 流的来源（版本都已按 catalog 的 `superseded_by` 走到底）。“
 - 回放流全部只算 KL。配额为 1 的 10 个都是原有的小来源（任务 31 也是 1）。
 - **回放里抽到说明录音**：按上面的配额和记录数，整个训练（≤ 10,290 × 16 × 8 条回放）经由完整来源抽到说明录音约 18 次（wenetspeech_clean 3.0、emilia2_mix 1.6 + 1.6、emilia2_short 5.0、emilia2_dialog 6.7）。这是 CE 6,225 次的 0.3%，低于规格的 1%，不加排除名单。
 - 12-01 08:07 UTC S2-noctx 第四轮中途检查（第 3,537 步，`/workspace/data/ae-runs/ts-overlap-t32-noctxasrce-ck3537/runs/`，只用于停训判断）：中文 4.17（11.17 4.34）、英文 8.02、西语普通识别 5.38，标签 99.92 / 98.94 / 99.69，没碰停训线。scene-asr 对阶段 1 +91 [+64, +120]，比第三轮同一位置（+33）差。新加的普通识别块里有背景人声、空目标样本（"只转主讲人"），可能是原因之一，未验证，看终版。S2 的中途检查作业排到 08:07 才拿到节点，正在跑。
+- 12-01 58 通知：wenetspeech_clean 再出终版 v6（`train-punc-v1-20261102-final-v6-20261201`，adc #364；在 v5 上再改 2,896 条英文写成汉字的句子，第二轮人工听审两字以上 40 条对 38 条），注册表里 v5 已标 superseded_by → v6。下一次起训用 v6，`exclude_records` 用 v6 自己的 `exclude-records-eval-isolation.txt`（1,323 条，ID 带 v6 前缀，v5 的名单对不上）。
