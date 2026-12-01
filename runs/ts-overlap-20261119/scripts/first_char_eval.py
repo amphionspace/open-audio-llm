@@ -3,6 +3,8 @@ the first character only, labels unchanged). Sends each WAV whole to one served 
 (empty system prompt, auto language, greedy, max_tokens 512), then scores with amphion-eval's scoring (protocol v6 rules):
 per gain level, CER, the share of outputs whose first token is the first character ("kept"), and the share that skip it and
 start at the second character ("dropped"); the rest changed the first character into something else.
+eval-v2-20261201 (12-01): 205 police-TTS sentences "short word, text" x the same levels; first_char is the first word (1-2
+characters), so kept / dropped compare that whole word. FCQ_VERSION picks the version (default eval-v1-20261201).
 usage: first_char_eval.py URL MODEL NAME OUT_DIR   (amphion-eval python -I; AE_SRC first on sys.path via env AE_SRC)
 writes OUT_DIR/NAME.jsonl (one row per request) and OUT_DIR/NAME-summary.json"""
 import base64
@@ -19,7 +21,7 @@ import requests
 sys.path.insert(0, os.environ["AE_SRC"])
 from amphion_eval.integrations.open_audio_llm import scoring  # noqa: E402
 
-V = Path("/workspace/data/datasets/zh_first_char_quiet/versions/eval-v1-20261201")
+V = Path("/workspace/data/datasets/zh_first_char_quiet/versions") / os.environ.get("FCQ_VERSION", "eval-v1-20261201")
 WORKERS = 16  # concurrent requests; the server batches them (max-num-seqs 48)
 
 
@@ -49,8 +51,10 @@ def main():
                    "reference": s["text"], "prediction": text, "raw": raw, "language": "Chinese", "status": "success"}
             c = scoring.row_counts(row, scoring.variety("Chinese"))
             ref, hyp = scoring.tokens(s["text"], "zh"), scoring.tokens(text, "zh")
-            row.update(errors=c["errors"], units=c["reference_units"], kept=bool(hyp) and hyp[0] == ref[0],
-                       dropped=bool(hyp) and len(ref) > 1 and hyp[0] != ref[0] and hyp[0] == ref[1])
+            k = max(1, len(scoring.tokens(fc["first_char"], "zh")))  # first word length in tokens (v1: 1)
+            kept = hyp[:k] == ref[:k]
+            row.update(errors=c["errors"], units=c["reference_units"], kept=kept,
+                       dropped=not kept and len(ref) > k and hyp[:1] == ref[k:k + 1])
             rows.append(row)
     with open(out / f"{name}.jsonl", "w", encoding="utf-8") as f:
         for r in rows:

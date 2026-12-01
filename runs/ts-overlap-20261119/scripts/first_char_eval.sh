@@ -2,7 +2,7 @@
 # tasks/33: serve each cached model in turn on one dev-machine GPU (shared/pack-mtp-cap, ASR route, no MTP, as
 # fourhz_probe.sh) and run first_char_eval.py on zh_first_char_quiet@eval-v1-20261201; then log every summary to one
 # W&B run (log_summary_wandb.py, job_type first-char-eval).
-# usage (dev machine, background): first_char_eval.sh GPU PORT OUT_DIR WANDB_NAME NAME=CACHE_NAME ...
+# usage (dev machine, background): first_char_eval.sh GPU PORT OUT_DIR WANDB_NAME NAME=CACHE_NAME ...   (FCQ_VERSION=eval-v2-20261201 for v2)
 set -u
 GPU=$1; PORT=$2; O=$3; WB=$4; shift 4; mkdir -p $O
 E=/workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119
