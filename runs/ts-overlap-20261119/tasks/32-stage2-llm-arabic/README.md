@@ -562,3 +562,6 @@ CE 流的来源（版本都已按 catalog 的 `superseded_by` 走到底）。“
     - 速度：第 11–30 步单卡 1.8–2.2 秒一步（第四轮 S2-noctx 单卡冒烟 1.6 秒）；正式每两步出一次对话，估 2.2 秒一步，18,545 步约 11 小时。显存峰值 50.6 GiB。
     - 导出 checkpoint-30：309 个张量。W&B `…-noctx-r5-dialogce-smoke30-…-001` 远端 finished，`global_step` 30（`wandb-verification.json`）。
     - 冒烟自带的数据预检（单 rank）通过，wenetspeech_clean v6 的记录索引在这一步建好（1,450 万条）。
+  - 正式预检 19:22 / 19:26 / 19:30 UTC 通过（`data-preflight-t32-{ce,ce-noctx,replay}-r5.json`，16 卡、batch 1）：wenetspeech_clean v6 加载 14,479,556 条 = 14,480,879 − 隔离名单 1,323；纠偏说明录音 923 条全部加载；S2-noctx 的 MGB-2 普通识别配额 5,948 → 11,896。
+  - 启动（[launch_t32_allspk.sh](../../scripts/launch_t32_allspk.sh) `s2r5` / `noctxr5`，日志 `task32-stage2/launch-{s2,noctx}r5.log`）：19:30:56 提交，S2 `pt-el4wmplh`（`attempts/006`）、S2-noctx `pt-7g1pzkqf`（`attempts-noctx/005`），各 1 节点，放行脚本 19:31 放行。19:4x 两臂开训，2.0–2.2 秒一步，估 12-02 06:40 UTC 前后训完；中途检查（checkpoint-4636）第 3,936 步排队，终版守门第 17,745 步排队。
+  - W&B 两个 run（`…-r5-dialogce-ar2x-wsv6-18545steps-8gpux2acc-codev5-{006,005}`）远端 running，`global_step`、`train/loss`、`train/ce_asr`、`train/replay_kl` 在上传（19:5x 核验，S2-noctx 已到第 100 步）。记录器只传固定的键，`ce_dialog` 和 `replay_kl_decision` 一样只在本地 `artifacts/training/logging.jsonl`（每 10 步 40 个对话批次，符合 8 卡 × 每两步一次）。日志里的 `loss` 是 CE + KL，不含对话 CE。
