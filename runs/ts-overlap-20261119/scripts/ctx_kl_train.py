@@ -38,17 +38,30 @@ resists drift.
   per-task replay KL to <output_dir>/replay-kl-by-task.jsonl.
 - checkpoints at parameters.save_fractions of the steps: full model dirs under parameters.checkpoint_root (11.17's
   files, the trained tensors written over its weights, mtp/ linked to 11.17's), written by rank 0.
+- parameters.dialog_ce (tasks/32 fifth round, README "第五轮"): plain-ASR turn-taking dialogues under CE, built as
+  ft_enc_replay.py's Dialogues (DIALOG_KL, task 31) from the simulator's train pools: S1 talks alone 3-25 s, then the
+  1-2 others and S1 take turns of 1-2 utterances up to 30-60 s; answer = every utterance's final text in time order.
+  Task 31 held scene-asr's later-speaker drops with these under KL to 11.17; stage 2 had no such stream and dropped
+  more in every run, and a KL to stage 1 could at best return to stage 1's own 166 drops (gate <= 154), so CE on the
+  exact concatenated labels. Synthetic only (the real clips carry MOSS pseudo labels). A rank adds one dialogue CE
+  micro-batch on the steps where (step + rank) % every == 0, loss weight `weight` (divided by grad_accum as CE).
+  Off when absent.
 usage: torchrun ... -m ctx_kl_train --config EFFECTIVE.yaml --output_dir DIR   (the experiment launcher passes both)
 """
 import argparse
 import json
+import io
 import math
 import os
+import random
+import sys
 import shutil
 import time
 from datetime import timedelta
 from pathlib import Path
 
+import numpy as np
+import soundfile as sf
 import torch
 import torch.distributed as dist
 import torch.nn.functional as F
@@ -91,6 +104,61 @@ def decision_kl(model, teacher, batch, language):
         t_logits = teacher(**inputs, use_cache=False).logits[:, :-1][second].float()
     s_logits = model(**inputs, use_cache=False).logits[:, :-1][second].float()
     return F.kl_div(s_logits.log_softmax(-1), t_logits.log_softmax(-1), log_target=True, reduction="none").sum(-1)
+
+
+# tasks/31 dialogue stream (ft_enc_replay.py DIALOG_*): total length (scene-asr's long dialogues are >= 30 s), S1's opening
+# monologue, gaps between utterances, 3-speaker share, per-speaker level spread, noise floor.
+DIALOG_SECONDS, DIALOG_OPENING, DIALOG_GAP = (30.0, 60.0), (3.0, 25.0), (0.15, 0.8)
+DIALOG_THREE_SPEAKERS, DIALOG_LEVEL_DB, DIALOG_FLOOR_DB = 0.3, (-6.0, 0.0), -45.0
+
+
+class Dialogues(torch.utils.data.IterableDataset):
+    """ft_enc_replay.py's Dialogues without the real clips: built dialogues from `speakers` (the simulator's "mixed" train
+    pool), encoded as plain ASR "language Chinese<asr_text>" + every utterance's text in time order."""
+
+    def __init__(self, speakers, read_audio, encode, seed, rank):
+        self.speakers, self.read_audio, self.encode, self.seed, self.rank = speakers, read_audio, encode, seed, rank
+
+    def __iter__(self):
+        info = torch.utils.data.get_worker_info()
+        rng = random.Random(f"dialog-{self.seed}-r{self.rank}-w{info.id if info else 0}")
+        spk = self.speakers
+        names = sorted(spk)
+        while True:
+            who = rng.sample(names, 3 if rng.random() < DIALOG_THREE_SPEAKERS else 2)
+            total, opening = rng.uniform(*DIALOG_SECONDS), rng.uniform(*DIALOG_OPENING)
+            level = {x: 0.05 * 10 ** (rng.uniform(*DIALOG_LEVEL_DB) / 20) for x in who}
+            utts, t, cur, first = [], 0.0, who[0], True
+            while t < total:
+                for _ in range(10 ** 6 if first else rng.choice((1, 2))):  # the opening: until it lasts `opening`
+                    u = rng.choice(spk[cur])
+                    utts.append((cur, u))
+                    t += u.duration + 0.5 * sum(DIALOG_GAP)
+                    if first and t >= opening:
+                        break
+                first = False
+                cur = rng.choice([x for x in who if x != cur])
+            parts, texts = [], []
+            for x, u in utts:
+                w = self.read_audio(u.path)
+                r = float(np.sqrt(np.mean(np.square(w, dtype=np.float64)) + 1e-12))
+                if r < 1e-4:  # a silent file: drop its text too
+                    continue
+                parts += [w * (level[x] / r), np.zeros(int(rng.uniform(*DIALOG_GAP) * 16000), np.float32)]
+                texts.append(u.text)
+            if not texts:
+                continue
+            a = np.concatenate(parts[:-1]).astype(np.float32)
+            a += np.random.default_rng(rng.randrange(2 ** 32)).standard_normal(len(a)).astype(np.float32) * (
+                0.05 * 10 ** (DIALOG_FLOOR_DB / 20))
+            peak = np.abs(a).max()
+            if peak > 0.99:
+                a *= 0.99 / peak
+            buf = io.BytesIO()
+            sf.write(buf, a, 16000, format="WAV", subtype="FLOAT")
+            yield self.encode({"messages": [{"role": "system", "content": ""}, {"role": "user", "content": "<audio>"},
+                                            {"role": "assistant", "content": "language Chinese<asr_text>" + "".join(texts)}],
+                               "audios": [buf.getvalue()]})
 
 
 def main():
@@ -161,6 +229,14 @@ def main():
         dc_config["seed"] = int(P["decision_seed"])
         dc_set = CatalogSwiftDataset(dc_config, encode=template.encode, message_format="qwen3_asr")
         dc_sampler = CatalogBatchSampler(dc_set, batch_size=1, rank=rank, world_size=world, shuffle=True)
+    dialog = P.get("dialog_ce")
+    if dialog:
+        sys.path.insert(0, str(Path(dialog["tse_runtime"]) / "tse"))
+        import tse_data  # the task 31 runtime copy (gen/, stems_lib.py beside it; SHA256SUMS there)
+        pools = tse_data.setup(dialog["pools"])[1]
+        dialog_set = Dialogues(pools["mixed"]["speakers"], tse_data.build.read_audio, template.encode, int(dialog["seed"]), rank)
+        dialog_every, dialog_weight = int(dialog["every"]), float(dialog["weight"])
+        assert dialog_every >= 1
     per_epoch = torch.tensor([len(ce_sampler)], device=dev)
     dist.all_reduce(per_epoch, op=dist.ReduceOp.MIN)
     accum = int(P.get("grad_accum", 1))
@@ -273,6 +349,11 @@ def main():
         # this stream would shift the CE and replay streams away from the "CE 只训正文" arms' (paired windows).
         dc_it = batches(dc_set, dc_sampler, P["decision_workers"], collate=first_item,
                         generator=torch.Generator().manual_seed(int(P["decision_seed"])))
+    if dialog:
+        dl_it = iter(torch.utils.data.DataLoader(dialog_set, batch_size=1, num_workers=int(dialog["workers"]),
+                                                 collate_fn=template.data_collator, prefetch_factor=2,
+                                                 persistent_workers=True, generator=torch.Generator().manual_seed(int(dialog["seed"]))))
+    dl_acc = torch.zeros(2, device=dev)  # dialogue CE sum, dialogue batches
     acc = torch.zeros(4, device=dev)  # CE sum, KL sum, steps since the last log, decision KL sum
     task_sum = torch.zeros(len(TASKS), device=dev)
     task_dec = torch.zeros(len(TASKS), device=dev)
@@ -302,6 +383,12 @@ def main():
             task_sum.index_add_(0, tasks, per)
             task_dec.index_add_(0, tasks, per_dec)
             task_n.index_add_(0, tasks, torch.ones_like(per))
+        if dialog and (step + rank) % dialog_every == 0:
+            db = to_dev(next(dl_it))
+            with torch.autocast("cuda", dtype=torch.bfloat16):
+                ce_d = model(**{k: v for k, v in db.items() if k not in DROP}, use_cache=False).loss
+            (dialog_weight * ce_d / accum).backward()
+            dl_acc += torch.stack([ce_d.detach().float(), torch.ones((), device=dev)])
         if decision_n:
             kept = []
             while len(kept) < decision_n:
@@ -322,6 +409,8 @@ def main():
         if step % P["log_every"] == 0 or step == steps or step <= 3:
             stats = torch.cat([acc, task_sum, task_dec, task_n, dcb_sum, dcb_n])
             dist.all_reduce(stats)
+            dist.all_reduce(dl_acc)
+            dialog_mean = (dl_acc[0] / dl_acc[1]).item() if dl_acc[1] > 0 else None
             n = stats[2].clamp_min(1)
             ce_mean, kl_mean, dec_mean = (stats[0] / n).item(), (stats[1] / n).item(), (stats[3] / n).item()
             k = len(TASKS)
@@ -334,6 +423,7 @@ def main():
                 row = {"loss": ce_mean + P["kl_weight"] * (kl_mean + decision_weight * anchored), "ce_asr": ce_mean,
                        "replay_kl": kl_mean, "replay_kl_decision": dec_mean,
                        **({"decision_batch_kl": batch_mean} if decision_n else {}),
+                       **({"ce_dialog": dialog_mean, "dialog_batches": int(dl_acc[1].item())} if dialog else {}),
                        "grad_norm": grad_norm.item(), "learning_rate": lr,
                        "memory(GiB)": torch.cuda.max_memory_allocated() / 2 ** 30, "train_speed(s/it)": speed,
                        "global_step/max_steps": f"{step}/{steps}"}
@@ -346,7 +436,7 @@ def main():
                 with (out / "replay-kl-by-task.jsonl").open("a") as f:
                     f.write(json.dumps({"step": step, **by_task}) + "\n")
                 print(f"step {step}/{steps} ce {ce_mean:.4f} kl {kl_mean:.5f} dec {dec_mean:.5f} "
-                      f"{f'decbatch {batch_mean:.5f} ' if decision_n else ''}gn {grad_norm.item():.2f} "
+                      f"{f'decbatch {batch_mean:.5f} ' if decision_n else ''}{f'dlg {dialog_mean:.4f} ' if dialog and dialog_mean is not None else ''}gn {grad_norm.item():.2f} "
                       f"lr {lr:.3g} mem {row['memory(GiB)']:.1f}G {speed:.2f}s/it", flush=True)
             acc.zero_()
             task_sum.zero_()
@@ -354,6 +444,7 @@ def main():
             task_n.zero_()
             dcb_sum.zero_()
             dcb_n.zero_()
+            dl_acc.zero_()
             t_log = time.time()
         if step in saves:
             if rank == 0:
