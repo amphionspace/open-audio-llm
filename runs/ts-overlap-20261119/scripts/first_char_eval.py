@@ -4,7 +4,8 @@ the first character only, labels unchanged). Sends each WAV whole to one served 
 per gain level, CER, the share of outputs whose first token is the first character ("kept"), and the share that skip it and
 start at the second character ("dropped"); the rest changed the first character into something else.
 eval-v2-20261201 (12-01): 205 police-TTS sentences "short word, text" x the same levels; first_char is the first word (1-2
-characters), so kept / dropped compare that whole word. FCQ_VERSION picks the version (default eval-v1-20261201).
+characters), so kept / dropped compare that whole word. FCQ_VERSION picks the version (default eval-v1-20261201). FCQ_AUDIO_ROOT reads the WAVs from a
+probe copy of the version dir instead (same relative paths).
 usage: first_char_eval.py URL MODEL NAME OUT_DIR   (amphion-eval python -I; AE_SRC first on sys.path via env AE_SRC)
 writes OUT_DIR/NAME.jsonl (one row per request) and OUT_DIR/NAME-summary.json"""
 import base64
@@ -33,6 +34,8 @@ def main():
 
     def ask(s):
         wav = recs[s["recording_id"]]["sources"][0]["source"]
+        if os.environ.get("FCQ_AUDIO_ROOT"):  # a local probe variant of the same files (same relative paths)
+            wav = os.environ["FCQ_AUDIO_ROOT"] + wav[len(str(V)):]
         body = {"model": model, "temperature": 0.0, "max_tokens": 512, "seed": 42,
                 "messages": [{"role": "system", "content": ""},
                              {"role": "user", "content": [{"type": "input_audio", "input_audio": {
