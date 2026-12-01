@@ -453,9 +453,9 @@ CE 流的来源（版本都已按 catalog 的 `superseded_by` 走到底）。“
   - 改动：在第三轮的 CE 上追加回放里全部 `task: asr` 来源（28 个：中英西各语料、空目标和背景人声池、远场；allspk-asr 已在 CE 里，不重复），按回放权重分 45,280 条，占新 CE 的 20%。S2 里纠偏用的 wenetspeech_clean 说明录音名单是另一个来源，普通识别块的 wenetspeech_clean 照常加，两臂加的内容逐条相同。
   - 份额的来源：es116 的批里西语占 13.75%，其余照 11.17 原配比算 CE，其中普通识别占 22.9%，所以普通识别是 CE 样本的 0.8625 × 22.9% = 19.7%，取 20%。
   - TS 和热词仍只算 KL（在 GRPO 模型上继续算 CE 会冲掉 TS 能力：任务 04、纠偏线 11-23）。第三轮的 allspk-asr（普通识别 CE）没有让中文变差（4.51，第二轮 4.54），是普通识别可以算 CE 的旁证。
-  - 步数 11,319 → 14,149（226,384 / 16），阿语、纠偏、allspk 的配额不变。训练配置 `configs/train-t32-stage2{,-noctx}-asrce.yaml`，执行记录 004，检查点 `checkpoints{,-noctx}-asrce`，W&B 名加 `asrce20`。
+  - 步数 11,319 → 14,149（226,384 / 16），阿语、纠偏、allspk 的配额不变。训练配置 `configs/train-t32-stage2{,-noctx}-asrce.yaml`，检查点 `checkpoints{,-noctx}-asrce`，W&B 名加 `asrce20`。
   - 预检 03:46 / 03:51 通过（`data-preflight-t32-ce{,-noctx}-asrce.json`，16 卡、batch 1，总数 226,384）。
-  - 启动：[launch_t32_allspk.sh](../../scripts/launch_t32_allspk.sh) `s2asrce` / `noctxasrce`（日志 `task32-stage2/launch-{s2,noctx}asrce.log`），作业 `pt-xu6mmhr6` / `pt-yomyjcpf`。中途检查在 checkpoint-3537（第 2,707 步排队），只用来决定停不停，不下结论；最终守门第 13,229 步排队。
+  - 启动：[launch_t32_allspk.sh](../../scripts/launch_t32_allspk.sh) `s2asrce` / `noctxasrce`（日志 `task32-stage2/launch-{s2,noctx}asrce.log`），作业 S2 `pt-zy0jhof0`（`attempts/005`）/ S2-noctx `pt-yomyjcpf`（`attempts-noctx/004`）。S2 第一次提交（`attempts/004`，`pt-xu6mmhr6`）在启动时失败：W&B run 名 132 个字符，超过 128 的上限，训练没开始；名字里的 `-replaykl1-t31` 缩成 `-kl1` 后重交。中途检查在 checkpoint-3537（第 2,707 步排队），只用来决定停不停，不下结论；最终守门第 13,229 步排队。
 
 ## 已弃用的正式训练器方案（2026-11-29 前的草案，保留）
 
