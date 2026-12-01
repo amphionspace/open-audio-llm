@@ -1,0 +1,417 @@
+{
+  "run_a": "/workspace/data/ae-runs/ts-overlap-t32-noctxasrce-s14149/runs/run-20261201T141046Z-1f864a01",
+  "run_b": "/workspace/data/ae-runs/ts-overlap-t32-s2asrce-s14149/runs/run-20261201T124642Z-d3ac1661",
+  "scoring": {
+    "version": 6,
+    "normalization": "v4: zh varieties and ja by character, others by word (CJK ideographs one each); zh: NFKC, lower, GigaSpeech tags, OpenCC t2s, Arabic numerals read in Chinese (4+ digit runs digit by digit, else cn2an an2cn), punctuation and symbols, SpeechIO fillers 呃啊 and erhua; v3: 幺/两/〇 read as 一/二/零 inside 3+ Chinese digit runs; v4: ja by character on v1 text; v5: zh Chinese numerals written as Arabic digits (zh-num-v1) before the numerals are read; ar: Open Universal Arabic ASR Leaderboard normalizer (no diacritics, tatweel or superscript alef; alef/hamza seats unified; Western digits; lone wa joined) on v1 text; v6: zh-num-v1 decided without spaces, punctuation and 儿, each Arabic number read the way closest to the other side (value, digits, 两, original Chinese), reference units as written; en: Whisper EnglishTextNormalizer; presence on v1 text",
+    "normalizers": {
+      "cn2an": "0.5.24",
+      "opencc": "0.1.7",
+      "whisper-normalizer": "0.1.15"
+    }
+  },
+  "resamples": 2000,
+  "confidence": 0.95,
+  "seed": 20261112,
+  "cluster_by": null,
+  "samples": 2200,
+  "clusters": 2200,
+  "protocol_differences": {},
+  "skipped_sources": [],
+  "overall": {
+    "all/WER": {
+      "error_rate": {
+        "a": 0.17451349654739484,
+        "b": 0.1706842435655995,
+        "diff": -0.0038292529817953447,
+        "ci": [
+          -0.01014598751935506,
+          0.0024714129060304027
+        ],
+        "significant": false
+      },
+      "false_alarm_rate": {
+        "a": 0.004545454545454545,
+        "b": 0.0125,
+        "diff": 0.007954545454545455,
+        "ci": [
+          0.0023584905660377358,
+          0.014334154950190742
+        ],
+        "significant": true
+      },
+      "miss_rate": {
+        "a": 0.09242424242424242,
+        "b": 0.08257575757575758,
+        "diff": -0.009848484848484843,
+        "ci": [
+          -0.01606918226048234,
+          -0.0044377059425065295
+        ],
+        "significant": true
+      }
+    }
+  },
+  "sources": {
+    "ts_asr_crosslingual@en-v1-20261109:cv-abs1-cross/ts_asr/en": {
+      "false_alarm_rate": {
+        "a": 0.0,
+        "b": 0.008333333333333333,
+        "diff": 0.008333333333333333,
+        "ci": [
+          0.0,
+          0.028043995767942125
+        ],
+        "significant": false
+      }
+    },
+    "ts_asr_crosslingual@en-v1-20261109:cv-abs1-same/ts_asr/en": {
+      "false_alarm_rate": {
+        "a": 0.016666666666666666,
+        "b": 0.03333333333333333,
+        "diff": 0.016666666666666666,
+        "ci": [
+          0.0,
+          0.042735042735042736
+        ],
+        "significant": false
+      }
+    },
+    "ts_asr_crosslingual@en-v1-20261109:cv-abs2-cross/ts_asr/en": {
+      "false_alarm_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "ts_asr_crosslingual@en-v1-20261109:cv-abs2-same/ts_asr/en": {
+      "false_alarm_rate": {
+        "a": 0.0,
+        "b": 0.016666666666666666,
+        "diff": 0.016666666666666666,
+        "ci": [
+          0.0,
+          0.04225650513248984
+        ],
+        "significant": false
+      }
+    },
+    "ts_asr_crosslingual@en-v1-20261109:cv-k1-cross/ts_asr/en": {
+      "error_rate": {
+        "a": 0.34198813056379823,
+        "b": 0.32863501483679525,
+        "diff": -0.013353115727002984,
+        "ci": [
+          -0.047262889871786666,
+          0.012011007456246291
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.225,
+        "b": 0.2,
+        "diff": -0.024999999999999994,
+        "ci": [
+          -0.05834558823529411,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "ts_asr_crosslingual@en-v1-20261109:cv-k1-same/ts_asr/en": {
+      "error_rate": {
+        "a": 0.14391691394658754,
+        "b": 0.1394658753709199,
+        "diff": -0.004451038575667643,
+        "ci": [
+          -0.017707723890171907,
+          0.005320338370189917
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.05,
+        "b": 0.041666666666666664,
+        "diff": -0.008333333333333338,
+        "ci": [
+          -0.027777777777777776,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "ts_asr_crosslingual@en-v1-20261109:cv-k2-cross/ts_asr/en": {
+      "error_rate": {
+        "a": 0.5313773431132844,
+        "b": 0.5387123064384678,
+        "diff": 0.007334963325183352,
+        "ci": [
+          -0.026300856553689998,
+          0.04145617443868734
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.3,
+        "b": 0.275,
+        "diff": -0.024999999999999967,
+        "ci": [
+          -0.05645161290322584,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "ts_asr_crosslingual@en-v1-20261109:cv-k2-same/ts_asr/en": {
+      "error_rate": {
+        "a": 0.2632436837815811,
+        "b": 0.2632436837815811,
+        "diff": 0.0,
+        "ci": [
+          -0.014985372954110128,
+          0.016043317655649286
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.09166666666666666,
+        "b": 0.09166666666666666,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "ts_asr_crosslingual@en-v1-20261109:cv-solo-cross/ts_asr/en": {
+      "error_rate": {
+        "a": 0.2989786443825441,
+        "b": 0.26740947075208915,
+        "diff": -0.03156917363045497,
+        "ci": [
+          -0.07396942814437552,
+          0.0
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.20833333333333334,
+        "b": 0.175,
+        "diff": -0.033333333333333354,
+        "ci": [
+          -0.06837606837606838,
+          -0.00757293080054275
+        ],
+        "significant": true
+      }
+    },
+    "ts_asr_crosslingual@en-v1-20261109:cv-solo-same/ts_asr/en": {
+      "error_rate": {
+        "a": 0.14484679665738162,
+        "b": 0.14484679665738162,
+        "diff": 0.0,
+        "ci": [
+          -0.019178162695551355,
+          0.018494693076559217
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.041666666666666664,
+        "b": 0.03333333333333333,
+        "diff": -0.008333333333333331,
+        "ci": [
+          -0.02830188679245283,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "ts_asr_crosslingual@en-v1-20261109:tts-abs1-cross/ts_asr/en": {
+      "false_alarm_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "ts_asr_crosslingual@en-v1-20261109:tts-abs1-same/ts_asr/en": {
+      "false_alarm_rate": {
+        "a": 0.0,
+        "b": 0.02,
+        "diff": 0.02,
+        "ci": [
+          0.0,
+          0.050505050505050504
+        ],
+        "significant": false
+      }
+    },
+    "ts_asr_crosslingual@en-v1-20261109:tts-abs2-cross/ts_asr/en": {
+      "false_alarm_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "ts_asr_crosslingual@en-v1-20261109:tts-abs2-same/ts_asr/en": {
+      "false_alarm_rate": {
+        "a": 0.02,
+        "b": 0.02,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "ts_asr_crosslingual@en-v1-20261109:tts-k1-cross/ts_asr/en": {
+      "error_rate": {
+        "a": 0.06834300451321727,
+        "b": 0.07736943907156674,
+        "diff": 0.009026434558349464,
+        "ci": [
+          -0.0033270133080532363,
+          0.0312100797643339
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.03,
+        "b": 0.04,
+        "diff": 0.010000000000000002,
+        "ci": [
+          0.0,
+          0.033340336134453745
+        ],
+        "significant": false
+      }
+    },
+    "ts_asr_crosslingual@en-v1-20261109:tts-k1-same/ts_asr/en": {
+      "error_rate": {
+        "a": 0.05725190839694656,
+        "b": 0.05597964376590331,
+        "diff": -0.0012722646310432545,
+        "ci": [
+          -0.0037850113550340625,
+          0.0011280953515087357
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.02,
+        "b": 0.02,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "ts_asr_crosslingual@en-v1-20261109:tts-k2-cross/ts_asr/en": {
+      "error_rate": {
+        "a": 0.12594458438287154,
+        "b": 0.12594458438287154,
+        "diff": 0.0,
+        "ci": [
+          -0.02987751879684571,
+          0.03335566210898256
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.02,
+        "b": 0.02,
+        "diff": 0.0,
+        "ci": [
+          -0.02754240955513239,
+          0.028571428571428567
+        ],
+        "significant": false
+      }
+    },
+    "ts_asr_crosslingual@en-v1-20261109:tts-k2-same/ts_asr/en": {
+      "error_rate": {
+        "a": 0.09119696010132995,
+        "b": 0.0785307156428119,
+        "diff": -0.01266624445851805,
+        "ci": [
+          -0.032118029277574754,
+          0.0
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.01,
+        "b": 0.0,
+        "diff": -0.01,
+        "ci": [
+          -0.03333333333333333,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "ts_asr_crosslingual@en-v1-20261109:tts-solo-cross/ts_asr/en": {
+      "error_rate": {
+        "a": 0.06118881118881119,
+        "b": 0.06031468531468531,
+        "diff": -0.0008741258741258792,
+        "ci": [
+          -0.004860950270153419,
+          0.0030304179886881002
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.03,
+        "b": 0.03,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "ts_asr_crosslingual@en-v1-20261109:tts-solo-same/ts_asr/en": {
+      "error_rate": {
+        "a": 0.05201342281879195,
+        "b": 0.04949664429530201,
+        "diff": -0.002516778523489936,
+        "ci": [
+          -0.016366972005400417,
+          0.006745774329359682
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.01,
+        "b": 0.0,
+        "diff": -0.01,
+        "ci": [
+          -0.03333333333333333,
+          0.0
+        ],
+        "significant": false
+      }
+    }
+  }
+}
