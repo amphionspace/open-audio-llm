@@ -456,6 +456,8 @@ CE 流的来源（版本都已按 catalog 的 `superseded_by` 走到底）。“
   - 步数 11,319 → 14,149（226,384 / 16），阿语、纠偏、allspk 的配额不变。训练配置 `configs/train-t32-stage2{,-noctx}-asrce.yaml`，检查点 `checkpoints{,-noctx}-asrce`，W&B 名加 `asrce20`。
   - 预检 03:46 / 03:51 通过（`data-preflight-t32-ce{,-noctx}-asrce.json`，16 卡、batch 1，总数 226,384）。
   - 启动：[launch_t32_allspk.sh](../../scripts/launch_t32_allspk.sh) `s2asrce` / `noctxasrce`（日志 `task32-stage2/launch-{s2,noctx}asrce.log`），作业 S2 `pt-zy0jhof0`（`attempts/005`）/ S2-noctx `pt-yomyjcpf`（`attempts-noctx/004`）。S2 第一次提交（`attempts/004`，`pt-xu6mmhr6`）在启动时失败：W&B run 名 132 个字符，超过 128 的上限，训练没开始；名字里的 `-replaykl1-t31` 缩成 `-kl1` 后重交。中途检查在 checkpoint-3537（第 2,707 步排队），只用来决定停不停，不下结论；最终守门第 13,229 步排队。
+  - 12-01 04:1x 两个臂开训（S2 第 20 步 1.9 秒一步，S2-noctx 第 80 步 2.1 秒一步），W&B 两个 run 远端 running、训练指标在上传（已核验）。
+  - 12-01 58 通知：wenetspeech_clean 出了终版 v5（`train-punc-v1-20261102-final-v5-20261201`，adc #357），另有 1,324 条和评测参考同句（多在 test_net、ntuml2021，v4 里本来就有），名单是 v5 的 `exclude-records-eval-isolation.txt`。第四轮 CE 用的 v4 没有隔离名单：7,331 条抽自 14,480,879 条，抽到同句的期望约 0.7 条，11.17 当初也训过这批数据，所以不重训；下一次起训把 CE 和回放里的 wenetspeech_clean 都换成 v5 并加这份排除名单。
 
 ## 已弃用的正式训练器方案（2026-11-29 前的草案，保留）
 
