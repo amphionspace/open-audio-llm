@@ -1,7 +1,7 @@
 # tasks/32 fourth round (12-01; README "第三轮终版守门"): the third round's config with only the CE stream changed to
 # t32-ce-data-asrce.yaml (+ 11.17's plain-ASR block under CE, 45,280 samples = 20% of CE, es116's share;
 # scripts/make_t32_asrce_configs.py), steps 11,319 -> 14,149 so the Arabic / ctx / allspk quotas are unchanged, and its
-# own checkpoint_root, W&B name and attempt (004). Why: Chinese / English / Spanish plain ASR and multi-speaker ASR were
+# own checkpoint_root, W&B name and attempt (005; 004 failed: the W&B name was 132 > 128 characters, "-replaykl1-t31" -> "-kl1"). Why: Chinese / English / Spanish plain ASR and multi-speaker ASR were
 # anchored only by the replay KL and drifted in every stage-2 run. TS and hotwords stay KL-only.
 # Base: train-t32-stage2-allspk.yaml.
 version: 1
@@ -108,7 +108,7 @@ tracking:
   credentials_file: /workspace/workspace/mingdong/.config/open-audio-llm/wandb-cluster.sh
   entity: 1016097967-amphion
   project: open-audio-llm
-  name: AmphionASR-ts-overlap-t32-stage2-ctxkl-from-t31s30k-ce-ar-ctx3x-allspk10-asrce20-replaykl1-t31-14149steps-8gpux2acc-codev5-arlid
+  name: AmphionASR-ts-overlap-t32-stage2-ctxkl-from-t31s30k-ce-ar-ctx3x-allspk10-asrce20-kl1-14149steps-8gpux2acc-codev5-arlid
   interval: 5
   # the pods are admitted on the W&B forwarder by scripts/job_t32_admit.sh after they start (README "待定" 7)
   startup_timeout: 600
