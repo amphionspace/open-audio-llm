@@ -1,0 +1,515 @@
+{
+  "run_a": "/workspace/data/ae-runs/ts-overlap-t32-noctxallspk-s11319/runs/run-20261130T213555Z-af1df025",
+  "run_b": "/workspace/data/ae-runs/ts-overlap-t32-s2allspk-s11319/runs/run-20261130T202445Z-b7f32042",
+  "scoring": {
+    "version": 6,
+    "normalization": "v4: zh varieties and ja by character, others by word (CJK ideographs one each); zh: NFKC, lower, GigaSpeech tags, OpenCC t2s, Arabic numerals read in Chinese (4+ digit runs digit by digit, else cn2an an2cn), punctuation and symbols, SpeechIO fillers 呃啊 and erhua; v3: 幺/两/〇 read as 一/二/零 inside 3+ Chinese digit runs; v4: ja by character on v1 text; v5: zh Chinese numerals written as Arabic digits (zh-num-v1) before the numerals are read; ar: Open Universal Arabic ASR Leaderboard normalizer (no diacritics, tatweel or superscript alef; alef/hamza seats unified; Western digits; lone wa joined) on v1 text; v6: zh-num-v1 decided without spaces, punctuation and 儿, each Arabic number read the way closest to the other side (value, digits, 两, original Chinese), reference units as written; en: Whisper EnglishTextNormalizer; presence on v1 text",
+    "normalizers": {
+      "cn2an": "0.5.24",
+      "opencc": "0.1.7",
+      "whisper-normalizer": "0.1.15"
+    }
+  },
+  "resamples": 2000,
+  "confidence": 0.95,
+  "seed": 20261112,
+  "cluster_by": null,
+  "samples": 1900,
+  "clusters": 1900,
+  "protocol_differences": {},
+  "skipped_sources": [],
+  "overall": {
+    "all/CER": {
+      "error_rate": {
+        "a": 0.03213229615956906,
+        "b": 0.0324148192793777,
+        "diff": 0.000282523119808642,
+        "ci": [
+          -0.0026009053849304653,
+          0.0030991420012542355
+        ],
+        "significant": false
+      },
+      "false_alarm_rate": {
+        "a": 0.05714285714285714,
+        "b": 0.05714285714285714,
+        "diff": 0.0,
+        "ci": [
+          -0.04285714285714286,
+          0.039473684210526314
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.003825136612021858,
+        "b": 0.003825136612021858,
+        "diff": 0.0,
+        "ci": [
+          -0.001636661211129296,
+          0.0016366612111292963
+        ],
+        "significant": false
+      }
+    }
+  },
+  "sources": {
+    "police_scene_bench@v1-20261028:dev-owner-heavy-sep-accident/ts_asr/zh": {
+      "error_rate": {
+        "a": 0.029081295439524125,
+        "b": 0.06345009914077991,
+        "diff": 0.034368803701255786,
+        "ci": [
+          -0.0007741143678327226,
+          0.08940008090956718
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:far-owner-quiet-sep-reception/ts_asr/zh": {
+      "error_rate": {
+        "a": 0.0327914798206278,
+        "b": 0.018497757847533634,
+        "diff": -0.014293721973094167,
+        "ci": [
+          -0.04652165050780765,
+          0.001473351013239354
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.01,
+        "b": 0.0,
+        "diff": -0.01,
+        "ci": [
+          -0.03226462103330709,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:owner-extreme-overlap-emergency/ts_asr/zh": {
+      "error_rate": {
+        "a": 0.15423976608187134,
+        "b": 0.17178362573099415,
+        "diff": 0.017543859649122806,
+        "ci": [
+          -0.010064882673300602,
+          0.05305326916694321
+        ],
+        "significant": false
+      },
+      "false_alarm_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.011627906976744186,
+        "b": 0.023255813953488372,
+        "diff": 0.011627906976744186,
+        "ci": [
+          0.0,
+          0.037974683544303806
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:owner-extreme-sep-emergency/ts_asr/zh": {
+      "error_rate": {
+        "a": 0.11778846153846154,
+        "b": 0.09795673076923077,
+        "diff": -0.019831730769230768,
+        "ci": [
+          -0.05624453756683425,
+          0.014781840093416836
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.01,
+        "b": 0.01,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:owner-heavy-overlap-construction/ts_asr/zh": {
+      "error_rate": {
+        "a": 0.02303921568627451,
+        "b": 0.024509803921568627,
+        "diff": 0.001470588235294116,
+        "ci": [
+          -0.0013050662915615266,
+          0.004504784192636979
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:owner-heavy-overlap-crowd/ts_asr/zh": {
+      "error_rate": {
+        "a": 0.034772529701535784,
+        "b": 0.03738046942915097,
+        "diff": 0.002607939727615187,
+        "ci": [
+          -0.00029239209153863766,
+          0.00570584392246974
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:owner-heavy-overlap-main-road/ts_asr/zh": {
+      "error_rate": {
+        "a": 0.03850446428571429,
+        "b": 0.03822544642857143,
+        "diff": -0.00027901785714285615,
+        "ci": [
+          -0.011259410478213452,
+          0.009315064516526039
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:owner-heavy-overlap-security/ts_asr/zh": {
+      "error_rate": {
+        "a": 0.03442999234889059,
+        "b": 0.035960214231063506,
+        "diff": 0.0015302218821729163,
+        "ci": [
+          0.0,
+          0.0053051571559353085
+        ],
+        "significant": false
+      },
+      "false_alarm_rate": {
+        "a": 0.15,
+        "b": 0.15,
+        "diff": 0.0,
+        "ci": [
+          -0.15,
+          0.1251358695652167
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:owner-heavy-sep-accident/ts_asr/zh": {
+      "error_rate": {
+        "a": 0.03767349636483807,
+        "b": 0.038334434897554524,
+        "diff": 0.0006609385327164541,
+        "ci": [
+          -0.001896818131178824,
+          0.004006897595993358
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:owner-light-overlap-car/ts_asr/zh": {
+      "error_rate": {
+        "a": 0.007327419976860779,
+        "b": 0.009641342074816815,
+        "diff": 0.002313922097956036,
+        "ci": [
+          -0.0007668932444685184,
+          0.0065409783114460055
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:owner-light-overlap-home-law/ts_asr/zh": {
+      "error_rate": {
+        "a": 0.027857829010566763,
+        "b": 0.026897214217098942,
+        "diff": -0.0009606147934678212,
+        "ci": [
+          -0.004472627737694376,
+          0.0016478853381654013
+        ],
+        "significant": false
+      },
+      "false_alarm_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:owner-light-sep-car/ts_asr/zh": {
+      "error_rate": {
+        "a": 0.029431000654022238,
+        "b": 0.029431000654022238,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:owner-light-sep-home-law/ts_asr/zh": {
+      "error_rate": {
+        "a": 0.03882078225335668,
+        "b": 0.039988324576765905,
+        "diff": 0.0011675423234092236,
+        "ci": [
+          -0.0002704922348258782,
+          0.003009510477956777
+        ],
+        "significant": false
+      },
+      "false_alarm_rate": {
+        "a": 0.0625,
+        "b": 0.0625,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.011904761904761904,
+        "b": 0.011904761904761904,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:owner-medium-overlap-shop/ts_asr/zh": {
+      "error_rate": {
+        "a": 0.02247191011235955,
+        "b": 0.02086677367576244,
+        "diff": -0.0016051364365971092,
+        "ci": [
+          -0.005616252451695488,
+          0.0021055976806422833
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:owner-medium-overlap-street/ts_asr/zh": {
+      "error_rate": {
+        "a": 0.02046531667384748,
+        "b": 0.02089616544592848,
+        "diff": 0.00043084877208100086,
+        "ci": [
+          -0.001007470401942113,
+          0.0021535018897562105
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.02,
+        "b": 0.02,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:owner-medium-sep-shop/ts_asr/zh": {
+      "error_rate": {
+        "a": 0.004008016032064128,
+        "b": 0.004676018704074816,
+        "diff": 0.0006680026720106884,
+        "ci": [
+          0.0,
+          0.002155562278556812
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:owner-medium-sep-street/ts_asr/zh": {
+      "error_rate": {
+        "a": 0.0279027902790279,
+        "b": 0.02767776777677768,
+        "diff": -0.00022502250225022238,
+        "ci": [
+          -0.00167131501233286,
+          0.0009948752408234715
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.01,
+        "b": 0.01,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:owner-quiet-overlap-reception/ts_asr/zh": {
+      "error_rate": {
+        "a": 0.008844813722862504,
+        "b": 0.009380863039399626,
+        "diff": 0.0005360493165371214,
+        "ci": [
+          -0.0006063818463947,
+          0.001999745301832169
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:owner-quiet-sep-reception/ts_asr/zh": {
+      "error_rate": {
+        "a": 0.024103139013452915,
+        "b": 0.02382286995515695,
+        "diff": -0.00028026905829596493,
+        "ci": [
+          -0.0009020455493493584,
+          0.0
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    }
+  }
+}

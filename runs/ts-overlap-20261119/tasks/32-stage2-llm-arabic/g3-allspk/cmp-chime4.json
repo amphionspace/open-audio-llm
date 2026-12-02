@@ -1,0 +1,69 @@
+{
+  "run_a": "/workspace/data/ae-runs/ts-overlap-t32-noctxallspk-s11319/runs/run-20261130T213515Z-464aa54d",
+  "run_b": "/workspace/data/ae-runs/ts-overlap-t32-s2allspk-s11319/runs/run-20261130T202345Z-bd56b611",
+  "scoring": {
+    "version": 6,
+    "normalization": "v4: zh varieties and ja by character, others by word (CJK ideographs one each); zh: NFKC, lower, GigaSpeech tags, OpenCC t2s, Arabic numerals read in Chinese (4+ digit runs digit by digit, else cn2an an2cn), punctuation and symbols, SpeechIO fillers 呃啊 and erhua; v3: 幺/两/〇 read as 一/二/零 inside 3+ Chinese digit runs; v4: ja by character on v1 text; v5: zh Chinese numerals written as Arabic digits (zh-num-v1) before the numerals are read; ar: Open Universal Arabic ASR Leaderboard normalizer (no diacritics, tatweel or superscript alef; alef/hamza seats unified; Western digits; lone wa joined) on v1 text; v6: zh-num-v1 decided without spaces, punctuation and 儿, each Arabic number read the way closest to the other side (value, digits, 两, original Chinese), reference units as written; en: Whisper EnglishTextNormalizer; presence on v1 text",
+    "normalizers": {
+      "cn2an": "0.5.24",
+      "opencc": "0.1.7",
+      "whisper-normalizer": "0.1.15"
+    }
+  },
+  "resamples": 2000,
+  "confidence": 0.95,
+  "seed": 20261112,
+  "cluster_by": null,
+  "samples": 1320,
+  "clusters": 1320,
+  "protocol_differences": {},
+  "skipped_sources": [],
+  "overall": {
+    "all/WER": {
+      "error_rate": {
+        "a": 0.07486686314047877,
+        "b": 0.10387260224393775,
+        "diff": 0.02900573910345898,
+        "ci": [
+          0.020242025643053566,
+          0.03860955625719689
+        ],
+        "significant": true
+      },
+      "miss_rate": {
+        "a": 0.024242424242424242,
+        "b": 0.05909090909090909,
+        "diff": 0.03484848484848485,
+        "ci": [
+          0.025,
+          0.045454545454545456
+        ],
+        "significant": true
+      }
+    }
+  },
+  "sources": {
+    "chime4@isolated-1ch-20261026:et05_real/asr/en": {
+      "error_rate": {
+        "a": 0.07486686314047877,
+        "b": 0.10387260224393775,
+        "diff": 0.02900573910345898,
+        "ci": [
+          0.020242025643053566,
+          0.03860955625719689
+        ],
+        "significant": true
+      },
+      "miss_rate": {
+        "a": 0.024242424242424242,
+        "b": 0.05909090909090909,
+        "diff": 0.03484848484848485,
+        "ci": [
+          0.025,
+          0.045454545454545456
+        ],
+        "significant": true
+      }
+    }
+  }
+}
