@@ -686,3 +686,5 @@ CE 流的来源（版本都已按 catalog 的 `superseded_by` 走到底）。“
     - 回放 KL 起步 0.04–0.08（第五轮冒烟 0.0001–0.0006），多出来的就是这些被改掉的位置；梯度范数 29–62，和第五轮冒烟（22–60）同量级（都裁到 1）。
     - 速度第 21–30 步单卡 2.0 秒一步（第五轮冒烟 1.8–2.2），显存峰值 50.6 GiB。导出 checkpoint-30：309 个张量。W&B `…-noctx-r6-en2x-kltextrules-smoke30-…-003` 远端 finished，`global_step` 30（`wandb-verification.json`）。
   - 正式预检 15:52 / 15:57 UTC 通过（`data-preflight-t32-ce{,-noctx}-r6.json`，16 卡、batch 1）；回放流沿用第五轮的预检。
+  - 启动（[launch_t32_allspk.sh](../../scripts/launch_t32_allspk.sh) `s2r6` / `noctxr6`，日志 `task32-stage2/launch-{s2,noctx}r6.log`）：16:20 UTC 提交，S2 `pt-sws61qi0`（`attempts/007`）、S2-noctx `pt-o9o9j4re`（`attempts-noctx/006`），各 1 节点，放行脚本 16:20 放行。16:3x 两臂开训，第 11–20 步 2.04–2.06 秒一步，估 12-03 03:20 UTC 前后训完。W&B 两个 run 16:36 UTC 远端 running、`global_step` 20、`train/ce_asr` / `train/replay_kl` 在更新。中途检查（checkpoint-4737）第 4,037 步排队（约 18:50 UTC），终版守门第 18,147 步排队。
+  - 训完要做：同第五轮的终版分析（命令同第四轮），另在 asrfull 上跑 `report-r6/zh_norms.py`（书写规范两项 ≤ 2%）。
