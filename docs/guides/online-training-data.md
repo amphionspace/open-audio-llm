@@ -22,6 +22,27 @@ JSONL 缓存；只有 Catalog `recipe_parameters.clean_pass_only: true`（版本
 显式 clean 过滤不会复用旧的未过滤 AudioRecord 缓存。此策略同样适用于 SFT 和 GRPO。
 固定开发/测试集保留原样用于能力对照，缓存预构建区分训练和验证模式。
 
+## 评测留出
+
+评测集从训练语料里切出来时（如 `ts_asr_real@v2` 用了 260 段 Emilia2 对话录音），训练不能再看到这些录音。
+Catalog 声明了两边：评测数据集的 `provenance.holdout` 列出留出的来源键，训练数据集的
+`provenance.source_keys` 说明记录的来源键在哪些字段（格式见 audio-data-contract `catalog/README.md`
+“评测留出与来源键”）。声明了来源键的训练、验证来源在读取时自动去掉与任一留出键重叠的记录，
+日志打印每个来源去掉了多少条，`data-preflight.json` 的 `holdouts` 记录用到的留出声明和被检查的来源。
+不需要再在每份配置里写 `exclude_records`。
+
+数据配置的 `catalog` 常常只指向一个 YAML 或 prepare 生成的子集，里面不一定有评测数据集。这时用
+`holdouts` 指定从哪里读留出声明（相对路径以数据配置为基准）：
+
+```yaml
+holdouts:
+  catalog: /workspace/data/registry/catalog
+  roots: /workspace/data/registry/roots.json
+```
+
+来源声明了来源键、却一条留出声明都没读到时直接报错，不当作检查通过。留出清单变化会改变记录缓存的键，
+相关来源的缓存会重建。
+
 ```text
 Catalog + roots → Lhotse cut / AudioRecord 元数据
 → 按来源限量、重复、epoch 分片轮换 → 加权交织
@@ -92,6 +113,13 @@ augmentation:
 `records_artifact`（`audio-record/1.0`）。录音按 supervision 切段，
 音频槽位按照契约渲染顺序传入。来源可配置 `task`；在线热词参数放在顶层
 `hotwords`，例如 `max_hotwords`、`hotword_prompt_prob`。
+
+- 按记录筛选：
+  - `exclude_records` 写一个记录 ID 文件（每行一个），去掉其中的记录；
+  - `include_records` 写法相同，只保留其中的记录。
+- `include_records` 的典型用法：同一个版本再写一个来源，只含少数记录，用自己的 `weight` 提高这些记录的采样比例，例如说字写法 think 的说明记录。
+- ID 写法与加载器一致：Lhotse 分段写 `<数据集>@<版本>:<划分>:<分段 ID>`，audio-record 写记录自己的 `id`。
+- 两个文件都计入 `metadata_cache` 和 Lance 扫描缓存的身份，改了内容会重新读取；筛完一条不剩时报 `Empty source`。
 
 ### Lance 来源
 
@@ -183,8 +211,10 @@ augmentation:
 audio-record。多个来源默认等概率；写出正数 `weight` 时按权重抽取，且每个来源都要写。远场支使用各混响源里的远场子集；噪声仍在卷积之后相加，环境噪声保持干声。
 
 
-RIR 从直达声开始卷积，输出时间与原音频一致，因此带时间戳的 SOT 样本也会加混响
-（仍不变速）。多通道 RIR（麦克风阵列）每次随机取一个麦克风，不做通道平均。
+RIR 从直达声开始卷积，输出时间与原音频一致，因此带时间戳的 SOT 样本也会加混响。
+带时间戳的多人转写（`aligned_utterance_timestamps_v1`）也会变速：每条样本单独抽变速倍数，目标里每行的起止时间按同一比例换算，和变速后的音频对齐。
+批次时长预算按最慢的倍数计算。2026-10-30 之前，这类数据会被悄悄关掉变速，配置里写的变速对它们完全不起作用。
+目标说话人格式（`target_speaker_timestamps_v1`）仍不变速。多通道 RIR（麦克风阵列）每次随机取一个麦克风，不做通道平均。
 `reverb_noise: true` 时，本条已加混响则噪声经同一 RIR 50 ms 之后的晚期混响再混入，
 像房间里的扩散底噪；它只用于干噪声（如 MUSAN），已在房间里录制的噪声不要再加。
 
@@ -195,6 +225,20 @@ RIR 麦克风，训练启动时逐通道计算一次。`[-6, -1]` 是 2026-10-14
 
 模型输入的 log-mel 特征不做音量归一化，所以远场音量也要与真实场景一致。
 `far_level_dbfs` 只作用于已加混响的样本：混噪后把整段 RMS 设为该范围内的随机值。
+
+`level_prob` 与 `level_dbfs` 用来给其余样本随机电平：没有按 `far_level_dbfs` 定过电平的样本，
+以 `level_prob` 的概率在混噪后把整段 RMS 设为 `level_dbfs` 范围内的随机值，峰值不超过 0.99。
+已有自己电平的槽位不受影响：在线混音（`online_mix`）、非人声窗口（`nonspeech`）和 TS 注册音。
+需要它的原因是：空目标来源都按随机电平混入，有文字的样本却保持录音原电平，模型会学到"声音小就是没人说话"。
+2026-11-03 的 CHiME-4 探针（et05_real 1320 句）在原电平、+6 dB、+12 dB 下的空输出条数：
+10.28 版本为 27 / 11 / 2，GRPO 第四轮为 95 / 30 / 11。
+`level_dbfs` 宜与本配方空目标来源的电平范围一致。默认关闭；关闭时不额外抽随机数，已有配方的随机序列不变。
+
+训练音频写成 FLOAT WAV 之前，峰值超过满幅（1.0）的整段按比例缩回满幅，未超过的不变。
+FLOAT WAV 能保存超过满幅的值，但部署和评测输入都是 PCM16，不会超过满幅。
+这一项总是生效，不需要配置。2026-11-03 按 v4 配方的增强设置（加噪 0.5、SNR 5–20 dB，普通与远场混响各 0.25）
+每个语料抽 300 条实测，越过满幅的比例为：Emilia2 中文 24%（最高 3.5 倍）、KeSpeech 9.7%、AISHELL-2 0.3%。
+按旧代码挖掘的 GRPO 计划（按 epoch、记录和重复位置复现抽样），索引仍然有效，但这些样本的音频会被缩小，与当时不再逐字节一致，复用前需要重新挖掘。
 
 噪声使用真实会议室底噪 `meeting_room_noise`：AliMeeting Train 与 AISHELL-4 train 远场
 阵列中无人说话的片段（标注空隙，再逐 4 s 用 Qwen3-ASR 剔除识别出文字的片段），
@@ -228,6 +272,21 @@ noise_sources:
 - {dataset_id: meeting_room_noise, version: v2-20261014, split: train}
 ```
 
+SpecAugment 默认每条样本只遮 1 段时间、1 段频带，不随长度变化，120–600 秒的长窗口几乎不受影响。
+`time_masks_per_second` 设为正数时，时间遮挡的段数按音频秒数增加（至少 1 段，mel 帧率为每秒 100 帧）；`frequency_masks` 控制频带遮挡的段数。
+
+数据预检报告（`data-preflight.json`）的每个来源都带 `augmentation`，列出该来源扣除逐条规则（时间戳格式、`noise_exclude_datasets`、自带电平的非人声窗口）之后实际生效的变速、加噪、混响、随机电平和 SpecAugment 概率；在线混音来源只标 `online_mix`。
+启动训练前要核对：配置里写了某项增强，不等于它对每个来源都生效。
+
+预检报告的 `levels` 是输入电平报告：按各来源在一轮里的占比，共抽 1000 条训练样本，按训练时的方式渲染
+（含增强、在线混音和随机电平），按"任务 × 目标有无文字"汇总电平分位数。TS 样本量混合音，其余量最后一个音频槽位。
+- `loud_dbfs`：25 ms 帧能量的第 95 百分位，接近听感；`rms_dbfs`：整段 RMS，也就是 `level_dbfs` 和非人声 `level_dbfs` 设定的量。
+  两者的差距取决于内容：有停顿的语音差得多，平稳噪声差得少。比较两类样本以 `loud_dbfs` 为准。
+- `empty_below_text_p10`：空目标样本中，比有文字样本 p10 还轻（按 `loud_dbfs`）的比例。比例越高，"声音小"越像"没人说话"的信号。
+- `by_source` 列出每个来源的抽样数和两类样本的 `loud_dbfs` 中位数，用来找出偏差来自哪个来源。
+
+报告只列数据，不设通过线，怎么调整由配方负责人决定。预检模块 `open_audio_llm.data.catalog_cache` 的 `--level-samples` 可改抽样数，设为 0 跳过。
+
 训练随机性包含 seed、epoch、样本索引及重复位置，同样的采样位置可复现，不同
 reps 可以获得不同增强。索引自带 epoch，不受 persistent workers 预取跨 epoch 影响。
 
@@ -259,3 +318,15 @@ Sequence parallel / tensor parallel 未接入这一 batch sampler。
 目前 cut 元数据、样本事实和本轮索引计划仍在内存中，波形按需读取；不具备 icefall
 预切物理 shard 的按片懒加载能力。入口不使用 HF dataset.map 预编码、packing 或
 padding_free。旧离线转换和索引生成脚本已移除。
+
+## TTS 注册（跨语言）
+
+数据配置顶层写 `tts_enrollments: {list: <utterances.jsonl.gz>, prob: 0.3}` 后，在线混音样本会以 `prob` 的概率，把注册换成同一说话人的 TTS 克隆片段。这份片段可能是另一种语言，也可能是本语言。
+
+- **用法**：
+  - 片段清单由 `audio-data-contract` 的 `scripts/ts_benchmark/tts_training_enrollments.py` 生成，数据集为 `tts_crosslingual_enroll`。
+  - 说话人键是 `<注册所在数据集>:<source_record_id 的前缀>`，例如 `aishellmix:C0001`。
+  - 换上的片段照常经过注册的裁剪、污染和降质。
+  - 目标在场与缺席的样本都会换，所以"注册是合成音"不能用来判断目标在不在场。
+  - 抽签用独立的随机数流，换不换注册不影响样本的其余部分。
+- **原因**：训练数据里注册与混合段始终是同一语言。在 `ts-asr-crosslingual` 上，换成跨语言注册后，真人说话人的整句漏识从 1–11% 升到 18–39%（`docs/experiments/2026-11-09-crosslingual-enrollment`）。

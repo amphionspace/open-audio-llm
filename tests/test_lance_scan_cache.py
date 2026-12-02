@@ -64,6 +64,21 @@ def test_a_cached_scan_is_reused_until_the_index_or_a_filter_changes(tmp_path, m
     assert not list((tmp_path / "cache").glob("*.tmp"))
 
 
+def test_an_inclusion_list_filters_rows_and_keys_the_scan(tmp_path, monkeypatch):
+    (tmp_path / "cache").mkdir()
+    included = tmp_path / "included.txt"
+    included.write_text("demo@v1:train:b\n")
+    source = {"dataset_id": "demo", "version": "v1", "split": "train"}
+    scanned = []
+    _open(_dataset(tmp_path), [source], monkeypatch, scanned)
+    _open(_dataset(tmp_path), [{**source, "include_records": str(included)}], monkeypatch, scanned)
+    included.write_text("demo@v1:train:b\nc\n")
+    _open(_dataset(tmp_path), [{**source, "include_records": str(included)}], monkeypatch, scanned)
+    assert scanned == ["train"] * 3
+    allowed = lance_index._Allowed({"c"}, "demo@v1:train:", {"demo@v1:train:b", "c"})
+    assert [allowed(i) for i in "abc"] == [False, True, False]
+
+
 def test_without_a_metadata_cache_every_open_scans(tmp_path, monkeypatch):
     sources = [{"dataset_id": "demo", "version": "v1", "split": "train"}]
     scanned = []
@@ -85,3 +100,12 @@ def test_require_clean_pass_uses_the_index_only_for_a_clean_pass_only_version(tm
     found = _open(_dataset(tmp_path, cache=False, recipe_parameters={"clean_pass_only": True}),
                   sources, monkeypatch, scanned)
     assert found[0] is not None and scanned == ["train"]
+
+
+def test_the_replay_kl_opt_out_keeps_the_lance_index(tmp_path, monkeypatch):
+    (tmp_path / "cache").mkdir()
+    source = {"dataset_id": "demo", "version": "v1", "split": "train"}
+    scanned = []
+    _open(_dataset(tmp_path), [source], monkeypatch, scanned)
+    (opted,) = _open(_dataset(tmp_path), [{**source, "replay_kl": False}], monkeypatch, scanned)
+    assert opted is not None and scanned == ["train"]

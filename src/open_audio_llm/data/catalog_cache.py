@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import fcntl
+import functools
 import gzip
 import hashlib
 import json
@@ -18,9 +19,10 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
-from audio_data_contract import AudioRecord, resolve_artifact
+from audio_data_contract import AudioRecord, resolve_artifact, source_key_specs
 from lhotse.serialization import deserialize_item
 
+from .holdouts import config_holdouts
 from .hotwords import is_valid_hotword
 from .records import ResolvedAudioRecord
 from .sot import TIMESTAMP_FORMAT
@@ -156,12 +158,15 @@ READ_ROLES = ("cuts", "recordings", "supervisions", "records", "audio_index", "s
 def _legacy_source_identity(dataset, source):
     spec = dataset.resolver.catalog.get(source["dataset_id"], source["version"])
     split = spec.splits[source["split"]]
+    # Records sharing a source key with a holdout are left out of the index.
+    checked = bool(source_key_specs(spec, source["split"]))
     paths = []
     if source.get("sot_timestamps"):
         paths.append(Path(source["sot_alignment_index"]))
-    if source.get("exclude_records"):
-        # The ID list changes the indexed records; its size/mtime keys the cache.
-        paths.append(Path(source["exclude_records"]))
+    for key in ("exclude_records", "include_records"):
+        if source.get(key):
+            # The ID list changes the indexed records; its size/mtime keys the cache.
+            paths.append(Path(source[key]))
     # Only roles the loader reads key the index; declared alternatives such as
     # punctuated or clean supervisions may be absent locally and never change it.
     for role in READ_ROLES:
@@ -182,14 +187,17 @@ def _legacy_source_identity(dataset, source):
         **({"clean_record_filter": 1} if source.get("require_clean_pass") and
            "records" in split.artifacts else {}),
         "spec": spec.to_dict(),
-        # Replay quotas do not change the indexed records or their audio cost.
-        "source": {k: v for k, v in source.items() if k != "weight"},
+        **({"holdouts": dataset.holdouts().digest} if checked else {}),
+        # Replay quotas and the replay KL opt-out do not change the indexed records or their audio cost.
+        "source": {k: v for k, v in source.items() if k not in ("weight", "replay_kl")},
         "roots": {k: str(v) for k, v in dataset.resolver.roots.items()},
         "files": [(str(p), p.stat().st_size, p.stat().st_mtime_ns) for p in paths],
         "sampling_rate": dataset.sampling_rate,
         "message_format": dataset.message_format,
         "speed_prob": dataset.augmentation.speed_prob,
         "speed_factors": dataset.augmentation.speed_factors,
+        # Indexes built before 2026-10-30 budgeted timestamped SOT at 1x speed (it was never warped).
+        **({"timestamped_speed": True} if dataset.augmentation.speed_prob else {}),
     }
 
 
@@ -235,11 +243,13 @@ def reuse_indexes(config, previous_config, root, message_format="qwen3_asr"):
     from .catalog_resolver import LhotseCatalogAudioResolver
 
     def context(recipe):
+        resolver = LhotseCatalogAudioResolver(recipe["catalog"], recipe["roots"])
         return SimpleNamespace(
-            resolver=LhotseCatalogAudioResolver(recipe["catalog"], recipe["roots"]),
+            resolver=resolver,
             sampling_rate=int(recipe.get("sampling_rate", 16000)),
             message_format=message_format,
             augmentation=AugmentConfig(**recipe.get("augmentation", {})),
+            holdouts=functools.cache(lambda: config_holdouts(recipe, resolver)),
         )
 
     previous, current = context(previous_config), context(config)
@@ -262,8 +272,6 @@ def reuse_indexes(config, previous_config, root, message_format="qwen3_asr"):
 def sampling_cost(row, dataset):
     speed = dataset.augmentation
     slowest = min(1.0, *speed.speed_factors) if speed.speed_prob else 1.0
-    if row.record.metadata.get("sot_output_format") == TIMESTAMP_FORMAT:
-        slowest = 1.0
     native_ts = (
         getattr(dataset, "message_format", None) == "qwen3_asr"
         and row.record.task == "ts_asr"
@@ -432,6 +440,14 @@ class CatalogRecordIndex:
         self.sources = open_source_indexes(dataset, self.root)
         self.ends = np.cumsum([len(s) for s in self.sources]).tolist()
         self.hotword_pool = sorted({h for s in self.sources for h in s.hotwords})
+        from .hotwords import hotword_language
+
+        pools = {}
+        for source, index in zip(dataset.sources, self.sources):
+            languages = dataset.resolver.catalog.get(source["dataset_id"], source["version"]).languages
+            for word in index.hotwords:
+                pools.setdefault(hotword_language(word, languages), set()).add(word)
+        self.hotword_pools = {language: sorted(words) for language, words in pools.items()}
         self.durations = np.concatenate([s.metadata["duration"] for s in self.sources])
         self.slots = np.concatenate([s.metadata["slots"] for s in self.sources])
 
@@ -503,7 +519,9 @@ class CatalogRecordIndex:
 def _prepare_source(config, source, message_format, training=True):
     from .catalog_dataset import CatalogSwiftDataset
 
-    selected = {**config, "train" if training else "validation": [source]}
+    # One source at a time and no examples drawn: the think table, which must match all train
+    # sources, is checked when the whole dataset is built.
+    selected = {**config, "train" if training else "validation": [source], "think": None}
     dataset = CatalogSwiftDataset(selected, training=training, message_format=message_format, resources=False)
     return source["dataset_id"], source["split"], len(dataset)
 
@@ -525,6 +543,8 @@ def main():
                         help="Also check the real sampler and decode duration extremes before reporting success")
     parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument("--world-size", type=int, default=2)
+    parser.add_argument("--level-samples", type=int, default=None,
+                        help="Training clips rendered for the input-level report (0 skips it)")
     args = parser.parse_args()
     config = read_data_config(args.data_config)
     if not config.get("metadata_cache"):
@@ -533,6 +553,8 @@ def main():
         parser.error("workers must be positive")
     if args.batch_size <= 0 or args.world_size <= 0:
         parser.error("batch-size and world-size must be positive")
+    if args.level_samples is not None and args.level_samples < 0:
+        parser.error("level-samples must be non-negative")
     reused = []
     if args.reuse_config:
         previous = read_data_config(args.reuse_config)
@@ -554,8 +576,9 @@ def main():
     if args.preflight_report:
         from .catalog_preflight import check_data
 
+        levels = {} if args.level_samples is None else {"level_samples": args.level_samples}
         report = check_data(config, message_format=args.message_format,
-                            batch_size=args.batch_size, world_size=args.world_size)
+                            batch_size=args.batch_size, world_size=args.world_size, **levels)
         report["verified_reused_indexes"] = reused
         args.preflight_report.parent.mkdir(parents=True, exist_ok=True)
         temporary = args.preflight_report.with_suffix(".tmp")

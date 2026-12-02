@@ -16,7 +16,7 @@ from audio_data_contract import (
 )
 from torch.utils.data import Dataset
 
-from .hotwords import build_hotword_pool, sample_hotwords
+from .hotwords import build_hotword_pool, build_hotword_pools, sample_hotwords, sample_ts_hotwords
 from .records import ResolvedAudioRecord, to_swift_record
 
 TASK_TEMPLATES = {
@@ -154,6 +154,10 @@ class OnlineAudioDataset(Dataset):
         max_hotwords: int = 30,
         hotword_prompt_prob: float = 0.8,
         hotword_miss_prob: float = 0.0,
+        ts_hotword_prompt_prob: float = 0.0,
+        hotword_confusable_prob: float = 0.0,
+        hotword_confusable_miss_prob: float | None = None,
+        same_language_distractor_prob: float = 0.0,
         training: bool = True,
         message_format: str = "generic",
     ):
@@ -167,9 +171,28 @@ class OnlineAudioDataset(Dataset):
         self.max_hotwords = max_hotwords
         self.hotword_prompt_prob = hotword_prompt_prob
         self.hotword_miss_prob = hotword_miss_prob
+        # Share of TS-ASR training samples that carry a hotword list (0 keeps the fixed TS prompt everywhere).
+        self.ts_hotword_prompt_prob = ts_hotword_prompt_prob
+        # Share of listed samples whose record names sound-alike words (metadata.confusable_hotwords) that join the
+        # list as distractors (0 keeps every list as before).
+        self.hotword_confusable_prob = hotword_confusable_prob
+        # Plain-ASR lists that carry sound-alikes leave out each real word with this probability instead of
+        # hotword_miss_prob, so "sound-alike listed, real word not" is common enough to learn (None keeps
+        # hotword_miss_prob). TS lists keep hotword_miss_prob.
+        self.hotword_confusable_miss_prob = hotword_confusable_miss_prob
         self.hotword_pool = (
             records.hotword_pool if hasattr(records, "hotword_pool")
             else build_hotword_pool(self.records)
+        )
+        # Share of listed samples whose distractors (words nobody says) come from the pool of the record's own
+        # language instead of the pool of every language. One pool is mostly Chinese and English, so a list for
+        # a less frequent language (Spanish) would hardly ever hold a word of its language that nobody says.
+        self.same_language_distractor_prob = same_language_distractor_prob
+        self.hotword_pools = (
+            (records.hotword_pools if hasattr(records, "hotword_pools") else build_hotword_pools(self.records))
+            # Only training draws distractors. Building the pools from the rows reads every record in this
+            # process, which opens the Lance tables before the loader workers fork (they then crash).
+            if training and same_language_distractor_prob > 0 else {}
         )
 
     def set_epoch(self, epoch: int) -> None:
@@ -181,6 +204,17 @@ class OnlineAudioDataset(Dataset):
 
     def _resolve_audio(self, resolved, rng):
         raise NotImplementedError("The Catalog dataset resolves audio slots on demand")
+
+    def _think(self, record_idx, record, seed):
+        """Think text for a Qwen3-ASR example, or None for think off (data/think.py)."""
+        return None
+
+    def _plan_meeting(self, record, rng):
+        raise NotImplementedError("The Catalog dataset plans online meetings")
+
+    def _prepare_record(self, resolved, seed):
+        """Per-sample record changes that must reach the transcript too (e.g. retimed targets)."""
+        return resolved
 
     def __len__(self) -> int:
         return len(self.records)
@@ -221,6 +255,14 @@ class OnlineAudioDataset(Dataset):
                                  metadata={**record.metadata, "online_absent": True,
                                            **({"online_nonspeech": True} if nonspeech else {})})
                 resolved = replace(resolved, record=record)
+        if record.metadata.get("online_meeting") is not None:
+            if not self.training:
+                raise ValueError("online_meeting windows are synthesized for training only")
+            # The plan fixes the transcript before the prompt is rendered, and before a speed draw retimes it.
+            record = self._plan_meeting(record, random.Random(f"{seed}:meeting"))
+            resolved = replace(resolved, record=record)
+        resolved = self._prepare_record(resolved, seed)
+        record = resolved.record
         if record.metadata.get("enrollment_view"):
             from .qwen3_asr import native_messages
 
@@ -233,18 +275,55 @@ class OnlineAudioDataset(Dataset):
                         candidate_hotwords="N/A", audio_slot_count=1,
                         duration=resolved.duration, dataset_id=record.slot("mixture").ref.dataset_id,
                         enrollment_view=record.metadata["enrollment_view"])
+        confusable_rng = random.Random(f"{seed}:confusables")
+        confusables = (
+            list(record.metadata.get("confusable_hotwords", ()))
+            if self.training and self.hotword_confusable_prob > 0
+            and confusable_rng.random() < self.hotword_confusable_prob
+            else []
+        )
+        distractor_pool = self.hotword_pool
+        if self.training and self.same_language_distractor_prob > 0:
+            from .qwen3_asr import native_language
+
+            own = self.hotword_pools.get(native_language(record.language))
+            if own and random.Random(f"{seed}:distractor-language").random() < self.same_language_distractor_prob:
+                distractor_pool = own
         hotwords = (
             sample_hotwords(
                 list(record.hotwords),
-                self.hotword_pool,
+                distractor_pool,
                 max_hotwords=self.max_hotwords,
                 prompt_prob=self.hotword_prompt_prob,
-                miss_prob=self.hotword_miss_prob,
+                miss_prob=(
+                    self.hotword_confusable_miss_prob
+                    if confusables and self.hotword_confusable_miss_prob is not None
+                    else self.hotword_miss_prob
+                ),
                 rng=rng,
+                confusables=confusables,
+                confusable_rng=confusable_rng,
             )
             if self.training
             else (",".join(record.hotwords) or "N/A")
         )
+        if record.task == "ts_asr":
+            # TS records keep the plain-ASR draw above so the RNG stream (and augmentation) is unchanged when
+            # TS hotwords are off; their list is drawn separately. Words of an absent target are only distractors.
+            hotwords = (
+                sample_ts_hotwords(
+                    list(record.hotwords) if record.target.strip() else [],
+                    list(record.metadata.get("interferer_hotwords", ())),
+                    distractor_pool,
+                    max_hotwords=self.max_hotwords,
+                    prompt_prob=self.ts_hotword_prompt_prob,
+                    miss_prob=self.hotword_miss_prob,
+                    rng=random.Random(f"{seed}:ts-hotwords"),
+                    confusables=confusables,
+                )
+                if self.training and self.ts_hotword_prompt_prob > 0
+                else "N/A"
+            )
         example, answer = _render(
             resolved,
             hotwords=hotwords,
@@ -261,7 +340,7 @@ class OnlineAudioDataset(Dataset):
         if self.message_format == "qwen3_asr":
             from .qwen3_asr import native_messages, prepare_ts_clips
 
-            sample["messages"] = native_messages(record, hotwords)
+            sample["messages"] = native_messages(record, hotwords, self._think(record_idx, record, seed))
             sample["solution"] = sample["messages"][-1]["content"]
             if record.task == "ts_asr":
                 enroll, mix = prepare_ts_clips(sample["audios"], self.sampling_rate)

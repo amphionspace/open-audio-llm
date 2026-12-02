@@ -30,6 +30,7 @@ from open_audio_llm.data.augment import (
     AugmentConfig,
     augment_features,
     augment_waveform,
+    for_slot,
 )
 from open_audio_llm.data.catalog_dataset import (
     CatalogSwiftDataset,
@@ -351,7 +352,8 @@ def test_offline_window_activity_labels_come_from_its_annotation(catalog_config,
         CatalogSwiftDataset({**labelled, "augmentation": {"speed_prob": 0.5}}, message_format="qwen3_asr")
 
 
-def test_plain_asr_nonspeech_source_trains_on_an_empty_transcript(catalog_config, tmp_path):
+def _add_nonspeech_source(catalog_config, tmp_path):
+    """Register an empty-transcript plain-ASR source; return its train entry (level -52 dBFS)."""
     import gzip
 
     row = {"cut_id": "speech", "root_alias": "data", "relative_path": "speech.wav",
@@ -369,8 +371,11 @@ def test_plain_asr_nonspeech_source_trains_on_an_empty_transcript(catalog_config
     )
     with Path(catalog_config["catalog"]).open("a") as stream:
         stream.write("\n" + json.dumps(spec.to_dict()))
-    catalog_config["train"] = [{"dataset_id": "nonspeech", "version": "1", "split": "train",
-                                "nonspeech": {"level_dbfs": [-52, -52]}}]
+    return {"dataset_id": "nonspeech", "version": "1", "split": "train", "nonspeech": {"level_dbfs": [-52, -52]}}
+
+
+def test_plain_asr_nonspeech_source_trains_on_an_empty_transcript(catalog_config, tmp_path):
+    catalog_config["train"] = [_add_nonspeech_source(catalog_config, tmp_path)]
     catalog_config["augmentation"] = {}
     sample = CatalogSwiftDataset(catalog_config, message_format="qwen3_asr")[0]
     assert sample["solution"] == "language None<asr_text>"
@@ -592,6 +597,31 @@ def test_preflight_uses_real_quotas_before_decoding(catalog_config, monkeypatch)
     assert {s['selection'] for s in report['decoded_examples']} == {'train', 'validation'}
 
 
+def test_preflight_reports_level_by_target_presence(catalog_config, tmp_path):
+    from open_audio_llm.data.catalog_preflight import check_data, clip_levels
+
+    # A steady tone reads the same as RMS and as its loud frames; a burst after silence does not.
+    tone = (np.sin(np.arange(16000) * 0.07) * 0.2).astype(np.float32)
+    assert clip_levels(tone, 16000) == pytest.approx((-17.0, -17.0), abs=0.1)
+    burst = np.concatenate([np.zeros(12000, np.float32), tone[:4000]])
+    rms, loud = clip_levels(burst, 16000)
+    assert loud - rms == pytest.approx(6.0, abs=0.1)
+    assert clip_levels(tone[:100], 16000) is None
+
+    catalog_config["augmentation"] = {}
+    catalog_config["train"] = [catalog_config["train"][0], _add_nonspeech_source(catalog_config, tmp_path)]
+    levels = check_data(catalog_config)["levels"]
+    asr = levels["by_task"]["asr"]
+    assert asr["text"]["rms_dbfs"]["p50"] == pytest.approx(-17.0, abs=0.2)
+    assert asr["empty"]["rms_dbfs"]["p50"] == pytest.approx(-52.0, abs=0.2)
+    assert asr["empty_below_text_p10"] == 1.0  # every empty clip is quieter than the text clips
+    assert [s["samples"] for s in levels["by_source"]] == [2, 1]
+    # Text clips at the empty-target level: the level no longer tells them apart.
+    catalog_config["augmentation"] = {"level_prob": 1, "level_dbfs": [-55, -55]}
+    assert check_data(catalog_config)["levels"]["by_task"]["asr"]["empty_below_text_p10"] == 0.0
+    assert check_data(catalog_config, level_samples=0)["levels"] is None
+
+
 def test_preflight_reports_resolved_full_coverage_budget(catalog_config):
     from open_audio_llm.data.catalog_preflight import check_data
 
@@ -719,6 +749,19 @@ def test_cache_preparation_preserves_unfiltered_validation(catalog_config):
     assert _prepare_source(catalog_config, source, "qwen3_asr", training=True) == ("speech", "dev", 2)
 
 
+def test_index_preparation_of_one_source_ignores_think_files_of_other_sources(catalog_config, tmp_path):
+    import gzip
+
+    from open_audio_llm.data.catalog_cache import _prepare_source
+
+    path = tmp_path / "think.jsonl.gz"
+    with gzip.open(path, "wt", encoding="utf-8") as stream:
+        stream.write(json.dumps({"dataset": "other@1", "record_id": "x", "think_on": False, "think": None}) + "\n")
+    catalog_config["think"] = {"files": [str(path)], "explained_prob": 0.5, "ordinary_prob": 0.0}
+    source = {**catalog_config["validation"][0], "require_clean_pass": False}
+    assert _prepare_source(catalog_config, source, "qwen3_asr", training=True) == ("speech", "dev", 2)
+
+
 def test_index_preparation_skips_augmentation_resources(catalog_config):
     full = CatalogSwiftDataset(catalog_config)
     index_only = CatalogSwiftDataset(catalog_config, resources=False)
@@ -768,6 +811,29 @@ def test_sot_catalog_uses_mixture_without_enrollment_and_excludes_teacher_kl(cat
     losses, ce, kl = sample_losses(torch.zeros(1, 4), torch.tensor([0]), torch.tensor([0]),
                                     torch.tensor([1]), ordinary=ordinary)
     assert not ordinary.any() and kl.item() == 0 and torch.equal(losses, ce)
+
+
+def test_hotword_asr_catalog_excludes_teacher_kl(catalog_config, tmp_path):
+    record = AudioRecord('hw-example', 'asr_hotwords',
+        (AudioSlot('primary', AudioRef('speech', '1', 'train', 's0', duration=.25)),), 'la obra de Ensor',
+        language='es', hotwords=('Ensor',))
+    write_records([record], tmp_path / 'hw.jsonl.gz')
+    spec = DatasetSpec('hw', '1', ('es',), ('asr_hotwords',),
+        (ArtifactRef('records', 'audio-records', 'data', 'hw.jsonl.gz'),),
+        {'train': Split({'records': ('records',)})})
+    with Path(catalog_config['catalog']).open('a') as stream:
+        stream.write('\n' + json.dumps(spec.to_dict()))
+    catalog_config.update(train=[{'dataset_id': 'hw', 'version': '1', 'split': 'train', 'task': 'asr_hotwords'}],
+                          augmentation={}, objective={'sample_mean': True})
+    sample = CatalogSwiftDataset(catalog_config, message_format='qwen3_asr')[0]
+    assert sample['catalog_task'] == 4
+
+
+def test_replay_kl_opt_out_keeps_plain_asr_on_ce_only(catalog_config):
+    catalog_config.update(augmentation={}, objective={'sample_mean': True})
+    assert CatalogSwiftDataset(catalog_config, message_format='qwen3_asr')[0]['catalog_task'] == 0
+    catalog_config['train'] = [dict(source, replay_kl=False) for source in catalog_config['train']]
+    assert CatalogSwiftDataset(catalog_config, message_format='qwen3_asr')[0]['catalog_task'] == 5
 
 
 def test_catalog_audio_is_lazy_and_never_writes_intermediates(
@@ -861,14 +927,21 @@ def test_grpo_deepspeed_scheduler_keeps_parameter_groups_aligned():
 
     pipeline = Pipeline()
     pipeline.args = SimpleNamespace(rlhf_type="grpo", _catalog_config={"train": [{}]})
+    audio_ids = {"<|audio_start|>": 151669, "<|audio_end|>": 151670, "<|audio_pad|>": 151676}
+    tokenizer = SimpleNamespace(unk_token_id=None, convert_tokens_to_ids=lambda tokens: [audio_ids[t] for t in tokens])
+    generation_config = SimpleNamespace(suppress_tokens=None)
     trainer = SimpleNamespace(
         args=SimpleNamespace(deepspeed="zero2", optimizer=None),
         train_dataset=[],
         add_callback=lambda callback: None,
         create_optimizer=create_optimizer,
+        processing_class=tokenizer,
+        model=SimpleNamespace(generation_config=generation_config),
     )
     pipeline.train(trainer)
     assert trainer.create_optimizer is create_optimizer
+    # GRPO sampling must never emit audio placeholders (round 9 crashed on one).
+    assert generation_config.suppress_tokens == sorted(audio_ids.values())
 
 
 def test_spec_augment_preserves_lengths_and_padding():
@@ -888,6 +961,36 @@ def test_spec_augment_preserves_lengths_and_padding():
     torch.testing.assert_close(masked[0, :, 10:], features[0, :, 10:])
     assert lengths.tolist() == [10, 20]
     assert torch.all(features == 1)
+
+
+def test_spec_augment_time_masks_grow_with_length():
+    def masked_runs(frames, **config):
+        policy = {"seed": "s", "config": {"spec_aug_prob": 1, "time_mask_width": 5,
+                                          "frequency_mask_width": 0, **config}}
+        column = augment_features(torch.ones(1, 4, frames), torch.tensor([frames]), policy)[0, 0]
+        zero = (column == 0).int()
+        return int(zero[0]) + int(((zero[1:] - zero[:-1]) == 1).sum())
+
+    # The default keeps one mask per sample, so a 60 s window gets at most 0.05 s masked.
+    assert masked_runs(6000) <= 1
+    assert masked_runs(6000, time_masks_per_second=0.5) > 10
+    default = {"seed": "s", "config": {"spec_aug_prob": 1, "time_mask_width": 10, "frequency_mask_width": 4}}
+    explicit = {**default, "config": {**default["config"], "time_masks_per_second": 0, "frequency_masks": 1}}
+    features = torch.ones(2, 8, 50)
+    torch.testing.assert_close(augment_features(features, torch.tensor([30, 50]), default),
+                               augment_features(features, torch.tensor([30, 50]), explicit))
+
+
+def test_preflight_reports_augmentation_after_record_overrides(catalog_config):
+    from open_audio_llm.data.catalog_preflight import check_data
+
+    catalog_config['augmentation'] = {'speed_prob': .25, 'speed_factors': [.9, 1., 1.1], 'noise_prob': .5,
+                                      'spec_aug_prob': .1, 'noise_exclude_datasets': ['speech'],
+                                      'level_prob': .3, 'level_dbfs': [-50, -20]}
+    report = check_data(catalog_config)
+    assert report['sources'][0]['augmentation'] == {
+        'speed_prob': .25, 'noise_prob': 0., 'rir_prob': 0., 'far_rir_prob': 0., 'level_prob': .3,
+        'spec_aug_prob': .1}
 
 
 def test_noise_source_weight_selects_wham_thirty_percent():
@@ -1026,6 +1129,63 @@ def test_far_level_applies_only_to_reverberated_clips():
     np.testing.assert_array_equal(near, audio)
     with pytest.raises(ValueError, match="far_level_dbfs"):
         AugmentConfig(far_level_dbfs=(-30, 3))
+
+
+def test_level_prob_sets_clips_without_a_level_of_their_own():
+    import random
+    from dataclasses import replace
+
+    audio = np.random.default_rng(0).normal(0, 0.05, 4000).astype(np.float32)
+    config = AugmentConfig(level_prob=1, level_dbfs=(-35, -35))
+    leveled = augment_waveform(audio, 16000, random.Random(0), config)
+    assert 10 * np.log10(np.mean(leveled**2)) == pytest.approx(-35, abs=1e-3)
+    # A reverberated clip keeps the far-field level.
+    impulse = np.array([1, 0, 0.5], dtype=np.float32)
+    far = augment_waveform(audio, 16000, random.Random(0), replace(config, rir_prob=1, far_level_dbfs=(-45, -45)),
+                           rir_loader=lambda rng, sr, mode: impulse)
+    assert 10 * np.log10(np.mean(far**2)) == pytest.approx(-45, abs=1e-3)
+    # Off, it draws nothing: the rest of the sample's random stream is unchanged.
+    off_rng, default_rng = random.Random(0), random.Random(0)
+    off = augment_waveform(audio, 16000, off_rng, replace(config, level_prob=0))
+    augment_waveform(audio, 16000, default_rng, AugmentConfig())
+    np.testing.assert_array_equal(off, audio)
+    assert off_rng.random() == default_rng.random()
+    assert for_slot(config, "enrollment").level_prob == 0
+    assert for_slot(config, "mixture").level_prob == 1
+    with pytest.raises(ValueError, match="level_prob requires level_dbfs"):
+        AugmentConfig(level_prob=0.5)
+    with pytest.raises(ValueError, match="level_dbfs"):
+        AugmentConfig(level_prob=0.5, level_dbfs=(-30, 3))
+
+
+def test_level_prob_reaches_plain_clips_but_not_online_mixes(catalog_config, tmp_path):
+    level = {"level_prob": 1, "level_dbfs": [-20, -20]}
+    plain = sf.read(BytesIO(CatalogSwiftDataset({**catalog_config, "augmentation": level})[0]["audios"][0]))[0]
+    assert 20 * np.log10(np.sqrt(np.mean(plain**2))) == pytest.approx(-20, abs=0.1)
+    # An online mix left at its own level (level_dbfs None) is not moved by level_prob.
+    config = _online_ts_config(catalog_config, tmp_path, {
+        "absent_prob": 0.0, "enrollment_seconds": [0.2, 0.3], "level_dbfs": None,
+        "interferer_probs": [0, 1], "speaker_rir_prob": 0.0,
+    })
+    base = CatalogSwiftDataset(config, message_format="qwen3_asr")[0]
+    leveled = CatalogSwiftDataset({**config, "augmentation": {**config["augmentation"], **level}},
+                                  message_format="qwen3_asr")[0]
+    # Compare samples: libsndfile stamps the write time into the WAV header.
+    for key in ("mix_wav", "audios"):
+        wavs = (base[key], leveled[key]) if key == "mix_wav" else (base[key][0], leveled[key][0])
+        np.testing.assert_array_equal(*(sf.read(BytesIO(wav))[0] for wav in wavs))
+
+
+def test_training_audio_never_exceeds_full_scale(catalog_config, monkeypatch):
+    import open_audio_llm.data.catalog_dataset as module
+
+    monkeypatch.setattr(module, "augment_waveform", lambda audio, *args, **kwargs: audio * 10)
+    loud = sf.read(BytesIO(CatalogSwiftDataset(catalog_config)[0]["audios"][0]))[0]
+    monkeypatch.setattr(module, "augment_waveform", lambda audio, *args, **kwargs: audio)
+    kept = sf.read(BytesIO(CatalogSwiftDataset(catalog_config)[0]["audios"][0]))[0]
+    assert np.max(np.abs(kept)) < 1  # within full scale: unchanged
+    assert np.max(np.abs(loud)) == pytest.approx(1.0)
+    np.testing.assert_allclose(loud, kept / np.max(np.abs(kept)), atol=1e-6)
 
 
 def test_rir_drr_range_selects_microphones(catalog_config):
@@ -1704,6 +1864,23 @@ def test_exclude_records_drops_listed_ids_and_keys_the_cache(catalog_config, tmp
         CatalogSwiftDataset(catalog_config)
 
 
+def test_include_records_keeps_only_listed_ids_and_keys_the_cache(catalog_config, tmp_path):
+    catalog_config['metadata_cache'] = str(tmp_path / 'cache')
+    full = CatalogSwiftDataset(catalog_config)
+    ids = [full.records[i].record.id for i in range(len(full))]
+    listed = tmp_path / 'included.txt'
+    listed.write_text(ids[-1] + '\n')
+    catalog_config['train'][0]['include_records'] = str(listed)
+    kept = CatalogSwiftDataset(catalog_config)
+    assert [kept.records[i].record.id for i in range(len(kept))] == ids[-1:]
+    listed.write_text('none\n')
+    with pytest.raises(ValueError, match='Empty source'):
+        CatalogSwiftDataset(catalog_config)
+    catalog_config['train'][0]['include_records'] = str(tmp_path / 'missing.txt')
+    with pytest.raises(ValueError, match='include_records'):
+        CatalogSwiftDataset(catalog_config)
+
+
 def test_exclude_media_drops_listed_augmentation_files(catalog_config, tmp_path):
     from open_audio_llm.data.far_rir import media_path
 
@@ -1805,3 +1982,102 @@ def test_train_end_stops_persistent_loader_workers():
     # Without this, torch's per-worker atexit join waits 5 s for each worker.
     callback.on_train_end(None, None, None)
     assert workers and not any(worker.is_alive() for worker in workers)
+
+
+def test_native_language_maps_spanish_to_the_qwen3_asr_label():
+    from qwen_asr.inference.utils import validate_language
+
+    from open_audio_llm.data.qwen3_asr import native_language
+
+    assert native_language("es") == "Spanish"
+    validate_language(native_language("es"))
+
+
+def test_native_language_maps_portuguese_to_the_qwen3_asr_label():
+    from qwen_asr.inference.utils import validate_language
+
+    from open_audio_llm.data.qwen3_asr import native_language
+
+    assert native_language("pt") == "Portuguese"
+    validate_language(native_language("pt"))
+
+
+def test_indexed_records_forward_the_language_hotword_pools():
+    from open_audio_llm.data.catalog_dataset import _IndexedRecords
+
+    class Index:
+        durations = [1.0, 2.0]
+        hotword_pool = ["hola", "你好"]
+        hotword_pools = {"Spanish": ["hola"], "Chinese": ["你好"]}
+
+    view = _IndexedRecords(Index(), [1])
+    assert view.hotword_pools == {"Spanish": ["hola"], "Chinese": ["你好"]}
+
+
+def _declare_holdout(catalog_config, tmp_path, held, *, holdout_catalog=None):
+    """Declare source keys (the record ID) on ``speech`` and hold out ``held`` in an eval dataset."""
+    catalog = Path(catalog_config['catalog'])
+    specs = [json.loads(line) for line in catalog.read_text().splitlines()]
+    specs[0]['provenance'] = {'source_keys': [{'namespace': 'corpus', 'fields': ['id']}]}
+    catalog.write_text('\n'.join(json.dumps(s) for s in specs))
+    if held is None:
+        return
+    (tmp_path / 'held.txt').write_text('\n'.join(held) + '\n')
+    evaluation = DatasetSpec(
+        dataset_id='evalset', version='1', languages=('en',), tasks=('asr',),
+        artifacts=(ArtifactRef('held', 'source-keys', 'data', 'held.txt'),),
+        splits={'test': Split({'keys': ('held',)})},
+        provenance={'holdout': [{'namespace': 'corpus', 'artifact': 'held'}]},
+    ).to_dict()
+    target = Path(holdout_catalog) if holdout_catalog else catalog
+    lines = target.read_text().splitlines() if target.exists() else []
+    target.write_text('\n'.join(lines + [json.dumps(evaluation)]))
+
+
+@pytest.mark.parametrize('cached', [False, True])
+def test_holdout_leaves_out_records_sharing_a_source_key(catalog_config, tmp_path, cached):
+    from open_audio_llm.data.catalog_cache import source_identity
+
+    if cached:
+        catalog_config['metadata_cache'] = str(tmp_path / 'cache')
+    full = CatalogSwiftDataset(catalog_config)
+    ids = [full.records[i].record.id for i in range(len(full))]
+    _declare_holdout(catalog_config, tmp_path, ids[:1])
+    kept = CatalogSwiftDataset(catalog_config)
+    assert [kept.records[i].record.id for i in range(len(kept))] == ids[1:]
+    before = source_identity(kept, catalog_config['train'][0])
+    # A changed holdout changes the indexed records, so it must change the cache key.
+    (tmp_path / 'held.txt').write_text(ids[1] + '\n')
+    changed = CatalogSwiftDataset(catalog_config)
+    assert [changed.records[i].record.id for i in range(len(changed))] == [ids[0]]
+    assert source_identity(changed, catalog_config['train'][0]) != before
+
+
+def test_declared_source_keys_require_a_holdout_declaration(catalog_config, tmp_path):
+    full = CatalogSwiftDataset(catalog_config)
+    ids = [full.records[i].record.id for i in range(len(full))]
+    _declare_holdout(catalog_config, tmp_path, None)
+    with pytest.raises(ValueError, match='declares no holdout'):
+        CatalogSwiftDataset(catalog_config)
+    # Holdouts may come from another catalog, such as the registry.
+    elsewhere = tmp_path / 'registry.jsonl'
+    _declare_holdout(catalog_config, tmp_path, ids[:1], holdout_catalog=elsewhere)
+    catalog_config['holdouts'] = {'catalog': str(elsewhere)}
+    kept = CatalogSwiftDataset(catalog_config)
+    assert [kept.records[i].record.id for i in range(len(kept))] == ids[1:]
+
+
+def test_holdout_paths_resolve_against_the_data_config(catalog_config, tmp_path):
+    import yaml
+
+    config = {**catalog_config, 'holdouts': {'catalog': 'registry', 'roots': 'registry-roots.json'}}
+    path = tmp_path / 'sub' / 'data.yaml'
+    path.parent.mkdir()
+    path.write_text(yaml.safe_dump(config))
+    assert read_data_config(path)['holdouts'] == {
+        'catalog': str(tmp_path / 'sub' / 'registry'),
+        'roots': str(tmp_path / 'sub' / 'registry-roots.json'),
+    }
+    path.write_text(yaml.safe_dump({**catalog_config, 'holdouts': {'catalogue': 'x'}}))
+    with pytest.raises(ValueError, match='holdouts'):
+        read_data_config(path)

@@ -17,6 +17,109 @@ open-audio-llm rollout --config examples/configs/rollout/vllm.yaml
 open-audio-llm model --config examples/configs/model/merge-lora.yaml
 ```
 
+### TS-ASR 提示
+
+TS-ASR 样本的 system 来自 `tsasr/ts_prompt.py` 的 `TS_SYSTEM`（"Transcribe only the enrolled speaker. Output nothing if they do not speak."，2026-11-06 起），有热词时另起一行 `Hotwords: ...`。注册长度不写进提示，由请求的 `enroll_seconds` 决定。
+
+### 说字写法 think（SFT）
+
+数据配置写 `think: {files: [...], explained_prob: 0.5, ordinary_prob: ..., empty_prob: ..., uncovered_prob: ...}` 后，Qwen3-ASR SFT 的部分样本在答案前带一段 think（`data/think.py`）。
+
+- **数据来源**：`files` 列出 `context_correction_clean_zh@think-v1-20261112` 中各来源的 `think.jsonl.gz`。
+  - 每行按 `(dataset, record_id)` 对应一条训练记录，`dataset` 必须是某个训练来源的 `<dataset>@<version>`（清洗后的派生版本）。名字对不上时直接报错，以免指错版本。
+  - 有 think 文本的记录以 `explained_prob` 的概率开 think，例如 `zha 这个音，说话人说是「这是山楂的楂」，写作「楂」。`。
+  - `think_on: false` 的记录只按 think 关训练：说明不确定，或扫描标出、可能仍在讲写法的。
+  - 这些来源里文件没列出的中文 ASR / TS-ASR 记录，以 `ordinary_prob` 的概率开 think，内容是固定句 `这段没有说明字怎么写。`。
+  - 扫描没覆盖的 ASR / TS-ASR 记录（没有 think 文件的来源，以及中文以外的语种）以 `uncovered_prob` 的概率开 think，内容同样是固定句，答案照常转写。
+    默认 0。不开的话，think 开时模型只见过扫描过的中文来源：think 开检查里英文把转写写进 think、答案留空，Common Voice 中文 11% 答案为空。
+    只在没有 think 文件的中文来源不会讲字怎么写时使用（扫描没覆盖朗读类就是这个原因），否则会教模型对真有说明的录音写"没有说明"。
+  - 例外是答案为空的 ASR / TS-ASR 样本（在线混音的目标缺席和纯噪声，以及无语音数据池）：任何来源、任何语种都以 `empty_prob` 的概率开 think，内容是同一固定句，答案仍为空。
+    默认 0。不开的话，think 开时模型从没见过"想完以后不输出"，遇到静音和目标缺席会更倾向于写出文字。
+- **格式**：think 关的样本与原来完全相同，答案是 `language X<asr_text>文本`；think 开时答案前加 `<think>\n…\n</think>\n\n`。
+  开头的 `<think>\n` 不计 loss，相当于预填在提示里。所以模型只在提示以 `<think>\n` 结尾时才写 think，不预填时照旧直接转写，现有服务和评测不受影响。
+- **取值**：`ordinary_prob` 按"普通 think 开样本数 ≈ 说明样本数的几倍"来定，不要和 `explained_prob` 取一样的值。
+  有说明的记录只有约 2,200 条，普通中文记录有上千万条；概率相同时，think 开的几乎全是固定句，模型会学成一律写固定句。
+  这样定也让"开 think"本身不等于"有说明"。
+- **训练目标**：用 sample-mean 目标（`objective.sample_mean`）时：
+  - 带 think 的样本不做 replay KL，因为冻结的基座没见过 think；
+  - `separate_prefix` 的前缀只含 `language X<asr_text>`，think 与转写一起平均；
+  - 日志多一项 `ce_think`。
+- **适用范围**：只用于 SFT 训练集，验证集和 GRPO 不加 think。
+
+### 成对相似嗓音损失（SFT）
+
+数据配置写 `objective.paired_lookalike: {weight, prob, top: 4, margin: 2.0, gap: 20.0}` 后：
+- **生成孪生题**：在线混音的目标在场样本以 `prob` 的概率得到一条"孪生注册"。它取自相似嗓音表里与原注册最近的前 `top` 个同语料说话人，按原注册的方式处理，并截成与原注册相同的长度。
+- **计算成对损失**：训练时把这些样本的注册 Mel 换成孪生注册，再前向一次，只读决定出不出字的那个 token。损失要求同一混合段在孪生注册下输出 ` None`、在真注册下出字（两边各留 `margin` 的余量），并且孪生的 None 领先量比真注册高出 `gap`。达到后不再继续推开，避免把真注册的 logit 推到失控（`integrations/ms_swift/paired_lookalike.py`）。
+
+损失按监督 token 数归一，`weight` 为 1 时，每对相当于两边各多一个监督 token。
+
+前提条件：
+- 要求 SFT 开启 `--supervised_head_loss`，不能开 `packed_text`。可以与联合 MTP 同时使用，从带 MTP 的 checkpoint 继续训练时用 `--joint_mtp_init` 加载它的 `mtp/`。
+- 干扰源里要登记同语料的相似嗓音表，例如 `/workspace/data/lookalike/v2-samecorpus-20261108/`，做法见 `runs/whitebox-20261107/tasks/11-lookalike`。
+
+训练日志里的 `pair_twin_none` 和 `pair_present_speaks`，分别是孪生题输出 None、真注册出字的比例。依据见白盒 task 12。
+
+### Qwen3-ASR GRPO
+
+Qwen3-ASR（`--model_type amphion_asr_1.7b`）用 `--reward_funcs qwen3_asr_accuracy qwen3_asr_presence qwen3_asr_hotword qwen3_asr_format`，奖励按模型原生输出 `language X<asr_text>文本` 计算。数据配置里有三项相关设置：
+
+- `grpo` 一节：按 SFT 回放配方的来源比例抽 `prompts` 条 prompt。
+  - `mined` 列出挖掘计划，格式为 `{plan, share}`，由 `python -m open_audio_llm.scripts.grpo_mining` 生成，按 `share` 混入。
+  - `mined_only` 中的来源只经挖掘计划进入训练。
+  - `context_targets`（可选）是一组 JSONL 文件，每行 `{source, record_id, targets}`，给出这条记录的上下文纠偏目标。每个目标写成 `{start, text, alt}`：`text` 在参考转写第 `start` 个字符处，`alt` 是上下文排除的易混写法，不知道时写 null。
+    - 列出的记录在 `grpo_meta` 里多一项 `context_targets`。
+    - 奖励 `qwen3_asr_context` 只给这些 prompt 计分：先把输出和参考答案按单位对齐，再到每个目标所在的位置读输出。写对记 +1，写成 `alt` 记 −1，其他记 0，最后按目标取平均。
+    - 其余 prompt 返回 None，不计分。
+    - 只在目标所在的位置读，是因为说明原话会重复这个字（“织是纺织的织”）；只查“输出里有没有这个字”，转写说明本身就会被算成改对。
+  - 开启 `--log_completions` 时，`completions.jsonl` 和 W&B 表多一列 `grpo_meta`（JSON 字符串），记录每条 prompt 的来历，供事后按计划、来源或混音方式切分 rollout：
+    - `origin`：`replay` 或挖掘计划（`<任务目录>/<计划名>`）；
+    - `source`、`record_id`、`draw`：来源、记录和抽样三元组，可用 `draw` 复现同一段音频；
+    - `task`、`target_empty`：任务和参考是否为空；
+    - 在线混音时另有 `enrollment`（时长、污染用的片段）和 `mixture`。`mixture` 包括类型（`absent`/`present`/`nonspeech`/`scene-*`）、时长、前后留白、干扰片段及其是否取自相似说话人表（`lookalike`）、其他人说话总时长。
+- `objective.presence_contrast: true`：一组采样全部判错“该不该出字”时，组内最后一条换成参考答案。否则这组优势全为 0，得不到梯度。
+- `rollout: {engine: vllm, gpu_memory_utilization: 0.25, max_model_len: 4096}`：rollout 改由训练进程内的 vLLM 解码。
+  - 策略模型自己的音频塔按训练模板算出音频 embedding，vLLM（`Qwen3ASRTargetSOTForVLLM`）只解码文本；每次优化器步后同步文本权重。
+  - 训练环境须装 `vllm==0.18.0`，torch 和 Transformers 版本与训练环境一致。
+  - `--use_vllm` 保持 `false`。
+  - 建议加 `--log_rollout_offpolicy_metrics true`，记录 rollout 与策略的偏离。
+  - 默认的 transformers rollout 在 Qwen3-ASR 上以 `use_cache=False` 生成，因为模型配置里 `text_config.use_cache=false`。
+  - 2026-11-02 的检查：
+    - 同一权重下贪心输出 77/80 条与 transformers 逐 token 相同，不同的 3 条都是 TS 长输出。
+    - 采样 token 的 logprob 与策略 teacher forcing 平均绝对差 0.003。
+    - 4 卡训练每步从约 75 s 降到 7–10 s。
+
+### 联合训练 MTP 的投机解码
+
+2026-11-15 起，SFT 和 GRPO 都必须开联合 MTP，交付包和服务默认开投机解码，参数见 `AGENTS.md` 的"MTP"一节。
+
+`--joint_mtp_weight` 训出的 checkpoint 带 `mtp/`，它本身就是 vLLM 服务（0.32，0.18 同样可用）的草稿目录（`save_mtp` 写入一层 Qwen3 的配置，架构 `EagleQwen3ASRMTP`，类在 `src/open_audio_llm/tsasr/vllm_mtp.py`，插件注册）。旧 checkpoint 先用 `write_vllm_config` 补配置。服务加：
+
+```
+--speculative-config '{"method": "eagle", "model": "<checkpoint>/mtp", "num_speculative_tokens": 2}'
+```
+
+用 `open-audio-llm serve` 起普通识别服务（`AMPHION_TSASR_INSERT_SEP` 关）时，还要设 `OPEN_AUDIO_LLM_ENABLE_MTP_DRAFT=1`：插件注册草稿，并把目标换成仓库里的 Qwen3-ASR 类（带 EAGLE 提议器需要的接口，SEP 关时就是普通识别，与交付包的运行时相同）。TS 服务（SEP 开）已经会注册，不用另设。
+
+走 EAGLE 提议器而不是 vLLM 的 `mtp` 方法：后者只认 `MTPModelTypes` 和 Qwen3-Next 的层。embed_tokens 与 lm_head 共享目标模型的，草稿只用文本 embedding，与训练一致。v16 avg3 实测（`runs/joint-mtp-spec-20261107/`）：k3 每次校验接受 3.62 个 token，单路普通 ASR 均值 103→63 ms，推荐 k2。
+
+### 投机解码草稿头（MTP）
+
+`--draft_head_steps N`（N>0）冻结 Qwen3-ASR，只训一层 EAGLE 草稿头，供 vLLM 投机解码使用。草稿头按 N 步展开，第 k 步的损失权重为 `--draft_head_step_decay` 的 k−1 次方（默认 0.8）。只支持 SFT 数据配置，不能与 `supervised_head_loss` 或数据 objective 同用。
+
+- 架构 `--draft_head_arch`：
+  - `eagle1` 读最终 norm 输出，对应 vLLM 的 `eagle`。
+  - `eagle3` 融合第 2 / 14 / 25 层隐状态，对应 vLLM 的 `eagle3`。
+- 训练目标 `--draft_head_targets`：
+  - `reference` 用数据标注。
+  - `greedy` 先用冻结模型贪心重写目标，每步慢数倍。
+- 从已有草稿头续训：`--draft_head_init <model.safetensors>`。
+- 产物：每个 checkpoint 下的 `eagle/` 是 vLLM 草稿目录。服务加 `--speculative-config '{"method": "eagle3", "model": "<checkpoint>/eagle", "num_speculative_tokens": 3}'`。
+- 校验是贪心的，主模型输出不变。草稿头读的是骨干隐状态，换骨干要重训，否则接受率下降。
+- 实验记录：`runs/mtp-draft-head-20261031/`。
+  - 选定 EAGLE-3、k=3。
+  - 10000 步草稿头：普通 ASR 单路均值 100→67 ms，TS 83→64 ms。
+
 新执行自动分配 `attempts/编号`。恢复失败执行必须显式指定已有记录，且任务声明支持恢复；完成记录不会默认重跑。训练的模型/优化器恢复路径写在 YAML 的 `--resume_from_checkpoint` 中，不接受环境或 CLI 覆盖。只保存模型时，须作为新训练初始化，不能宣称恢复优化器。
 
 每次训练和评测同步启动 CPU W&B 记录器。只有远端 run URL 和启动指标核验通过后，才启动任务；退出后再次核验上传指标和远端结束状态。默认 entity 为 `1016097967-amphion`，project 为 `open-audio-llm`。

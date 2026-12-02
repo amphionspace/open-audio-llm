@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import logging
+import random
+import re
 import time
 import hashlib
+from bisect import bisect_right
 from dataclasses import asdict, replace
 from fractions import Fraction
 from io import BytesIO
@@ -16,19 +20,35 @@ from audio_data_contract import (
     AudioRef,
     AudioSlot,
     load_records,
+    record_source_keys,
     resolve_split,
+    source_key_specs,
 )
 
-from .augment import AugmentConfig, augment_waveform, direct_to_reverberant_db, for_slot
+from .augment import (
+    AugmentConfig, augment_waveform, direct_to_reverberant_db, for_slot, limit_peak, speed_ratio,
+)
 from .catalog_resolver import LhotseCatalogAudioResolver
+from .holdouts import config_holdouts, require_holdouts
 from .interference_pool import PoolClip, pool_clips
 from .lance_source import SAMPLES_ROLE, lance_records, open_lance_release, read_lance_audio
+from .lookalike import LookalikeTable, item_key, lookalike_loader
+from .meeting_online import (
+    OnlineMeetingConfig,
+    group_rooms,
+    load_material,
+    meeting_target,
+    plan_meeting,
+    read_material_rows,
+    render_meeting,
+)
 from .online_dataset import TASK_TEMPLATES, OnlineAudioDataset
 from .m4a_backend import install_m4a_backend
 from .records import ResolvedAudioRecord
-from .sot import TIMESTAMP_FORMAT, with_sot_timestamps
+from .sot import TIMESTAMP_FORMAT, scale_timestamps, with_sot_timestamps
 from .sot_alignment import AlignmentIndex
 from .target_sot import EnrollmentConfig, TARGET_FORMAT, eligible_candidates
+from .think import ThinkConfig, ThinkTable
 from .ts_online import (
     ACTIVITY_FRAME_SECONDS,
     OnlineMixConfig,
@@ -82,16 +102,31 @@ def read_data_config(path):
         config[field] = str(
             selected if selected.is_absolute() else path.parent / selected
         )
+    holdouts = config.get("holdouts")
+    if holdouts is not None:
+        if not isinstance(holdouts, dict) or not holdouts or set(holdouts) - {"catalog", "roots"}:
+            raise ValueError("holdouts takes a catalog and/or roots path")
+        for key, value in holdouts.items():
+            selected = Path(value).expanduser()
+            holdouts[key] = str(selected if selected.is_absolute() else path.parent / selected)
+    think = config.get("think")
+    if think is not None:
+        if not isinstance(think, dict) or not isinstance(think.get("files"), list):
+            raise ValueError("think takes files (a list of think.jsonl.gz paths) and probabilities")
+        for index, value in enumerate(think["files"]):
+            selected = Path(value).expanduser()
+            think["files"][index] = str(selected if selected.is_absolute() else path.parent / selected)
     for source in config.get("train", []) + config.get("validation", []) + config.get('evaluation', []):
-        for key in ("sot_alignment_index", "exclude_records"):
+        for key in ("sot_alignment_index", "exclude_records", "include_records"):
             if source.get(key):
                 selected = Path(source[key]).expanduser()
                 source[key] = str(selected if selected.is_absolute() else path.parent / selected)
     for source in (config.get("noise_sources", []) + config.get("rir_sources", [])
                    + config.get("interference_sources", [])):
-        if source.get("exclude_media"):
-            selected = Path(source["exclude_media"]).expanduser()
-            source["exclude_media"] = str(selected if selected.is_absolute() else path.parent / selected)
+        for key in ("exclude_media", "lookalike_table"):
+            if source.get(key):
+                selected = Path(source[key]).expanduser()
+                source[key] = str(selected if selected.is_absolute() else path.parent / selected)
     if not config.get("train"):
         raise ValueError("data config requires at least one train source")
     return config
@@ -199,6 +234,8 @@ class _IndexedRecords:
             self.slots = np.asarray(records.slots)[self.indices]
         if hasattr(records, "hotword_pool"):
             self.hotword_pool = records.hotword_pool
+        if hasattr(records, "hotword_pools"):
+            self.hotword_pools = records.hotword_pools
 
     def __len__(self):
         return int(self.indices.shape[0])
@@ -363,6 +400,7 @@ class CatalogSwiftDataset(OnlineAudioDataset):
         self.message_format = message_format
         self._audio_cuts = {}
         self._sot_alignments = {}
+        self._holdouts = None
         self.config = config
         # Online mixtures, and recorded windows with an annotation, carry frame-level speaker activity
         # for the auxiliary loss.
@@ -370,6 +408,18 @@ class CatalogSwiftDataset(OnlineAudioDataset):
         if self.activity_labels and self.augmentation.speed_prob:
             raise ValueError("objective.ts_activity_weight needs speed_prob 0: time warping moves the speakers")
         self._activity = None
+        self._mix_info = {}
+        # Twin enrollments for the paired look-alike loss (integrations.ms_swift.paired_lookalike).
+        self.paired_lookalike = config.get("objective", {}).get("paired_lookalike") if training and not grpo else None
+        if self.paired_lookalike is not None:
+            prob, top = self.paired_lookalike.get("prob"), self.paired_lookalike.get("top", 4)
+            if not isinstance(prob, (int, float)) or not 0 < prob <= 1 or not isinstance(top, int) or top < 1:
+                raise ValueError("objective.paired_lookalike needs prob in (0, 1] and top >= 1")
+        self._twin = None
+        # TTS clones of training targets' voices (often in the other language) used as enrollments with
+        # tts_enrollments.prob: the model never sees an enrollment in another language than the mixture otherwise
+        # (docs/experiments/2026-11-09-crosslingual-enrollment).
+        self.tts_enrollments = self._load_tts_enrollments(config.get("tts_enrollments")) if training and not grpo else None
         self.source_ranges = []
         records = []
         sources = config["train" if training else "validation"]
@@ -379,7 +429,16 @@ class CatalogSwiftDataset(OnlineAudioDataset):
             raise ValueError("weight is mutually exclusive with samples/reps")
         if explicit and not all("weight" in s for s in sources):
             raise ValueError("Specify weight for every source")
+        if not training and any(s.get("online_meeting") is not None for s in sources):
+            raise ValueError("online_meeting windows are synthesized for training only")
         for source in sources:
+            if source.get("online_meeting") is not None:
+                if source.get("online_mix") is not None or source.get("enrollment") is not None \
+                        or source.get("sot_timestamps"):
+                    raise ValueError("online_meeting cannot be combined with online_mix, enrollment or sot_timestamps")
+                if message_format != "qwen3_asr" or grpo:
+                    raise ValueError("online_meeting needs Qwen3-ASR SFT (timestamped SOT)")
+                OnlineMeetingConfig(**source["online_meeting"])
             if source.get("online_mix") is not None:
                 if source.get("enrollment") is not None:
                     raise ValueError("online_mix and enrollment cannot be combined")
@@ -405,8 +464,9 @@ class CatalogSwiftDataset(OnlineAudioDataset):
                 raise ValueError("exclude_speakers must be a list of speaker IDs")
             if type(source.get("require_clean_pass", False)) is not bool:
                 raise ValueError("require_clean_pass must be a boolean")
-            if source.get("exclude_records") is not None and not Path(source["exclude_records"]).is_file():
-                raise ValueError("exclude_records must name an existing file of record IDs")
+            for key in ("exclude_records", "include_records"):
+                if source.get(key) is not None and not Path(source[key]).is_file():
+                    raise ValueError(f"{key} must name an existing file of record IDs")
             for key in ("samples", "reps", "max_samples"):
                 value = source.get(key)
                 if value is not None and (type(value) is not int or value <= 0):
@@ -439,6 +499,15 @@ class CatalogSwiftDataset(OnlineAudioDataset):
             records, self.source_ranges = limit_validation_records(
                 records, self.source_ranges, config
             )
+        self._source_starts = [r.start for r in self.source_ranges]
+        # Spelling-explanation think text, SFT only: validation and GRPO keep the plain answer.
+        self.think = None
+        if training and config.get("think") is not None:
+            if message_format != "qwen3_asr" or grpo:
+                raise ValueError("think needs Qwen3-ASR SFT")
+            self._source_keys = [self.resolver.catalog.get(s["dataset_id"], s["version"]).key for s in sources]
+            self.think = ThinkTable(ThinkConfig(**{**config["think"], "files": tuple(config["think"]["files"])}),
+                                    set(self._source_keys))
         # Building the index needs no augmentation files; scanning them for each of the
         # ~80 sources took most of a preflight, so index preparation passes resources=False.
         augmenting = training and resources
@@ -460,10 +529,16 @@ class CatalogSwiftDataset(OnlineAudioDataset):
         self.floor_weights = source_weights(floor_sources) if self.floor_groups else None
         # Other speakers for online target-speaker mixing, grouped by language.
         self.interference = {}
+        self.lookalike = {}
         if augmenting:
             for language in sorted({s["language"] for s in config.get("interference_sources", [])}):
                 sources = [s for s in config["interference_sources"] if s["language"] == language]
-                self.interference[language] = (self._resource_groups(sources, clips=True), source_weights(sources))
+                groups = self._resource_groups(sources, clips=True)
+                self.interference[language] = (groups, source_weights(sources))
+                # Look-alike tables are keyed by enrollment clip and name clips of their own source.
+                self.lookalike[language] = [
+                    (LookalikeTable(source["lookalike_table"]), {item_key(item): item for item in group})
+                    for source, group in zip(sources, groups) if source.get("lookalike_table")]
         self.far_rir_groups = []
         online_far = any(
             OnlineMixConfig(**s["online_mix"]).speaker_rir_prob * OnlineMixConfig(**s["online_mix"]).speaker_far_rir_prob
@@ -500,6 +575,12 @@ class CatalogSwiftDataset(OnlineAudioDataset):
                 raise ValueError(f"No RIR microphone has a DRR within {low}..{high} dB")
         self.rir_pair_groups = rir_pairs
         self.rir_choices = [choice for group in rir_pairs for choice in group]
+        # Material, rooms and room noise of online meetings, loaded before the workers fork.
+        self._meetings = {}
+        if augmenting:
+            for source in config.get("train", []):
+                if source.get("online_meeting") is not None:
+                    self._meeting_resources(OnlineMeetingConfig(**source["online_meeting"]))
         if grpo and self.augmentation.spec_aug_prob:
             raise ValueError(
                 "GRPO supports waveform augmentation; SpecAugment is SFT-only"
@@ -553,9 +634,20 @@ class CatalogSwiftDataset(OnlineAudioDataset):
             self.resolver.catalog, self.resolver.roots, spec.dataset_id, spec.version, names[0]
         )
 
+    def holdouts(self):
+        """Source keys evaluation holds out (see ``holdouts``), loaded once."""
+        if self._holdouts is None:
+            self._holdouts = config_holdouts(self.config, self.resolver)
+        return self._holdouts
+
     def _source_records(self, source):
         spec = self.resolver.catalog.get(source["dataset_id"], source["version"])
         split_name = source["split"]
+        key_specs = source_key_specs(spec, split_name)
+        held_out = (
+            require_holdouts(self.holdouts(), self.config, f"{spec.key}:{split_name}").keys
+            if key_specs else None
+        )
         record_paths = resolve_split(
             self.resolver.catalog, spec.dataset_id, spec.version, split_name,
             "records", self.resolver.roots,
@@ -595,9 +687,14 @@ class CatalogSwiftDataset(OnlineAudioDataset):
         excluded_ids = set()
         if source.get("exclude_records"):
             excluded_ids = set(Path(source["exclude_records"]).read_text().split())
-        count = 0
+        # Only the listed records, e.g. a second source that samples a few records of a version more often.
+        included_ids = set(Path(source["include_records"]).read_text().split()) if source.get("include_records") else None
+        count = left_out = 0
         for row in rows:
-            if row.record.id in excluded_ids:
+            if row.record.id in excluded_ids or (included_ids is not None and row.record.id not in included_ids):
+                continue
+            if held_out is not None and record_source_keys(row.record, key_specs) & held_out:
+                left_out += 1
                 continue
             if source.get("ts_holdout") and not in_ts_partition(row.record, source["ts_holdout"]):
                 continue
@@ -626,6 +723,13 @@ class CatalogSwiftDataset(OnlineAudioDataset):
                 row = replace(row, record=replace(row.record, metadata={
                     **row.record.metadata, "nonspeech": source["nonspeech"],
                 }))
+            if source.get("online_meeting") is not None:
+                if row.record.task != "speaker_attributed_asr" or "meeting_template" not in row.record.metadata:
+                    raise ValueError(f"{row.record.id}: online_meeting needs a speaker-attributed template window")
+                row = replace(row, record=replace(row.record, metadata={
+                    **row.record.metadata, "online_meeting": source["online_meeting"],
+                    "sot_output_format": TIMESTAMP_FORMAT,
+                }))
             if source.get("online_mix") is not None:
                 # A scene may have no target speaker (similar voices only), so its transcript can be empty.
                 if row.record.task != "ts_asr" or not (row.record.target.strip() or row.record.metadata.get("scene")):
@@ -645,6 +749,11 @@ class CatalogSwiftDataset(OnlineAudioDataset):
                 limit = source.get("samples", limit)
             if limit is not None and count >= limit:
                 break
+        if left_out:
+            logging.getLogger(__name__).warning(
+                "%s:%s: left out %d records built from held-out evaluation recordings (%s)",
+                spec.key, split_name, left_out, ", ".join(self.holdouts().sources),
+            )
 
     def _cut_records(self, cuts, source, spec):
         excluded = set(source.get("exclude_speakers", []))
@@ -739,12 +848,69 @@ class CatalogSwiftDataset(OnlineAudioDataset):
                 cuts={name: cut} if self.metadata_cache else None,
             )
 
+    def _prepare_record(self, resolved, seed):
+        """Draw the speed of a timestamped SOT sample and retime its target to match."""
+        record = resolved.record
+        # A synthesized meeting is rendered without waveform augmentation (its voices, room, levels and noise are
+        # drawn anew each epoch), so a speed draw would retime its target against unstretched audio.
+        if (not self.training or not self.augmentation.speed_prob
+                or record.metadata.get("sot_output_format") != TIMESTAMP_FORMAT
+                or record.metadata.get("online_mix") is not None
+                or record.metadata.get("online_meeting") is not None):
+            return resolved
+        # Own stream: the waveform transforms keep the draws they had before.
+        rng = random.Random(f"{seed}:speed")
+        if rng.random() >= self.augmentation.speed_prob:
+            return resolved
+        factor = rng.choice(self.augmentation.speed_factors)
+        if factor == 1:
+            return resolved
+        return replace(resolved, record=replace(
+            record, target=scale_timestamps(record.target, float(speed_ratio(factor))),
+            metadata={**record.metadata, "speed_factor": factor}))
+
+    def record_augmentation(self, augmentation, record, dataset_id, slot_name):
+        """The waveform augmentation one slot of a record gets (also reported by the data preflight)."""
+        factor = record.metadata.get("speed_factor")
+        if factor is not None:
+            # _prepare_record drew this speed and retimed the target for it.
+            augmentation = replace(augmentation, speed_prob=1.0, speed_factors=(factor,))
+        elif record.metadata.get("sot_output_format") in {TIMESTAMP_FORMAT, TARGET_FORMAT}:
+            # Without a retimed target, time warping would invalidate the aligned times; RIRs
+            # start at the direct path, so reverberation keeps them.
+            augmentation = replace(augmentation, speed_prob=0.0)
+        augmentation = for_slot(augmentation, slot_name)
+        if record.metadata.get("online_mix") or record.metadata.get("nonspeech"):
+            # These slots draw their own level after augmentation.
+            augmentation = replace(augmentation, level_prob=0.0)
+        if dataset_id in augmentation.noise_exclude_datasets:
+            augmentation = replace(augmentation, noise_prob=0.0)
+        return augmentation
+
+    def _think(self, record_idx, record, seed):
+        if self.think is None:
+            return None
+        source = bisect_right(self._source_starts, record_idx) - 1
+        return self.think.choose(self._source_keys[source], record, seed)
+
     def _resolve_audio(self, resolved, rng):
         import soundfile as sf
 
         result = {}
+        plan = resolved.record.metadata.get("meeting_plan") if self.training else None
         for slot in resolved.record.audio_slots:
             ref = slot.ref
+            if plan is not None:
+                # A synthesized meeting has no stored audio; it brings its own room, levels and noise.
+                started = time.perf_counter()
+                audio = self._render_meeting(resolved.record, plan, rng)
+                if self.collect_metrics:
+                    self._sample_metrics["wave_augment_s"] += time.perf_counter() - started
+                    self._sample_metrics["audio_seconds"] += len(audio) / self.sampling_rate
+                buffer = BytesIO()
+                sf.write(buffer, audio, self.sampling_rate, format="WAV", subtype="FLOAT")
+                result[slot.name] = buffer.getvalue()
+                continue
             release = self._lance_release(ref.dataset_id, ref.version, ref.split)
             if release is None:
                 cut = (resolved.cuts or {}).get(slot.name) or self._audio_cuts.get(
@@ -769,14 +935,8 @@ class CatalogSwiftDataset(OnlineAudioDataset):
             if online:
                 audio, augmentation = self._online_slot(resolved.record, slot.name, audio, rng)
             if self.training:
-                augmentation = augmentation if online else self.augmentation
-                if resolved.record.metadata.get("sot_output_format") in {TIMESTAMP_FORMAT, TARGET_FORMAT}:
-                    # Aligned times are fixed and time warping invalidates them; RIRs start
-                    # at the direct path, so reverberation keeps them.
-                    augmentation = replace(augmentation, speed_prob=0.0)
-                augmentation = for_slot(augmentation, slot.name)
-                if resolved.dataset_id in augmentation.noise_exclude_datasets:
-                    augmentation = replace(augmentation, noise_prob=0.0)
+                augmentation = self.record_augmentation(
+                    augmentation if online else self.augmentation, resolved.record, resolved.dataset_id, slot.name)
                 metadata = resolved.record.metadata
                 if (not online and slot.name == "mixture" and self.activity_labels
                         and "window_utts" in metadata and "target_speaker" in metadata):
@@ -795,6 +955,8 @@ class CatalogSwiftDataset(OnlineAudioDataset):
             if online:
                 audio = set_level(rng, audio, slot_level(
                     OnlineMixConfig(**online), resolved.record.metadata.get("online_nonspeech"), slot.name))
+                if slot.name == "enrollment" and self.paired_lookalike is not None:
+                    self._twin = self._twin_enrollment(resolved.record, audio, augmentation, rng)
                 if slot.name != "enrollment" and self._activity is not None:
                     # Only noise and level changes follow the mix, so the labels must still fit.
                     hop = round(ACTIVITY_FRAME_SECONDS * self.sampling_rate)
@@ -809,6 +971,8 @@ class CatalogSwiftDataset(OnlineAudioDataset):
             # the waveform: the template reads it directly, so eval does not
             # encode a WAV and decode it again inside the dataloader worker.
             if self.training:
+                # FLOAT WAV would keep samples past full scale, which PCM16 input never has.
+                audio = limit_peak(audio)
                 buffer = BytesIO()
                 sf.write(buffer, audio, self.sampling_rate, format="WAV", subtype="FLOAT")
                 result[slot.name] = buffer.getvalue()
@@ -816,11 +980,108 @@ class CatalogSwiftDataset(OnlineAudioDataset):
                 result[slot.name] = np.ascontiguousarray(audio, dtype=np.float32)
         return result
 
-    def _speech_loader(self, language):
+    def _meeting_resources(self, config):
+        """(material, rooms, noise loader) of an online-meeting config, loaded once per process."""
+        import json
+
+        key = json.dumps([config.material, list(config.rir_sources), list(config.noise_sources),
+                          config.corpus_weights, config.max_overlap, config.teacher_material,
+                          config.min_room_positions], sort_keys=True)
+        if key in self._meetings:
+            return self._meetings[key]
+        material = config.material
+        args = (self.resolver.catalog, material["dataset_id"], material["version"], material["split"])
+        tracks = {}
+        for path in resolve_split(*args, "audio_index", self.resolver.roots):
+            for row in read_material_rows([path]):
+                tracks[row["cut_id"]] = str(Path(self.resolver.roots[row["root_alias"]]) / row["relative_path"])
+        voices = load_material(read_material_rows(resolve_split(*args, "meeting_material", self.resolver.roots)),
+                               config, lambda row: tracks[f"{row['corpus']}/{row['meeting']}/{row['speaker']}"])
+        rooms = []
+        if config.dry_prob < 1:
+            items = [item for group in self._resource_groups(list(config.rir_sources)) for item in group]
+            rooms = group_rooms(items, lambda item: item.id, config.min_room_positions)
+        groups, weights = self._resource_groups(list(config.noise_sources)), source_weights(list(config.noise_sources))
+        noise = lambda r: load_mono(choose_from_groups(r, groups, weights), self.sampling_rate)  # noqa: E731
+        self._meetings[key] = (voices, rooms, noise)
+        return self._meetings[key]
+
+    def _plan_meeting(self, record, rng):
+        """Voice the record's template window: the transcript and the utterances to place."""
+        config = OnlineMeetingConfig(**record.metadata["online_meeting"])
+        material = self._meeting_resources(config)[0]
+        length = record.slot("mixture").ref.duration
+        corpus, placed = plan_meeting(rng, record.metadata["meeting_template"]["turns"], length, material, config)
+        target, mapping = meeting_target(placed)
+        plan = {"corpus": corpus, "utterances": [
+            {"start": start, "duration": duration, "speaker": speaker, "track": voice.track,
+             "offset": float(voice.offsets[index])}
+            for start, duration, speaker, voice, index in placed]}
+        return replace(record, target=target, metadata={
+            **record.metadata, "meeting_plan": plan, "timestamp_speaker_map": mapping})
+
+    def _render_meeting(self, record, plan, rng):
+        import soundfile as sf
+
+        config = OnlineMeetingConfig(**record.metadata["online_meeting"])
+        _, rooms, noise = self._meeting_resources(config)
+        rate = self.sampling_rate
+        length = round(record.slot("mixture").ref.duration * rate)
+        speakers = {}
+        for utterance in plan["utterances"]:
+            speakers.setdefault(utterance["speaker"], []).append(utterance)
+        tracks, spans = [], []
+        for utterances in speakers.values():
+            track, own = np.zeros(length, dtype=np.float32), []
+            pieces = sorted((round(u["offset"] * rate), round(u["duration"] * rate), round(u["start"] * rate))
+                           for u in utterances)
+            with sf.SoundFile(utterances[0]["track"]) as stream:
+                if stream.samplerate != rate:
+                    raise ValueError(f"meeting material must be {rate} Hz: {utterances[0]['track']}")
+                # Consecutive utterances lie together in the track: read each run of them at once, never the
+                # stretches between runs (a fallback pick can sit anywhere in a 30-minute speaker track).
+                runs, clips = [], {}
+                for offset, frames, begin in pieces:
+                    if runs and offset - runs[-1][1] <= rate:
+                        runs[-1][1] = max(runs[-1][1], offset + frames)
+                    else:
+                        runs.append([offset, offset + frames])
+                for first, last in runs:
+                    stream.seek(first)
+                    clips[first] = stream.read(last - first, dtype="float32", always_2d=True)[:, 0]
+            for offset, frames, begin in pieces:
+                first = max(f for f in clips if f <= offset)
+                clip = clips[first][offset - first:][:frames][: length - begin]
+                track[begin : begin + len(clip)] = clip
+                own.append((begin, begin + len(clip)))
+            tracks.append(track)
+            spans.append(own)
+        return render_meeting(rng, tracks, spans, length, config, rooms=rooms,
+                              load_rir=lambda item: load_rir_item(item, rate), noise_loader=noise,
+                              sampling_rate=rate)
+
+    def _speech_loader(self, language, enroll_id=None, lookalike_prob=0.0, trace=None):
+        """Interferer loader; ``trace`` (a list) receives ``{"clip", "lookalike"}`` for every clip drawn."""
         if language not in self.interference:
             raise ValueError(f"online_mix needs interference_sources for language {language!r}")
         groups, weights = self.interference[language]
-        return lambda r, sr: load_mono(choose_from_groups(r, groups, weights), sr)
+
+        def base(r, sr):
+            item = choose_from_groups(r, groups, weights)
+            if trace is not None:
+                trace.append({"clip": item_key(item), "lookalike": False})
+            return load_mono(item, sr)
+
+        if not lookalike_prob:
+            return base
+        tables = self.lookalike.get(language)
+        if not tables:
+            raise ValueError(f"lookalike_prob needs a lookalike_table on a {language!r} interference source")
+        for table, items in tables:
+            loader = lookalike_loader(base, table, items, enroll_id, lookalike_prob, load_mono, trace)
+            if loader is not base:
+                return loader
+        return base
 
     def _rir_loader(self):
         if not self.rir_groups:
@@ -879,34 +1140,136 @@ class CatalogSwiftDataset(OnlineAudioDataset):
             raise ValueError(f"{record.id}: a target-absent mixture cannot have target speech")
         self._activity = activity_codes(length, target_spans, other_spans, self.sampling_rate)
 
+    def _twin_enrollment(self, record, enrollment, augmentation, rng):
+        """The enrollment of the nearest look-alike speaker, cut to ``enrollment``'s length and processed like it.
+
+        Only target-present online mixtures get one, with ``objective.paired_lookalike.prob``. It draws from a
+        copy of ``rng``, so the sample itself is the same with or without the twin.
+        """
+        meta = record.metadata
+        if meta.get("online_absent") or meta.get("online_nonspeech") or meta.get("scene"):
+            return None
+        twin_rng = random.Random()
+        twin_rng.setstate(rng.getstate())
+        if twin_rng.random() >= self.paired_lookalike["prob"]:
+            return None
+        top = self.paired_lookalike.get("top", 4)
+        enroll_id = record.slot("enrollment").ref.cut_id
+        length, rate = len(enrollment), self.sampling_rate
+        for table, items in self.lookalike.get(record.language, []):
+            found = [items[p] for p in table.pool_ids[table.candidates(enroll_id)][:top] if p in items]
+            twin_rng.shuffle(found)
+            for item in found:
+                audio = load_mono(item, rate)
+                if len(audio) < length:
+                    continue  # a shorter clip would need padding the real enrollment does not have
+                start = twin_rng.randrange(len(audio) - length + 1)
+                audio = audio[start:start + length]
+                config = OnlineMixConfig(**meta["online_mix"])
+                audio = degrade_enrollment(twin_rng, audio, config, self._nonspeech_loader(floor=True), rate)
+                audio = augment_waveform(
+                    audio, rate, twin_rng, augmentation,
+                    noise_loader=lambda r, sr: load_mono(choose_from_groups(r, self.noise_groups, self.noise_weights), sr),
+                    rir_loader=self._rir_loader())
+                audio = set_level(twin_rng, audio, slot_level(config, None, "enrollment"))
+                audio = np.pad(audio[:length], (0, max(0, length - len(audio))))  # speed perturbation
+                return np.ascontiguousarray(limit_peak(audio), dtype=np.float32)
+        return None
+
+    @staticmethod
+    def _load_tts_enrollments(spec):
+        """{speaker key ``<dataset_id>:<speaker>``: [clip path]} from a tts_training_enrollments.py list."""
+        if not spec:
+            return None
+        import gzip
+        import json
+
+        prob = spec.get("prob")
+        if not isinstance(prob, (int, float)) or not 0 < prob <= 1:
+            raise ValueError("tts_enrollments needs prob in (0, 1]")
+        path = Path(spec["list"])
+        clips = {}
+        with gzip.open(path, "rt") as handle:
+            for line in handle:
+                row = json.loads(line)
+                clips.setdefault(row["speaker"], []).append(str(path.parent / row["path"]))
+        if not clips:
+            raise ValueError(f"tts_enrollments list {path} is empty")
+        return {"prob": float(prob), "clips": clips}
+
+    def _tts_enrollment(self, record, audio, rng):
+        """With tts_enrollments.prob, the enrollment becomes a TTS clone of the same speaker (any language).
+
+        Target-present and target-absent records alike, so a synthetic enrollment says nothing about presence.
+        Draws from a copy of ``rng``: the rest of the sample is the same with or without the swap.
+        """
+        source = record.metadata.get("source_record_id")
+        if self.tts_enrollments is None or not source:
+            return audio
+        speaker = f"{record.slot('enrollment').ref.dataset_id}:{re.split(r'[_-]', source, maxsplit=1)[0]}"
+        clips = self.tts_enrollments["clips"].get(speaker)
+        if not clips:
+            return audio
+        own = random.Random()
+        own.setstate(rng.getstate())
+        if own.random() >= self.tts_enrollments["prob"]:
+            return audio
+        import soundfile as sf
+
+        clip, rate = sf.read(clips[own.randrange(len(clips))], dtype="float32", always_2d=False)
+        clip = clip.mean(axis=-1) if clip.ndim > 1 else clip
+        if rate != self.sampling_rate:
+            from math import gcd
+
+            from scipy.signal import resample_poly
+
+            g = gcd(self.sampling_rate, rate)
+            clip = resample_poly(clip, self.sampling_rate // g, rate // g).astype(np.float32)
+        return np.ascontiguousarray(clip, dtype=np.float32)
+
     def _online_slot(self, record, name, audio, rng):
         """Rebuild one slot of an online-mixed sample; return audio and the slot's augmentation."""
         config = OnlineMixConfig(**record.metadata["online_mix"])
-        speech = self._speech_loader(record.language)
+        trace = []
+        speech = self._speech_loader(record.language, trace=trace)
         noise, floor = self._nonspeech_loader(), self._nonspeech_loader(floor=True)
+        rate = self.sampling_rate
         if name == "enrollment":
+            audio = self._tts_enrollment(record, audio, rng)
             audio = crop_enrollment(rng, audio, config, self.sampling_rate)
             audio = contaminate_enrollment(rng, audio, config, speech, self.sampling_rate)
             audio = degrade_enrollment(rng, audio, config, floor, self.sampling_rate)
+            self._mix_info["enrollment"] = {"seconds": round(len(audio) / rate, 3),
+                                            "contamination": [t["clip"] for t in trace]}
             return audio, self.augmentation
         absent = bool(record.metadata.get("online_absent"))
+        if config.lookalike_prob:
+            speech = self._speech_loader(record.language, record.slot("enrollment").ref.cut_id, config.lookalike_prob,
+                                         trace=trace)
         # Speakers were reverberated one by one; only noise is left to add.
         augmentation = replace(self.augmentation, speed_prob=0.0, rir_prob=0.0, far_rir_prob=0.0)
         if record.metadata.get("online_nonspeech"):
             # Nobody talks and the transcript is empty: noise or music of its own length.
             audio = nonspeech_window(rng, config, noise, self.sampling_rate)
             self._set_activity(record, len(audio), [], [])
+            self._mix_info["mixture"] = {"kind": "nonspeech", "seconds": round(len(audio) / rate, 3)}
             return audio, replace(augmentation, noise_prob=0.0)
         info = {}
         scene = record.metadata.get("scene")
         if scene:
             audio = self._scene_mixture(record, scene, config, rng, info)
             self._set_activity(record, len(audio), info["target_spans"], info["other_spans"])
+            self._mix_info["mixture"] = {"kind": f"scene-{scene['mode']}", "seconds": round(len(audio) / rate, 3),
+                                         "overlap": round(info.get("overlap", 0.0), 3)}
             return degrade_mixture(rng, audio, config, floor, self.sampling_rate), augmentation
         audio, count = build_mixture(
             rng, audio, config, absent=absent, speech_loader=speech,
             rir_loader=self._rir_loader(), sampling_rate=self.sampling_rate, info=info,
         )
+        self._mix_info["mixture"] = {
+            "kind": "absent" if absent else "present", "seconds": round(len(audio) / rate, 3),
+            "lead_s": round(info["lead"], 3), "trail_s": round(info["trail"], 3), "interferers": trace,
+            "other_speech_s": round(sum(e - b for b, e in info["other_spans"]) / rate, 3)}
         if absent and count == 0:
             # Nobody talks: the window is the noise itself (digital silence never
             # occurs in use). SNR is undefined here; set_level picks the level.
@@ -933,7 +1296,16 @@ class CatalogSwiftDataset(OnlineAudioDataset):
         if self.collect_metrics:
             self._sample_metrics = dict(decode_s=0.0, wave_augment_s=0.0, audio_seconds=0.0)
         self._activity = None
+        # Filled by _online_slot for analysis (GRPO rollout logs); never reaches the model.
+        self._mix_info = {}
+        self._twin = None
         sample = super().__getitem__(idx)
+        if self._twin is not None:
+            from .qwen3_asr import MEL_HOP_SECONDS
+
+            # Hop-padded like the enrollment (prepare_ts_clips), so both give the same Mel frames.
+            hop = int(self.sampling_rate * MEL_HOP_SECONDS)
+            sample["twin_enroll_wav"] = np.pad(self._twin, (0, -len(self._twin) % hop))
         if self._activity is not None:
             # Read by the template, which turns it into per-Mel-frame labels of the mixture.
             sample["ts_activity"] = self._activity
@@ -950,6 +1322,7 @@ class CatalogSwiftDataset(OnlineAudioDataset):
             sample["messages"] = [
                 m for m in sample["messages"] if m["role"] != "assistant"
             ]
+            sample["online_mix_info"] = dict(self._mix_info)
         elif self.training and self.augmentation.spec_aug_prob:
             sample["audio_augmentation"] = {
                 "seed": f"{self.seed}:{idx if isinstance(idx, tuple) else (self.epoch, idx)}:features",
@@ -960,14 +1333,22 @@ class CatalogSwiftDataset(OnlineAudioDataset):
         if self.config.get("objective", {}).get("sample_mean"):
             # Metadata is consumed by the training loss, never model.forward.
             if sample["task"] == "asr":
-                result["catalog_task"] = 0
+                # replay_kl: false keeps a source's plain ASR on CE only (task 5), e.g. languages the
+                # student already does better than the frozen base, so the teacher does not pull them back.
+                record_idx = idx[1] if isinstance(idx, tuple) else idx
+                source = self.sources[bisect_right(self._source_starts, record_idx) - 1]
+                result["catalog_task"] = 0 if source.get("replay_kl", True) else 5
             elif sample["task"] == "ts_asr":
                 target = sample["solution"].split("<asr_text>", 1)[1]
                 result["catalog_task"] = 1 if target.strip() else 2
             elif sample["task"] == "speaker_attributed_asr":
                 result["catalog_task"] = 3
+            elif sample["task"] == "asr_hotwords":
+                # CE only: the base teacher never saw this hotword prompt, so its KL target would be off-task.
+                result["catalog_task"] = 4
             else:
-                raise ValueError("Replay objective supports ordinary, target-speaker and speaker-attributed ASR")
+                raise ValueError("Replay objective supports ordinary (with or without hotwords), "
+                                 "target-speaker and speaker-attributed ASR")
         if self.collect_metrics:
             enrollment = sample.get("enrollment_view", {}).get("enrollments", [])
             result["_performance"] = {

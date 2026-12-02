@@ -77,8 +77,8 @@ def default_enroll_n_frames(
     return int(round(float(enroll_sec) * sr)) // int(hop_length)
 
 
-def extract_wav_mel(feature_extractor, wav, sampling_rate: int | None = None):
-    """One clip -> cropped Mel ``(1, n_mels, T)`` plus mask and T."""
+def extract_wav_mel(feature_extractor, wav, sampling_rate: int | None = None, device: str = "cpu"):
+    """One clip -> cropped Mel ``(1, n_mels, T)`` plus mask and T (STFT on ``device``)."""
     import numpy as np
 
     sr = int(sampling_rate or getattr(feature_extractor, "sampling_rate", 16000))
@@ -93,6 +93,7 @@ def extract_wav_mel(feature_extractor, wav, sampling_rate: int | None = None):
         return_tensors="pt",
         padding=True,
         truncation=False,
+        device=device,
     )
     mask = out["attention_mask"]
     feat_len = int(mask.sum(dim=-1)[0].item())
@@ -101,10 +102,12 @@ def extract_wav_mel(feature_extractor, wav, sampling_rate: int | None = None):
     return feat, mask, feat_len
 
 
-def extract_enroll_mix_mel(feature_extractor, enroll_wav, mix_wav, sampling_rate: int | None = None):
+def extract_enroll_mix_mel(
+    feature_extractor, enroll_wav, mix_wav, sampling_rate: int | None = None, device: str = "cpu"
+):
     """Independent Mel for enroll and mix, concatenated along time for transport."""
-    e_f, e_m, e_len = extract_wav_mel(feature_extractor, enroll_wav, sampling_rate)
-    m_f, m_m, _m_len = extract_wav_mel(feature_extractor, mix_wav, sampling_rate)
+    e_f, e_m, e_len = extract_wav_mel(feature_extractor, enroll_wav, sampling_rate, device)
+    m_f, m_m, _m_len = extract_wav_mel(feature_extractor, mix_wav, sampling_rate, device)
     return torch.cat([e_f, m_f], dim=-1), torch.cat([e_m, m_m], dim=-1), e_len
 
 
@@ -209,8 +212,8 @@ def install_independent_mel_fe() -> None:
         request_sec = REQUEST_ENROLL_SEC.get()
         first_out = None
         for wav in wavs:
-            # vLLM 0.18 pads the concat waveform before calling the HF processor.
-            # Do the same for native inference, including its final partial hop.
+            # vLLM 0.18 padded the concat waveform to a whole hop before calling the HF
+            # processor; 0.32 does not. Pad here for every caller, including native inference.
             pad = -wav.size % self.hop_length
             if pad:
                 import numpy as np
@@ -383,7 +386,9 @@ def conv_pack_features(tower: nn.Module, input_features: torch.Tensor, feature_l
     """
     if feature_lens.ndim == 0:
         feature_lens = feature_lens.unsqueeze(0)
-    feature_lens = feature_lens.to(device=input_features.device, dtype=torch.long)
+    # Length arithmetic stays where the lengths are: host lengths (vLLM) need no GPU sync for
+    # the .item()/.tolist() calls below; device lengths (training) behave as before.
+    feature_lens = feature_lens.to(dtype=torch.long)
     aftercnn_lens = feat_extract_output_lengths(feature_lens)
     chunk_size = int(tower.n_window) * 2
     chunk_num = torch.ceil(feature_lens / chunk_size).long()
@@ -594,7 +599,7 @@ def _patch_hf_encoder_forward(tower: nn.Module) -> None:
         ):
             hidden_states = hidden_states.detach().requires_grad_(True)
         window_aftercnn = transformer_window_aftercnn(self)
-        cu_seqlens = rebuild_cu_seqlens(aftercnn_lens, window_aftercnn, aftercnn_lens.device)
+        cu_seqlens = rebuild_cu_seqlens(aftercnn_lens, window_aftercnn, hidden_states.device)
 
         for encoder_layer in self.layers:
             layer_outputs = encoder_layer(hidden_states, cu_seqlens)
