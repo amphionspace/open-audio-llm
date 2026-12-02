@@ -1,0 +1,897 @@
+{
+  "run_a": "/workspace/data/ae-runs/ts-overlap-t32-noctxr5-s18545/runs/run-20261202T075627Z-acd8b4c1",
+  "run_b": "/workspace/data/ae-runs/ts-overlap-t32-s2r5-s18545/runs/run-20261202T083432Z-20fe3ee3",
+  "scoring": {
+    "version": 6,
+    "normalization": "v4: zh varieties and ja by character, others by word (CJK ideographs one each); zh: NFKC, lower, GigaSpeech tags, OpenCC t2s, Arabic numerals read in Chinese (4+ digit runs digit by digit, else cn2an an2cn), punctuation and symbols, SpeechIO fillers 呃啊 and erhua; v3: 幺/两/〇 read as 一/二/零 inside 3+ Chinese digit runs; v4: ja by character on v1 text; v5: zh Chinese numerals written as Arabic digits (zh-num-v1) before the numerals are read; ar: Open Universal Arabic ASR Leaderboard normalizer (no diacritics, tatweel or superscript alef; alef/hamza seats unified; Western digits; lone wa joined) on v1 text; v6: zh-num-v1 decided without spaces, punctuation and 儿, each Arabic number read the way closest to the other side (value, digits, 两, original Chinese), reference units as written; en: Whisper EnglishTextNormalizer; presence on v1 text",
+    "normalizers": {
+      "cn2an": "0.5.24",
+      "opencc": "0.1.7",
+      "whisper-normalizer": "0.1.15"
+    }
+  },
+  "resamples": 2000,
+  "confidence": 0.95,
+  "seed": 20261112,
+  "cluster_by": null,
+  "samples": 253415,
+  "clusters": 253415,
+  "protocol_differences": {},
+  "skipped_sources": [],
+  "overall": {
+    "all/CER": {
+      "error_rate": {
+        "a": 0.034373163031224674,
+        "b": 0.034743226186421915,
+        "diff": 0.0003700631551972408,
+        "ci": [
+          0.0001950468848104141,
+          0.0005642605040291474
+        ],
+        "significant": true
+      },
+      "miss_rate": {
+        "a": 0.0006030379271312695,
+        "b": 0.0008007552802890628,
+        "diff": 0.0001977173531577933,
+        "ci": [
+          0.00013837750643988742,
+          0.0002621398011441219
+        ],
+        "significant": true
+      },
+      "term_hit_rate": {
+        "a": 0.988541945859019,
+        "b": 0.9876708657196462,
+        "diff": -0.0008710801393727596,
+        "ci": [
+          -0.00186951166160019,
+          6.998023249916408e-05
+        ],
+        "significant": false
+      }
+    },
+    "all/WER": {
+      "error_rate": {
+        "a": 0.07910236091141648,
+        "b": 0.07840736232715434,
+        "diff": -0.0006949985842621409,
+        "ci": [
+          -0.0012302607982404984,
+          -0.00014075412592032068
+        ],
+        "significant": true
+      },
+      "false_alarm_rate": {
+        "a": 0.32959970620639,
+        "b": 0.28130738156445095,
+        "diff": -0.048292324641939055,
+        "ci": [
+          -0.05432663832194691,
+          -0.042780418313754634
+        ],
+        "significant": true
+      },
+      "miss_rate": {
+        "a": 0.002912833990363557,
+        "b": 0.0033727551467367498,
+        "diff": 0.0004599211563731929,
+        "ci": [
+          8.761813834465309e-05,
+          0.0008289197216680531
+        ],
+        "significant": true
+      }
+    }
+  },
+  "sources": {
+    "aishell2@icefall-20260908:test/asr/Chinese": {
+      "error_rate": {
+        "a": 0.025387385200469313,
+        "b": 0.02540761419266092,
+        "diff": 2.022899219160726e-05,
+        "ci": [
+          -0.0005963755749387568,
+          0.0006812809857553689
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "aishell3@icefall-20260908:test/asr/Chinese": {
+      "error_rate": {
+        "a": 0.008077910893068606,
+        "b": 0.00802023899235655,
+        "diff": -5.7671900712055746e-05,
+        "ci": [
+          -0.00024500757050413037,
+          0.0001416665363457194
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "aishell@icefall-20260908:test/asr/Chinese": {
+      "error_rate": {
+        "a": 0.0039047582677766745,
+        "b": 0.003876117009088826,
+        "diff": -2.864125868784831e-05,
+        "ci": [
+          -0.00022535104584602426,
+          0.00015107088120137424
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "common_voice_en@icefall-20260908:test/asr/en": {
+      "error_rate": {
+        "a": 0.08204952858563025,
+        "b": 0.08178991825440546,
+        "diff": -0.00025961033122479105,
+        "ci": [
+          -0.0011096940670336703,
+          0.0005760830340350322
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.001402268016095598,
+        "b": 0.0015851725399341544,
+        "diff": 0.0001829045238385563,
+        "ci": [
+          0.0,
+          0.0004251978312278595
+        ],
+        "significant": false
+      }
+    },
+    "common_voice_zh@icefall-20260908:test/asr/zh-CN": {
+      "error_rate": {
+        "a": 0.048941717602784374,
+        "b": 0.04902165758630444,
+        "diff": 7.99399835200651e-05,
+        "ci": [
+          -0.0005793713832619391,
+          0.0007406374916135898
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0021602329294636985,
+        "b": 0.0022541561003099463,
+        "diff": 9.392317084624784e-05,
+        "ci": [
+          0.0,
+          0.00028558237612802233
+        ],
+        "significant": false
+      }
+    },
+    "gigaspeech@icefall-20260908:test/asr/English": {
+      "error_rate": {
+        "a": 0.09963960616756455,
+        "b": 0.09813115363180383,
+        "diff": -0.001508452535760721,
+        "ci": [
+          -0.0024851831633331445,
+          -0.0004827167134770283
+        ],
+        "significant": true
+      },
+      "false_alarm_rate": {
+        "a": 0.32959970620639,
+        "b": 0.28130738156445095,
+        "diff": -0.048292324641939055,
+        "ci": [
+          -0.05432663832194691,
+          -0.042780418313754634
+        ],
+        "significant": true
+      },
+      "miss_rate": {
+        "a": 0.0055193176116407425,
+        "b": 0.006422478675363773,
+        "diff": 0.0009031610637230307,
+        "ci": [
+          5.034460889731679e-05,
+          0.00170760739260675
+        ],
+        "significant": true
+      }
+    },
+    "kespeech@eval-southwestern-20261012:test/asr/Southwestern": {
+      "error_rate": {
+        "a": 0.05521376433785193,
+        "b": 0.05474452554744526,
+        "diff": -0.00046923879040667443,
+        "ci": [
+          -0.0016752645335076444,
+          0.0007190888611695722
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "kespeech@icefall-20260908:test/asr/Beijing": {
+      "error_rate": {
+        "a": 0.05150554675118859,
+        "b": 0.05414685684099313,
+        "diff": 0.0026413100898045397,
+        "ci": [
+          -0.001667829489470406,
+          0.007506323849813236
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "kespeech@icefall-20260908:test/asr/Ji-Lu": {
+      "error_rate": {
+        "a": 0.054993944487011545,
+        "b": 0.05543883931881658,
+        "diff": 0.0004448948318050358,
+        "ci": [
+          -0.0009882702710323171,
+          0.0019288634572608933
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "kespeech@icefall-20260908:test/asr/Jiang-Huai": {
+      "error_rate": {
+        "a": 0.08643406124191777,
+        "b": 0.0860680736854947,
+        "diff": -0.00036598755642307246,
+        "ci": [
+          -0.002179542826253991,
+          0.001302020049313033
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "kespeech@icefall-20260908:test/asr/Jiao-Liao": {
+      "error_rate": {
+        "a": 0.06407552956963482,
+        "b": 0.0642672289849516,
+        "diff": 0.00019169941531678447,
+        "ci": [
+          -0.0013590883405772095,
+          0.0016465273067556233
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "kespeech@icefall-20260908:test/asr/Lan-Yin": {
+      "error_rate": {
+        "a": 0.056512401566513666,
+        "b": 0.055838632248284,
+        "diff": -0.0006737693182296695,
+        "ci": [
+          -0.002633394989408268,
+          0.0011607259093660447
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "kespeech@icefall-20260908:test/asr/Mandarin": {
+      "error_rate": {
+        "a": 0.0235722392935249,
+        "b": 0.023918279212689977,
+        "diff": 0.00034603991916507676,
+        "ci": [
+          -0.00026885234204568375,
+          0.000986212960950331
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "kespeech@icefall-20260908:test/asr/Northeastern": {
+      "error_rate": {
+        "a": 0.06369964142585953,
+        "b": 0.06580890107572242,
+        "diff": 0.002109259649862888,
+        "ci": [
+          -0.0012242774660442234,
+          0.006640982442136428
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "kespeech@icefall-20260908:test/asr/Southwestern": {
+      "error_rate": {
+        "a": 0.055448383733055266,
+        "b": 0.05508342022940563,
+        "diff": -0.00036496350364963875,
+        "ci": [
+          -0.001665568783691787,
+          0.0008878633187665177
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "kespeech@icefall-20260908:test/asr/Zhongyuan": {
+      "error_rate": {
+        "a": 0.044450638991337166,
+        "b": 0.045179689510249595,
+        "diff": 0.0007290505189124288,
+        "ci": [
+          -0.0004606735353838661,
+          0.001869456958453254
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "librispeech@icefall-20260908:test_clean/asr/English": {
+      "error_rate": {
+        "a": 0.015595240340191215,
+        "b": 0.01589696203963869,
+        "diff": 0.0003017216994474735,
+        "ci": [
+          -0.00022505903873541462,
+          0.0008405798769211219
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "librispeech@icefall-20260908:test_other/asr/English": {
+      "error_rate": {
+        "a": 0.03675970047651463,
+        "b": 0.036967702896906436,
+        "diff": 0.0002080024203918035,
+        "ci": [
+          -0.0007095323058717794,
+          0.0010713288096552561
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "magicdata@icefall-20260908:test/asr/Chinese": {
+      "error_rate": {
+        "a": 0.017968842204650066,
+        "b": 0.0180826490870159,
+        "diff": 0.0001138068823658342,
+        "ci": [
+          -0.00018374001313752137,
+          0.0004130990686150688
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "mls@icefall-20260908:test/asr/english": {
+      "error_rate": {
+        "a": 0.05785703686716758,
+        "b": 0.05823474659724002,
+        "diff": 0.0003777097300724369,
+        "ci": [
+          -0.00030577708841100613,
+          0.0010696950958526594
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_synthetic_zh_accent@icefall-20260908:test/asr/zh": {
+      "error_rate": {
+        "a": 0.01583980081053161,
+        "b": 0.015906020713585677,
+        "diff": 6.621990305406486e-05,
+        "ci": [
+          -0.0006219709955456507,
+          0.0007307741500703338
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      },
+      "term_hit_rate": {
+        "a": 0.9663250366032211,
+        "b": 0.9638848218643241,
+        "diff": -0.0024402147388969953,
+        "ci": [
+          -0.006072029514186527,
+          0.0010051138192222083
+        ],
+        "significant": false
+      }
+    },
+    "police_synthetic_zh_accent@icefall-20260908:test_cosyvoice3/asr/zh": {
+      "error_rate": {
+        "a": 0.023680632167688637,
+        "b": 0.02429637991636093,
+        "diff": 0.0006157477486722941,
+        "ci": [
+          -0.00041951003645367455,
+          0.0017431269335251008
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      },
+      "term_hit_rate": {
+        "a": 0.9476688867745005,
+        "b": 0.9448144624167459,
+        "diff": -0.0028544243577545148,
+        "ci": [
+          -0.008929975292003558,
+          0.0029703706247730826
+        ],
+        "significant": false
+      }
+    },
+    "police_synthetic_zh_accent@icefall-20260908:test_qwen3_tts/asr/zh": {
+      "error_rate": {
+        "a": 0.0071450080757754116,
+        "b": 0.007090257056037668,
+        "diff": -5.475101973774314e-05,
+        "ci": [
+          -0.0008656966430300006,
+          0.000773046936636606
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      },
+      "term_hit_rate": {
+        "a": 0.9869739478957916,
+        "b": 0.9849699398797596,
+        "diff": -0.002004008016032066,
+        "ci": [
+          -0.007291666666666588,
+          0.003154740337662406
+        ],
+        "significant": false
+      }
+    },
+    "police_synthetic_zh_accent@legacy-rebalance-100k-20260916:test/asr/zh": {
+      "error_rate": {
+        "a": 0.003048484232172921,
+        "b": 0.0029513123848909075,
+        "diff": -9.717184728201328e-05,
+        "ci": [
+          -0.0002702865462425941,
+          6.704706016114445e-05
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      },
+      "term_hit_rate": {
+        "a": 0.9972394755003451,
+        "b": 0.9969437050182391,
+        "diff": -0.00029577048210593926,
+        "ci": [
+          -0.001089888580037432,
+          0.0004950568615411182
+        ],
+        "significant": false
+      }
+    },
+    "police_terms_v5_test@icefall-20260908:test/asr/zh": {
+      "error_rate": {
+        "a": 0.007728677941443899,
+        "b": 0.006001091107474086,
+        "diff": -0.001727586833969813,
+        "ci": [
+          -0.00449206803501463,
+          9.578883988633656e-05
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      },
+      "term_hit_rate": {
+        "a": 0.9912152269399708,
+        "b": 0.9912152269399708,
+        "diff": 0.0,
+        "ci": [
+          -0.005831116596795107,
+          0.005780346820809301
+        ],
+        "significant": false
+      }
+    },
+    "police_v6_8h@icefall-20260908:test/asr/zh": {
+      "error_rate": {
+        "a": 0.0032814128925289193,
+        "b": 0.0031467710974075686,
+        "diff": -0.00013464179512135072,
+        "ci": [
+          -0.00025724175387238884,
+          -1.5248376479769765e-05
+        ],
+        "significant": true
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_v6_acceptance_205@icefall-20260908:test/asr/zh": {
+      "error_rate": {
+        "a": 0.00014979926897956737,
+        "b": 0.00017975912277548085,
+        "diff": 2.9959853795913474e-05,
+        "ci": [
+          -6.0770047664380515e-05,
+          0.00012294282220188355
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_v6_expanded@icefall-20260908:test/asr/zh": {
+      "error_rate": {
+        "a": 0.002154947690382677,
+        "b": 0.001981161586319558,
+        "diff": -0.00017378610406311923,
+        "ci": [
+          -0.0005441173454832505,
+          0.00023837120709342894
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "talcs@icefall-20260908:test/asr/Chinese": {
+      "error_rate": {
+        "a": 0.06691453542158163,
+        "b": 0.0693714947589046,
+        "diff": 0.0024569593373229698,
+        "ci": [
+          0.0012305162097624176,
+          0.0038618827743647694
+        ],
+        "significant": true
+      },
+      "miss_rate": {
+        "a": 0.00013333333333333334,
+        "b": 0.0002,
+        "diff": 6.666666666666667e-05,
+        "ci": [
+          0.0,
+          0.00020172271231593263
+        ],
+        "significant": false
+      }
+    },
+    "thchs30@icefall-20260908:test/asr/Chinese": {
+      "error_rate": {
+        "a": 0.03481844316401189,
+        "b": 0.03526261890954854,
+        "diff": 0.0004441757455366513,
+        "ci": [
+          -0.0004532823229106348,
+          0.001536492558346878
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "wenetspeech@icefall-20260908:test_meeting/asr/Chinese": {
+      "error_rate": {
+        "a": 0.05651882319283748,
+        "b": 0.056654832310138306,
+        "diff": 0.0001360091173008282,
+        "ci": [
+          -0.00046189027890100576,
+          0.0007134161034610092
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "wenetspeech@icefall-20260908:test_net/asr/Chinese": {
+      "error_rate": {
+        "a": 0.05547330242133172,
+        "b": 0.055987960417677896,
+        "diff": 0.0005146579963461739,
+        "ci": [
+          0.00012982147541733087,
+          0.0008837777563816347
+        ],
+        "significant": true
+      },
+      "miss_rate": {
+        "a": 0.0003229191894728344,
+        "b": 0.000807297973682086,
+        "diff": 0.0004843787842092516,
+        "ci": [
+          0.00024114786383183954,
+          0.0007661298045966994
+        ],
+        "significant": true
+      }
+    },
+    "wenetspeech_chuan@eval-20261012:test_easy/asr/Sichuanese": {
+      "error_rate": {
+        "a": 0.150223583345859,
+        "b": 0.1507684503231625,
+        "diff": 0.0005448669773034931,
+        "ci": [
+          -0.0009282485225091214,
+          0.0019271534982003603
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.005156854318865492,
+        "b": 0.006732559805185503,
+        "diff": 0.0015757054863200113,
+        "ci": [
+          0.0007253263357122916,
+          0.0026041760870351618
+        ],
+        "significant": true
+      }
+    },
+    "wenetspeech_chuan@eval-20261012:test_hard/asr/Sichuanese": {
+      "error_rate": {
+        "a": 0.26406260021807454,
+        "b": 0.26835995125392853,
+        "diff": 0.004297351035853991,
+        "ci": [
+          -0.0011766139489615755,
+          0.009650533458946856
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.03807471264367816,
+        "b": 0.04885057471264368,
+        "diff": 0.010775862068965518,
+        "ci": [
+          0.0056937478342906755,
+          0.01620916953752456
+        ],
+        "significant": true
+      }
+    }
+  }
+}

@@ -1,0 +1,113 @@
+{
+  "run_a": "/workspace/data/ae-runs/ts-overlap-t32-noctxr5-s18545/runs/run-20261202T080837Z-da2631fc",
+  "run_b": "/workspace/data/ae-runs/ts-overlap-t32-s2r5-s18545/runs/run-20261202T084700Z-c73ab000",
+  "scoring": {
+    "version": 6,
+    "normalization": "v4: zh varieties and ja by character, others by word (CJK ideographs one each); zh: NFKC, lower, GigaSpeech tags, OpenCC t2s, Arabic numerals read in Chinese (4+ digit runs digit by digit, else cn2an an2cn), punctuation and symbols, SpeechIO fillers 呃啊 and erhua; v3: 幺/两/〇 read as 一/二/零 inside 3+ Chinese digit runs; v4: ja by character on v1 text; v5: zh Chinese numerals written as Arabic digits (zh-num-v1) before the numerals are read; ar: Open Universal Arabic ASR Leaderboard normalizer (no diacritics, tatweel or superscript alef; alef/hamza seats unified; Western digits; lone wa joined) on v1 text; v6: zh-num-v1 decided without spaces, punctuation and 儿, each Arabic number read the way closest to the other side (value, digits, 两, original Chinese), reference units as written; en: Whisper EnglishTextNormalizer; presence on v1 text",
+    "normalizers": {
+      "cn2an": "0.5.24",
+      "opencc": "0.1.7",
+      "whisper-normalizer": "0.1.15"
+    }
+  },
+  "resamples": 2000,
+  "confidence": 0.95,
+  "seed": 20261112,
+  "cluster_by": null,
+  "samples": 19193,
+  "clusters": 19193,
+  "protocol_differences": {},
+  "skipped_sources": [],
+  "overall": {
+    "all/WER": {
+      "error_rate": {
+        "a": 0.05355844425648103,
+        "b": 0.053183754025137635,
+        "diff": -0.0003746902313433928,
+        "ci": [
+          -0.0008396720770311607,
+          8.853389858597818e-05
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.00020840931589642057,
+        "b": 0.00020840931589642057,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    }
+  },
+  "sources": {
+    "common_voice_es@legacy:test/asr/es": {
+      "error_rate": {
+        "a": 0.05461761330856574,
+        "b": 0.05469369123772451,
+        "diff": 7.607792915877154e-05,
+        "ci": [
+          -0.0005459693572637675,
+          0.0006707451497053979
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.00025157232704402514,
+        "b": 0.00025157232704402514,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "fleurs_es@legacy:test/asr/es": {
+      "error_rate": {
+        "a": 0.04613471680315568,
+        "b": 0.04532007031685461,
+        "diff": -0.0008146464863010711,
+        "ci": [
+          -0.002271936415813038,
+          0.0005310227945590566
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "mls_es@legacy:test/asr/spanish": {
+      "error_rate": {
+        "a": 0.053627118644067794,
+        "b": 0.05256497175141243,
+        "diff": -0.0010621468926553662,
+        "ci": [
+          -0.0018172059283890233,
+          -0.00029743983391364374
+        ],
+        "significant": true
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    }
+  }
+}
