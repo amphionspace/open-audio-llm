@@ -12,7 +12,10 @@
 # Fifth round (README "第五轮": dialogue CE stream, Arabic transcription x2, wenetspeech_clean final v6,
 # configs/train-t32-stage2{,-noctx}-r5.yaml): arms s2r5 / noctxr5, 18,545 steps; the replay preflight must pass too;
 # early check at checkpoint-4636 (task 31 gates + Arabic, queued at step 3,936), final gate queued at step 17,745.
-# usage (dev machine, background): launch_t32_allspk.sh s2|noctx|s2asrce|noctxasrce|s2r5|noctxr5   (log: task32-stage2/launch-ARM.log)
+# Sixth round (README "第六轮": English plain-ASR rows x2, replay KL teacher corrected to the spec's spacing / digit rules,
+# configs/train-t32-stage2{,-noctx}-r6.yaml): arms s2r6 / noctxr6, 18,947 steps; the replay preflight is round 5's;
+# early check at checkpoint-4737 (task 31 gates + Arabic, queued at step 4,037), final gate queued at step 18,147.
+# usage (dev machine, background): launch_t32_allspk.sh s2|noctx|s2asrce|noctxasrce|s2r5|noctxr5|s2r6|noctxr6   (log: task32-stage2/launch-ARM.log)
 set -u; umask 002
 ARM=$1
 E=/workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119; K=/workspace/data/ts-overlap-20261119/task32-stage2
@@ -24,6 +27,8 @@ case $ARM in
   noctxasrce) CFG=train-t32-stage2-noctx-asrce.yaml; PF=t32-ce-noctx-asrce; AD=attempts-noctx; CK=checkpoints-noctx-asrce; T=noctxasrce; N=14149; C1=3537; Q1=2707; Q2=13229 ;;
   s2r5) CFG=train-t32-stage2-r5.yaml; PF=t32-ce-r5; PR=t32-replay-r5; AD=attempts; CK=checkpoints-r5; T=s2r5; N=18545; C1=4636; Q1=3936; Q2=17745; P1="t31gates ar" ;;
   noctxr5) CFG=train-t32-stage2-noctx-r5.yaml; PF=t32-ce-noctx-r5; PR=t32-replay-r5; AD=attempts-noctx; CK=checkpoints-noctx-r5; T=noctxr5; N=18545; C1=4636; Q1=3936; Q2=17745; P1="t31gates ar" ;;
+  s2r6) CFG=train-t32-stage2-r6.yaml; PF=t32-ce-r6; PR=t32-replay-r5; AD=attempts; CK=checkpoints-r6; T=s2r6; N=18947; C1=4737; Q1=4037; Q2=18147; P1="t31gates ar" ;;
+  noctxr6) CFG=train-t32-stage2-noctx-r6.yaml; PF=t32-ce-noctx-r6; PR=t32-replay-r5; AD=attempts-noctx; CK=checkpoints-noctx-r6; T=noctxr6; N=18947; C1=4737; Q1=4037; Q2=18147; P1="t31gates ar" ;;
   *) echo "unknown arm $ARM"; exit 2 ;;
 esac
 log() { echo "$1 $(date -u +%FT%TZ)"; }

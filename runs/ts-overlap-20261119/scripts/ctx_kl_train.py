@@ -46,6 +46,15 @@ resists drift.
   exact concatenated labels. Synthetic only (the real clips carry MOSS pseudo labels). A rank adds one dialogue CE
   micro-batch on the steps where (step + rank) % every == 0, loss weight `weight` (divided by grad_accum as CE).
   Off when absent.
+- parameters.kl_teacher_text_rules (tasks/32 sixth round, README "第六轮"): the teacher's distribution in the replay KL
+  is corrected to the training-text spec before the KL, in transcripts with Hanzi (text_rule_bits): where a space would
+  break rule 7 (no space next to a Hanzi / full-width mark) or rule 5 (spaced single capitals) and the gold token has
+  none, the teacher's whitespace-led tokens are removed; where the gold token starts with a digit (rule 9 wrote the
+  number in digits), its Chinese-numeral-led tokens; where the gold starts with a Chinese numeral (rule 9 kept it), its
+  digit-led tokens; the rest is renormalized. Stage 1 (the teacher) spaces Chinese from English in 20% of its mixed
+  Chinese outputs and writes Chinese numerals the spec writes in digits in 6.3% of its Chinese outputs, while the CE
+  targets follow the spec (0 / 340 rendered mixed samples spaced); round 5 still had 7.5% / 5.0%. Logged per log step as
+  text_rule_<space|numeral|digit>_{positions, teacher_mass (mean probability removed), over_5pct}. Off when absent.
 usage: torchrun ... -m ctx_kl_train --config EFFECTIVE.yaml --output_dir DIR   (the experiment launcher passes both)
 """
 import argparse
@@ -54,6 +63,7 @@ import io
 import math
 import os
 import random
+import re
 import sys
 import shutil
 import time
@@ -83,6 +93,72 @@ GRAD_BUCKET = 200_000_000  # floats per all-reduce, as ft_enc_replay.py
 # Rank 0 writes a 4.7 GB checkpoint to quarkfs while the others wait in a barrier; NCCL's default 10 min may not cover it.
 PG_TIMEOUT = timedelta(hours=1)
 DECISION_TASKS = (1, 2)  # catalog_task codes of ts_positive, ts_negative
+
+
+# Training-text spec (audio-data-contract docs/reference/training-text.md), in transcripts with Hanzi: rule 7, no space
+# next to a CJK character, kana or full-width mark; rule 5, spaced single capitals are joined (K T V -> KTV); rule 9
+# (final v4, user 11-27 "都统一阿拉伯数字"), numbers the spec writes in digits are digits, the rest stay Chinese numerals.
+CJK_CHAR = re.compile(r"[\u3000-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uff00-\uffef]")
+HANZI = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]")
+ZH_NUMERAL = "零〇一二三四五六七八九十百千万亿两幺"
+WHITESPACE_LEAD = (b" ", b"\t", b"\n", "\u3000".encode())
+# Teacher tokens a rule removes, by bit: whitespace-led (rules 7 / 5), Chinese-numeral-led and ASCII-digit-led (rule 9).
+TEXT_RULES = ("space", "numeral", "digit")
+NEG = -1e30  # finite, so exp() gives 0 and kl_div's 0 * (target - input) stays 0 (-inf would give NaN)
+
+
+def token_bytes(tokenizer):
+    """Each vocabulary id's UTF-8 bytes under byte-level BPE; b"" for added / special tokens (<asr_text>, <|im_end|>)."""
+    from transformers.models.gpt2.tokenization_gpt2 import bytes_to_unicode
+
+    byte_of = {c: b for b, c in bytes_to_unicode().items()}
+    added = set(tokenizer.get_added_vocab().values())
+    pieces = tokenizer.convert_ids_to_tokens(list(range(len(tokenizer))))
+    return [b"" if i in added or not p or any(c not in byte_of for c in p) else bytes(byte_of[c] for c in p)
+            for i, p in enumerate(pieces)]
+
+
+def token_leads(tb):
+    """Per vocabulary id, one bool per TEXT_RULES bit: starts with whitespace / a Chinese numeral / an ASCII digit."""
+    def first(b):  # the token's first character when its first byte starts one
+        return b.decode("utf-8", "ignore")[:1] if b and b[0] & 0xC0 != 0x80 else ""
+    return [(b.startswith(WHITESPACE_LEAD), first(b) != "" and first(b) in ZH_NUMERAL, b[:1].isdigit()) for b in tb]
+
+
+def text_rule_bits(gold, tb, asr_text):
+    """One replay row's supervised token ids in order -> per position the TEXT_RULES bits of the teacher tokens to
+    remove there. Only in a transcript (after <asr_text>) with Hanzi, and only where the gold token starts a character:
+    - 1 (whitespace-led): the gold token has no leading whitespace and a space would break rule 7 (previous or next
+      character is CJK / full-width) or rule 5 (a lone capital followed by a capital);
+    - 2 (Chinese-numeral-led): the gold token starts with an ASCII digit (rule 9 wrote this number in digits);
+    - 4 (ASCII-digit-led): the gold token starts with a Chinese numeral (rule 9 kept this one in Chinese)."""
+    out = [0] * len(gold)
+    if asr_text not in gold:
+        return out
+    start = gold.index(asr_text) + 1
+    pieces = [tb[g] for g in gold[start:]]
+    full = b"".join(pieces)
+    if not HANZI.search(full.decode("utf-8", "ignore")):
+        return out
+    off = 0
+    for k, piece in enumerate(pieces):
+        here, off = off, off + len(piece)
+        if piece and piece[0] & 0xC0 == 0x80:  # mid-character
+            continue
+        prev = full[:here].decode("utf-8", "ignore")[-2:]
+        nxt = full[here:].decode("utf-8", "ignore")[:1]
+        p0, p1 = prev[-2:-1], prev[-1:]
+        bits = 0
+        if not piece.startswith(WHITESPACE_LEAD):
+            rule7 = bool(CJK_CHAR.match(p1) or CJK_CHAR.match(nxt))
+            rule5 = ("A" <= p1 <= "Z") and not (p0.isascii() and p0.isalpha()) and ("A" <= nxt <= "Z")
+            bits |= 1 if rule7 or rule5 else 0
+        if piece[:1].isdigit():
+            bits |= 2
+        elif piece and nxt and nxt in ZH_NUMERAL:
+            bits |= 4
+        out[start + k] = bits
+    return out
 
 
 def first_item(items):
@@ -187,6 +263,13 @@ def main():
     # get_audio_features in closures, which deepcopy shares, so a copied teacher ran the student's thinker without its
     # enroll_n_frames (attempt 001: masked_scatter assertion on the first TS replay sample; the KL would have been 0).
     teacher = load()[0].eval().requires_grad_(False)
+    text_rules = bool(P.get("kl_teacher_text_rules", False))
+    # per TEXT_RULES rule: positions corrected, teacher probability taken off them (sum), positions where it was > 0.05
+    rule_acc = torch.zeros(len(TEXT_RULES), 3, device=dev)
+    if text_rules:
+        tb = token_bytes(processor.tokenizer)
+        leads = torch.zeros(teacher.thinker.lm_head.weight.shape[0], len(TEXT_RULES), dtype=torch.bool, device=dev)
+        leads[: len(tb)] = torch.tensor(token_leads(tb), device=dev)
     template = get_template(processor, max_length=None, template_type="amphion_asr_1.7b")
     template.set_mode("train")
     asr_text = processor.tokenizer.convert_tokens_to_ids("<asr_text>")
@@ -272,6 +355,18 @@ def main():
         inputs = {k: v for k, v in batch.items() if k not in DROP and k != "labels"}
         with torch.no_grad():
             t_logits = teacher(**inputs, use_cache=False).logits[:, :-1][mask].float()
+            if text_rules:
+                gold = labels.tolist()
+                bits = torch.tensor([b for r in range(mask.shape[0])
+                                     for b in text_rule_bits([g for g in gold[r] if g != -100], tb, asr_text)], device=dev)
+                for i in range(len(TEXT_RULES)):
+                    sel = (bits & (1 << i)) != 0
+                    if sel.any():
+                        lead = leads[: t_logits.shape[-1], i]
+                        hit = t_logits[sel]
+                        removed = hit.softmax(-1)[:, lead].sum(-1)
+                        rule_acc[i] += torch.stack([sel.sum().float(), removed.sum(), (removed > 0.05).sum().float()])
+                        t_logits[sel] = hit.masked_fill(lead, NEG)
         s_logits = model(**inputs, use_cache=False).logits[:, :-1][mask].float()
         tok = F.kl_div(s_logits.log_softmax(-1), t_logits.log_softmax(-1), log_target=True, reduction="none").sum(-1)
         rows = mask.nonzero()[:, 0]
@@ -409,6 +504,7 @@ def main():
         if step % P["log_every"] == 0 or step == steps or step <= 3:
             stats = torch.cat([acc, task_sum, task_dec, task_n, dcb_sum, dcb_n])
             dist.all_reduce(stats)
+            dist.all_reduce(rule_acc)
             dist.all_reduce(dl_acc)
             dialog_mean = (dl_acc[0] / dl_acc[1]).item() if dl_acc[1] > 0 else None
             n = stats[2].clamp_min(1)
@@ -424,6 +520,10 @@ def main():
                        "replay_kl": kl_mean, "replay_kl_decision": dec_mean,
                        **({"decision_batch_kl": batch_mean} if decision_n else {}),
                        **({"ce_dialog": dialog_mean, "dialog_batches": int(dl_acc[1].item())} if dialog else {}),
+                       **({f"text_rule_{name}_{key}": v for i, name in enumerate(TEXT_RULES) for key, v in
+                           (("positions", int(rule_acc[i, 0].item())),
+                            ("teacher_mass", (rule_acc[i, 1] / rule_acc[i, 0].clamp_min(1)).item()),
+                            ("over_5pct", int(rule_acc[i, 2].item())))} if text_rules else {}),
                        "grad_norm": grad_norm.item(), "learning_rate": lr,
                        "memory(GiB)": torch.cuda.max_memory_allocated() / 2 ** 30, "train_speed(s/it)": speed,
                        "global_step/max_steps": f"{step}/{steps}"}
@@ -445,6 +545,7 @@ def main():
             dcb_sum.zero_()
             dcb_n.zero_()
             dl_acc.zero_()
+            rule_acc.zero_()
             t_log = time.time()
         if step in saves:
             if rank == 0:
