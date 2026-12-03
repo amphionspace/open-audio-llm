@@ -11,6 +11,7 @@ Arabic retention is t34_ar_retention.py, run next to this.
 import collections
 import glob
 import json
+import os
 import sys
 
 from amphion_eval.integrations.open_audio_llm import scoring
@@ -33,7 +34,8 @@ for path in sorted(glob.glob(f"/workspace/data/ae-runs/{NAME}/runs/*/run.json"))
 
 
 def find(lane, needle):
-    hits = [d for l, s, d in runs if l == f"{TAG}-{lane}" and needle in s]
+    # a run still scoring has no summary.json yet: count it as pending
+    hits = [d for l, s, d in runs if l == f"{TAG}-{lane}" and needle in s and os.path.exists(d + "/summary.json")]
     if len(hits) > 1:
         print(f"  note: {len(hits)} runs for {lane} {needle}, taking the last {hits[-1].rsplit('/', 1)[1]}")
     return hits[-1] if hits else None
