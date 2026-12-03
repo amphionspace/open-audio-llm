@@ -6,7 +6,7 @@
 #   TS hotwords | Arabic TS v2, babble (the task 30 suites, configs/ar-templates)   GPUs 6-7: ctx-v2 (oal-ctx-grpo
 #   zh-ctx-mainline-pair-20261127 suite, read by ctx_g12.py)
 # The model may still be on its way into the ae cache when the node starts; the job waits for it (up to 90 min).
-# W&B through the dev-machine forwarder 10.119.18.89:17922 once job_t31_gate_submit.sh has admitted this node.
+# W&B through the dev-machine forwarder 10.119.18.112:17922 once job_t31_gate_submit.sh has admitted this node.
 # usage: job_t32_gate_ar.sh NAME TAG [SUB]   (logs under /workspace/data/ts-overlap-20261119/SUB/gate-TAG/logs, SUB
 # default task32-stage2)
 set -u; umask 000
@@ -21,7 +21,7 @@ for _ in $(seq 120); do [ -f $O/wandb-ready ] && break; sleep 20; done
 for _ in $(seq 90); do bash $AEM fetch $NAME > /dev/null 2>&1 && break; sleep 60; done
 bash $AEM fetch $NAME > /dev/null 2>&1 || { echo "$NAME not cached $(date -u +%FT%TZ)" >> $L/status.txt; exit 3; }
 export PACK=$E/shared/pack-mtp-cap AE_ENV=/workspace/data/ts-overlap-20261119/ar-baseline/ae-ca7d87f-venv NO_REUSE=1
-export WB_PROXY=http://10.119.18.89:17922
+export WB_PROXY=http://10.119.18.112:17922
 st() { echo "$1 $(date -u +%FT%TZ)" >> $L/status.txt; }
 cd $E; st start
 ( TEMPLATES=$E/configs/ar-templates bash scripts/eval_lanes.sh $NAME $T-ar 0 19750 \

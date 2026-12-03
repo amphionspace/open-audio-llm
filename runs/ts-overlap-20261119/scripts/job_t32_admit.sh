@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tasks/32: admit the pods of a launcher-submitted ACP attempt on this dev machine's W&B forwarder 10.119.18.89:17922
+# tasks/32: admit the pods of a launcher-submitted ACP attempt on this dev machine's W&B forwarder 10.119.18.112:17922
 # (-> local proxy 7890), keeping the IPs already admitted. The launcher's job has no wandb-ready wait (its rank 0 starts the
 # W&B recorder at once and fails after tracking.startup_timeout), so this polls `sco acp jobs get-workers` for the pod IPs
 # (the POD_IP column = the node's `hostname -I`, checked on pt-jzi0k9sj) and restarts the forwarder as soon as all pods have one.
@@ -19,6 +19,6 @@ done
   cur=$(pgrep -af "^python3 -I $FWD 17922" | awk '{print $NF}' | head -1); allow=$cur
   for ip in $ips; do echo ",$allow," | grep -q ",$ip," || allow=${allow:+$allow,}$ip; done
   pkill -f "^python3 -I $FWD 17922"; sleep 2
-  setsid nohup python3 -I $FWD 17922 7890 10.119.18.89 $allow >> $LOG 2>&1 < /dev/null 9>&- &
+  setsid nohup python3 -I $FWD 17922 7890 10.119.18.112 $allow >> $LOG 2>&1 < /dev/null 9>&- &
   sleep 5; pgrep -af "^python3 -I $FWD 17922" | grep -q -- "$allow" && echo "admitted $(echo $ips) for $job ($allow) $(date -u +%FT%TZ)"
 ) 9> /dev/shm/fwd17922.lock

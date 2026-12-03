@@ -3,7 +3,7 @@
 # baseline (job_t31_baseline.sh): served by shared/pack-mtp-cap, scored by the pinned amphion-eval ca7d87f (scoring v6,
 # AE_ENV), prediction reuse off. Four lanes on the 8 GPUs, laid out by the baseline's durations (asrfull 80 min, the rest
 # 25-35 min each): asrfull | v12 tsen custts, then scene-asr | esasr tses | the four meeting suites.
-# W&B goes through the dev-machine forwarder 10.119.18.89:17922, which admits this node once its IP is added (wandb-ready,
+# W&B goes through the dev-machine forwarder 10.119.18.112:17922, which admits this node once its IP is added (wandb-ready,
 # raised by job_t31_gate_submit.sh). Language tags are read afterwards from the asrfull and esasr runs (lang_tag_report.py).
 # tasks/32 runs the same gate on its stage-2 models (SUB task32-stage2); there the model may still be on its way into the
 # ae cache when the node starts, so the job waits for it (up to 90 min).
@@ -21,7 +21,7 @@ AEM=/workspace/workspace/mingdong/scratch/acp-dev/ae-models.sh
 for _ in $(seq 90); do bash $AEM fetch $NAME > /dev/null 2>&1 && break; sleep 60; done
 bash $AEM fetch $NAME > /dev/null 2>&1 || { echo "$NAME not cached $(date -u +%FT%TZ)" >> $L/status.txt; exit 3; }
 export PACK=$E/shared/pack-mtp-cap AE_ENV=/workspace/data/ts-overlap-20261119/ar-baseline/ae-ca7d87f-venv NO_REUSE=1
-export WB_PROXY=http://10.119.18.89:17922
+export WB_PROXY=http://10.119.18.112:17922
 st() { echo "$1 $(date -u +%FT%TZ)" >> $L/status.txt; }
 cd $E; st start
 ( TEMPLATES=$G bash scripts/eval_lanes.sh $NAME $T-asrfull 0 19700 "eval-v18avg3-ckpt400-asrfull/asrfull" > $L/eval-asrfull.log 2>&1
