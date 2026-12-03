@@ -11,10 +11,13 @@
 #   r5: the fifth round's CE streams and replay stream (Arabic transcription x2, wenetspeech_clean final v6;
 #       make_t32_r5_configs.py)
 #   r6: the sixth round's CE streams (English plain-ASR rows x2, make_t32_r6_configs.py; the replay stream is round 5's)
+#   t34pt: tasks/34 (stage 3, Portuguese) CE and replay streams (make_t34_pt_configs.py), reports in task34-stage3-pt/preflight
 set -u
 MODE=${1:-ctxkl}
 E=/workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119
-O=/workspace/data/ts-overlap-20261119/task32-stage2/preflight; mkdir -p $O
+O=/workspace/data/ts-overlap-20261119/task32-stage2/preflight
+[ "$MODE" = t34pt ] && O=/workspace/data/ts-overlap-20261119/task34-stage3-pt/preflight
+mkdir -p $O
 export PYTHONPATH=$E/shared/code-v5/src:$E/shared/code-v5/audio-data-contract-src AUDIO_DATA_ROOTS_FILE=/workspace/data/registry/roots.json
 export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
 PY=/workspace/workspace/mingdong/miniconda3/envs/oal-train/bin/python
@@ -31,6 +34,7 @@ case $MODE in
   r5) run t32-ce-r5 $E/configs/t32-ce-data-r5.yaml 1; run t32-ce-noctx-r5 $E/configs/t32-ce-data-noctx-r5.yaml 1
       run t32-replay-r5 $E/configs/t32-replay-data-r5.yaml 1 ;;
   r6) run t32-ce-r6 $E/configs/t32-ce-data-r6.yaml 1; run t32-ce-noctx-r6 $E/configs/t32-ce-data-noctx-r6.yaml 1 ;;
+  t34pt) run t34-ce-pt $E/configs/t34-ce-data-pt.yaml 1; run t34-replay-pt $E/configs/t34-replay-data-pt.yaml 1 ;;
   formal) run t32-stage2 $E/configs/train-data-t32-stage2.yaml 6 ;;
   *) echo "unknown mode $MODE"; exit 2 ;;
 esac
