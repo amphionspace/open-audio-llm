@@ -1,0 +1,119 @@
+# tasks/34 round 2 (README "第二轮"): train-t34-stage3-pt.yaml with CE stream t34r2-ce-data-pt.yaml, steps 19045 (one CE epoch),
+# checkpoint_root checkpoints-r2, attempts dir attempts-r2 and its W&B name. Written by scripts/make_t34r2_configs.py.
+version: 1
+cluster:
+  kind: acp
+  sco_home: /workspace/workspace/mingdong/.local-tools/sco
+  credentials: /workspace/workspace/mingdong/repo/open-audio-llm/third_party/amphionkeys/sensecore.env
+  workspace: workspace-whai
+  aec2: cluster-whai
+  image: registry.cn-sh-01.sensecore.cn/ccr-wh/amphion-base:amphion-base-20260923072955
+  worker_spec: N3lS.Ii.I60.94c944g
+  nodes: 1
+  priority: NORMAL
+  quota_type: reserved
+  wait: true
+  mounts:
+  - 01a0c847-3d8d-7b42-8c75-50cbd189bb56:/workspace
+  environment:
+    NCCL_IB_TIMEOUT: 22
+    NCCL_IB_RETRY_CNT: 13
+    NCCL_IB_AR_THRESHOLD: 0
+runtime:
+  python: /workspace/workspace/mingdong/miniconda3/envs/oal-train/bin/python
+  cwd: /workspace/workspace/mingdong/repo/oal-clean-teacher
+  pythonpath:
+  - /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/shared/code-v5/src
+  - /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/shared/code-v5/audio-data-contract-src
+  - /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/scripts
+  gpus: [0, 1, 2, 3, 4, 5, 6, 7]
+  threads: {omp: 2, openblas: 1}
+  environment:
+    TOKENIZERS_PARALLELISM: false
+    HF_HUB_OFFLINE: '1'
+    PYTHONUNBUFFERED: '1'
+    PYTORCH_ALLOC_CONF: expandable_segments:True
+    # Dev-machine forwarder of task 31 (-> local proxy 7890); node 0's IP must be admitted before W&B starts.
+    WANDB_HTTP_PROXY: http://10.119.18.112:17922
+    WANDB_HTTPS_PROXY: http://10.119.18.112:17922
+    # Emilia2 m4a is decoded through the ffmpeg on PATH (the static build verified on ACP).
+    PATH: /workspace/workspace/mingdong/.local-tools/ffmpeg-7.0.2-static/bin:/workspace/workspace/mingdong/miniconda3/envs/oal-train/bin:/usr/local/nvidia/bin:/usr/local/cuda/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+  # 8 processes per node; ACP fills nodes / node_rank / master_addr (cluster.run).
+  distributed: {processes: 8, port: 29865}
+task:
+  kind: train
+  module: ctx_kl_train
+  accepts_config: true
+  arguments:
+    --output_dir: {path: '{attempt}/artifacts/training'}
+parameters:
+  # tasks/32 round-6 no-ctx checkpoint-18947 (the Arabic delivery candidate), a full model dir; the teacher is a second frozen load.
+  init_model: /workspace/data/ts-overlap-20261119/task32-stage2/checkpoints-noctx-r6/checkpoint-18947
+  # same dir: export() links <export_base>/mtp and copies its untrained tensors (README "待定" 2).
+  export_base: /workspace/data/ts-overlap-20261119/task32-stage2/checkpoints-noctx-r6/checkpoint-18947
+  ce_data: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/t34r2-ce-data-pt.yaml
+  replay_data: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/t34-replay-data-pt.yaml
+  # 8 ranks x grad_accum 2 = 16 CE samples per step; one epoch of the CE stream (226,384 = the third round's 181,104
+  # + 45,280 plain ASR), so the Arabic, ctx and allspk quotas stay those of the third round.
+  steps: 19045
+  kl_teacher_text_rules: true
+  dialog_ce:
+    tse_runtime: /workspace/data/ts-overlap-20261119/task31-stage1/runtime
+    pools: train_final4
+    every: 2
+    weight: 1.0
+    seed: 20261201
+    workers: 2
+  grad_accum: 2
+  kl_weight: 1.0
+  ce_text_only: false
+  decision_kl_weight: 0.0
+  decision_batch: 0
+  lr: 3.55e-06
+  min_lr: 1.0e-06
+  warmup_ratio: 0.1
+  weight_decay: 0.0
+  max_grad_norm: 1.0
+  frozen_prefixes:
+  - thinker.model.embed_tokens
+  # the whole audio tower (incl. sep_token) stays stage 1's: stage 1 owns the encoder (overlap gains, trained with streams
+  # stage 2 does not replay); es116 froze it too (audio updates raised English TS FA 954 -> 1,111). klreal froze only the
+  # conv front end. tasks/32 README "方法".
+  - thinker.audio_tower
+  # 0.25 is the pre-registered early check (tasks/32 README "完成条件"): 26x klreal's CE samples, untested dose.
+  save_fractions: [0.25, 0.5, 1.0]
+  checkpoint_root: /workspace/data/ts-overlap-20261119/task34-stage3-pt/checkpoints-r2
+  seed: 20261129
+  ce_workers: 2
+  replay_workers: 6
+  log_every: 10
+preflight:
+- kind: prepare
+  module: open_audio_llm.data.catalog_cache
+  arguments:
+    --data_config: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/t34r2-ce-data-pt.yaml
+    --batch-size: 1
+    --world-size: 8
+    --preflight-report: {path: '{attempt}/artifacts/data-preflight-ce.json'}
+- kind: prepare
+  module: open_audio_llm.data.catalog_cache
+  arguments:
+    --data_config: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/t34-replay-data-pt.yaml
+    --batch-size: 1
+    --world-size: 8
+    --preflight-report: {path: '{attempt}/artifacts/data-preflight-replay.json'}
+recording:
+  attempts_dir: {path: ../tasks/34-stage3-llm-portuguese/attempts-r2}
+tracking:
+  pythonpath:
+  - /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/shared/code-v5/src
+  enabled: true
+  python: /workspace/workspace/mingdong/miniconda3/envs/oal-train/bin/python
+  credentials_file: /workspace/workspace/mingdong/.config/open-audio-llm/wandb-cluster.sh
+  entity: 1016097967-amphion
+  project: open-audio-llm
+  name: AmphionASR-ts-overlap-t34r2-pt-from-t32noctxr6-ar33-pt60-zhenesabsce-kltextrules-19045steps-8gpux2acc-codev5
+  interval: 5
+  # the pods are admitted on the W&B forwarder by scripts/job_t32_admit.sh after they start (README "待定" 7)
+  startup_timeout: 600
+  finish_timeout: 300
