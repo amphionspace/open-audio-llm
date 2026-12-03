@@ -1,579 +1,576 @@
 <title>AmphionASR 打榜报告</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <style>
-/* Layout: status report in one ~860px column. Page one is the answer (status rows + decisions); numbered sections below hold the evidence, each = one-line takeaway + one figure or table. Ours = blue, open single models = dark warm gray, APIs/ensembles = light warm gray; amber marks a gap or regression. */
+/* VOICE work: a status report for project members, read like a newspaper graphics desk
+   IDEA the leaderboard itself: models as dots on one ruler, ours ringed in the highlighter yellow
+   PICTURE the open-model ranking ruler (9-set WER) on the first screen, the decision panel beside it
+   COLOUR white ground, ink #101418, slate for everyone else, one yellow #ffd84a slab on the key figure; night #101418
+   TYPE system sans (Inter / PingFang / YaHei), 700 for titles and figures; no web fonts (readers in China)
+   LAYOUT laptop: finding + figure row across, ruler 2/3 with status and decisions 1/3; phone: title, figures, ruler, decisions */
 :root {
-  --page: #ffffff;
-  --ink: #1b1b1b;
-  --ink2: #4d4a46;
-  --muted: #857f77;
-  --head: #17406d;
-  --panel: #f3efe8;
-  --card: #faf8f4;
-  --line: #e2ddd4;
-  --grid: #e3ded5;
-  --axis: #b9b1a5;
-  --ours: #2a78d6;
-  --ours-soft: #e2edfb;
-  --on-ours: #ffffff;
-  --gap: #9a5410;
-  --gap-soft: #fbeedc;
-  --peer: #857c71;
-  --other: #c2baae;
-  --font: "Aptos", "Segoe UI", system-ui, -apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  --bg: #ffffff; --soft: #f4f6f8; --ink: #101418; --ink2: #3b4652; --muted: #5f6b78; --line: #e3e7eb;
+  --slate: #8a96a3; --slate2: #c9d0d7; --hl: #ffd84a; --on-hl: #101418; --bad: #c2410c; --bad-soft: #fdeee6;
+  --nav: rgba(255, 255, 255, .86); color-scheme: light;
+  --font: "Inter", "SF Pro Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --page: #141312; --ink: #efece7; --ink2: #c9c4bc; --muted: #938d84; --head: #9cc2ef;
-    --panel: #1f1d1a; --card: #272420; --line: #36322c; --grid: #34312b; --axis: #5a554d;
-    --ours: #3987e5; --ours-soft: #1b2d45; --on-ours: #ffffff; --gap: #f0b070; --gap-soft: #3b2a18;
-    --peer: #a69d91; --other: #625b52; color-scheme: dark;
+    --bg: #101418; --soft: #171d23; --ink: #eef1f4; --ink2: #c5ccd3; --muted: #94a0ac; --line: #27303a;
+    --slate: #7d8996; --slate2: #46515c; --bad: #ff9466; --bad-soft: #3a2116; --nav: rgba(16, 20, 24, .86); color-scheme: dark;
   }
 }
 :root[data-theme="dark"] {
-  --page: #141312; --ink: #efece7; --ink2: #c9c4bc; --muted: #938d84; --head: #9cc2ef;
-  --panel: #1f1d1a; --card: #272420; --line: #36322c; --grid: #34312b; --axis: #5a554d;
-  --ours: #3987e5; --ours-soft: #1b2d45; --on-ours: #ffffff; --gap: #f0b070; --gap-soft: #3b2a18;
-  --peer: #a69d91; --other: #625b52; color-scheme: dark;
+  --bg: #101418; --soft: #171d23; --ink: #eef1f4; --ink2: #c5ccd3; --muted: #94a0ac; --line: #27303a;
+  --slate: #7d8996; --slate2: #46515c; --bad: #ff9466; --bad-soft: #3a2116; --nav: rgba(16, 20, 24, .86); color-scheme: dark;
 }
-* { box-sizing: border-box; }
-body { background: var(--page); color: var(--ink); font-family: var(--font); font-size: 16px; line-height: 1.8; }
-.doc { max-width: 860px; margin: 0 auto; padding-block: 56px 72px; padding-left: max(18px, env(safe-area-inset-left, 0px)); padding-right: max(18px, env(safe-area-inset-right, 0px)); display: grid; gap: 52px; }
-.sec { display: grid; gap: 18px; min-width: 0; }
-h1 { font-size: clamp(30px, 5vw, 40px); font-weight: 400; line-height: 1.25; margin: 0; letter-spacing: -0.01em; text-wrap: balance; }
-.date { font-style: italic; color: var(--muted); font-size: 14.5px; }
-h2 { color: var(--head); font-size: 24px; font-weight: 400; line-height: 1.4; margin: 0; text-wrap: balance; }
-h3 { color: var(--head); font-size: 18px; font-weight: 400; margin: 4px 0 0; }
-p { margin: 0; max-width: 42em; }
-.lead { font-size: 17.5px; line-height: 1.75; color: var(--ink); max-width: 40em; }
-.hero { display: grid; gap: 14px; }
-.hero .lead { font-size: 19px; }
-.hero .lead b { font-weight: 600; }
-ul.plain { margin: 0; padding-left: 1.2em; display: grid; gap: 6px; max-width: 42em; }
-strong, b { font-weight: 600; }
-.label { font-size: 12px; letter-spacing: 0.1em; color: var(--muted); font-weight: 600; }
+@media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+* { box-sizing: border-box; min-width: 0; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.7 var(--font); overflow-x: clip; -webkit-font-smoothing: antialiased; }
+a { color: inherit; }
+p { margin: 0; }
+b, strong { font-weight: 650; }
+.band { padding-block: clamp(44px, 6vw, 88px); padding-left: max(5vw, 16px, env(safe-area-inset-left, 0px)); padding-right: max(5vw, 16px, env(safe-area-inset-right, 0px)); }
+.band.alt { background: var(--soft); }
+.wrap { max-width: 1160px; margin: 0 auto; display: grid; gap: 28px; }
+section { scroll-margin-top: 64px; }
+h1 { font-size: clamp(32px, 4.6vw, 50px); font-weight: 700; line-height: 1.15; letter-spacing: -.02em; margin: 0; max-width: 18em; text-wrap: balance; }
+h2 { font-size: clamp(25px, 3vw, 34px); font-weight: 700; line-height: 1.25; letter-spacing: -.015em; margin: 0; text-wrap: balance; }
+h3 { font-size: 17px; font-weight: 650; line-height: 1.4; margin: 0; }
+.kicker { font-size: 14px; color: var(--muted); }
+.lead { font-size: 18px; line-height: 1.75; color: var(--ink2); max-width: 44em; }
+.note { font-size: 13.5px; color: var(--muted); line-height: 1.65; }
+.sec-head { display: grid; gap: 10px; max-width: 760px; }
 
-/* Page one */
-.answer { border: 1px solid var(--line); border-radius: 14px; padding: 6px 22px 20px; display: grid; gap: 0; }
-.v-row { display: grid; grid-template-columns: minmax(0, 15em) 7.5em minmax(0, 1fr); gap: 4px 18px; padding: 16px 0; border-top: 1px solid var(--line); align-items: start; }
-.label + .v-row { border-top: 0; }
-.v-goal { display: grid; gap: 2px; }
-.v-goal b { font-size: 16px; line-height: 1.5; }
-.v-goal small { color: var(--muted); font-size: 13px; line-height: 1.5; font-variant-numeric: tabular-nums; }
-.v-reason { font-size: 14.5px; color: var(--ink2); line-height: 1.7; }
-.pill { justify-self: start; font-size: 13px; font-weight: 600; line-height: 1.5; padding: 2px 11px; border-radius: 999px; white-space: nowrap; margin-top: 1px; }
-.pill.go { background: var(--ours-soft); color: var(--ours); }
-.pill.ahead { background: var(--ours); color: var(--on-ours); }
-.pill.gap { background: var(--gap-soft); color: var(--gap); }
-.answer .label { padding: 20px 0 8px; }
-.answer > .label:first-child { padding-top: 16px; }
+/* Nav */
+.nav { position: sticky; top: 0; z-index: 10; background: var(--nav); backdrop-filter: saturate(1.6) blur(14px); -webkit-backdrop-filter: saturate(1.6) blur(14px); border-bottom: 1px solid var(--line); padding-top: env(safe-area-inset-top, 0px); padding-left: max(5vw, 16px, env(safe-area-inset-left, 0px)); padding-right: max(5vw, 16px, env(safe-area-inset-right, 0px)); }
+.nav-in { max-width: 1160px; margin: 0 auto; display: flex; align-items: center; gap: 24px; height: 52px; }
+.brand { font-weight: 700; font-size: 15px; text-decoration: none; white-space: nowrap; }
+.links { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; margin-left: auto; }
+.links::-webkit-scrollbar { display: none; }
+.links a { font-size: 14px; color: var(--muted); text-decoration: none; padding: 6px 12px; border-radius: 999px; white-space: nowrap; transition: color .2s, background .2s; }
+.links a:hover { color: var(--ink); background: var(--soft); }
+.links a.on { color: var(--bg); background: var(--ink); }
 
-.tracks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-.track { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; display: grid; gap: 4px; align-content: start; }
-.track .k { font-size: 12px; letter-spacing: 0.08em; font-weight: 700; color: var(--ours); }
-.track.c .k { color: var(--muted); }
-.track .t { font-size: 15.5px; font-weight: 600; line-height: 1.5; }
-.track .d { font-size: 14px; color: var(--ink2); line-height: 1.65; }
-.track .m { font-size: 12.5px; color: var(--muted); margin-top: 4px; font-variant-numeric: tabular-nums; }
+/* Hero */
+.figs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.fi { padding: 14px 18px; border-left: 1px solid var(--line); display: grid; gap: 2px; align-content: start; }
+.fi.key { background: var(--hl); color: var(--on-hl); border-left: 0; border-radius: 14px; }
+.fi .n { font-size: clamp(32px, 4vw, 44px); font-weight: 700; line-height: 1.15; letter-spacing: -.02em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.fi .l { font-size: 14.5px; font-weight: 600; }
+.fi .s { font-size: 13px; color: var(--muted); line-height: 1.5; }
+.fi.key .s { color: rgba(16, 20, 24, .72); }
+.hero-grid { display: grid; grid-template-columns: minmax(0, 1.85fr) minmax(0, 1fr); gap: 20px; align-items: stretch; }
+.panel { background: var(--bg); border: 1px solid var(--line); border-radius: 18px; padding: clamp(16px, 2.2vw, 26px); display: grid; gap: 14px; align-content: start; }
+.alt .panel { border-color: transparent; box-shadow: 0 1px 2px rgba(16, 20, 24, .06); }
+.p-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 16px; }
+.p-title { font-size: 16px; font-weight: 650; }
+.side { display: grid; gap: 20px; align-content: start; }
+.status { display: grid; gap: 14px; }
+.st { display: grid; gap: 4px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+.st:last-child { border-bottom: 0; padding-bottom: 0; }
+.st-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.st-top b { font-size: 15.5px; }
+.st p { font-size: 14px; color: var(--ink2); line-height: 1.65; }
+.badge { font-size: 13px; font-weight: 650; padding: 2px 10px; border-radius: 999px; background: var(--ink); color: var(--bg); white-space: nowrap; }
+.badge.hl { background: var(--hl); color: var(--on-hl); }
+.ask { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; counter-reset: ask; }
+.ask li { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 10px; font-size: 14px; line-height: 1.65; color: var(--ink2); }
+.ask li::before { counter-increment: ask; content: counter(ask); width: 26px; height: 26px; border-radius: 50%; background: var(--ink); color: var(--bg); font-size: 13px; font-weight: 700; display: grid; place-items: center; }
+.ask li b { color: var(--ink); display: block; font-size: 15px; }
 
-.decide { display: grid; gap: 8px; }
-.decide ol { margin: 0; padding-left: 1.4em; display: grid; gap: 4px; font-size: 15px; }
+/* Ruler (dot plot) */
+.dp { display: grid; }
+.dp-row { display: grid; grid-template-columns: minmax(0, 14.5em) minmax(0, 1fr) 4.4em; gap: 0 14px; align-items: stretch; min-height: 40px; border-radius: 10px; padding-inline: 6px; transition: background .2s; outline: none; }
+.dp-row:hover, .dp-row:focus-visible { background: var(--soft); }
+.dp-name { display: flex; align-items: center; gap: 8px; font-size: 14.5px; color: var(--ink2); }
+.dp-rank { font-size: 13px; color: var(--muted); min-width: 2.6em; font-variant-numeric: tabular-nums; }
+.dp-name em { font-style: normal; font-size: 13px; color: var(--muted); }
+.dp-track { position: relative; background: repeating-linear-gradient(to right, var(--line) 0 1px, transparent 1px calc(100% / 6)); }
+.dp-track::after { content: ""; position: absolute; right: 0; top: 0; bottom: 0; border-right: 1px solid var(--line); }
+.dp-track::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 1px dashed var(--line); }
+.dot { position: absolute; top: 50%; left: var(--x); width: 12px; height: 12px; border-radius: 50%; background: var(--slate); transform: translate(-50%, -50%); z-index: 1; }
+.dot.ens { background: var(--bg); border: 2px solid var(--slate); }
+.dot.ours { width: 16px; height: 16px; background: var(--ink); box-shadow: 0 0 0 4px var(--hl); }
+.dp-val { display: flex; align-items: center; justify-content: flex-end; font-size: 14.5px; color: var(--ink2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dp-row.ours .dp-name, .dp-row.ours .dp-val { color: var(--ink); font-weight: 700; }
+.dp-axis { min-height: 28px; }
+.dp-axis:hover { background: none; }
+.dp-axis .dp-track { background: none; }
+.dp-axis .dp-track::before, .dp-axis .dp-track::after { display: none; }
+.tick { position: absolute; top: 4px; transform: translateX(-50%); font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13.5px; color: var(--ink2); }
+.legend span { display: inline-flex; align-items: center; gap: 7px; }
+.sw { width: 11px; height: 11px; border-radius: 50%; background: var(--slate); display: inline-block; }
+.sw.ours { background: var(--ink); box-shadow: 0 0 0 3px var(--hl); }
+.sw.ens { background: var(--bg); border: 2px solid var(--slate); }
+.sw.sq { border-radius: 3px; }
+.sw.c2 { background: var(--slate2); }
+.sw.bad { background: var(--bad); }
 
-/* Evidence */
-.panel { background: var(--panel); border-radius: 12px; padding: 22px 22px 16px; display: grid; gap: 14px; min-width: 0; }
-.panel-title { font-weight: 700; font-size: 16.5px; line-height: 1.4; text-align: center; margin: 0; }
-.panel-sub { font-size: 13px; color: var(--muted); text-align: center; margin: -10px auto 0; max-width: 56ch; line-height: 1.6; }
-.fig-cap { font-size: 13px; color: var(--muted); line-height: 1.65; max-width: none; }
+/* Bars */
+.seg { display: inline-flex; background: var(--soft); border-radius: 999px; padding: 3px; gap: 2px; }
+.seg button { font: inherit; font-size: 13.5px; border: 0; background: transparent; color: var(--ink2); padding: 5px 14px; border-radius: 999px; cursor: pointer; transition: background .25s, color .25s; min-height: 34px; }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+.seg button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.hb-row { display: grid; grid-template-columns: minmax(0, 14em) minmax(0, 1fr) 4.2em; gap: 0 14px; align-items: center; min-height: 36px; border-radius: 10px; padding-inline: 6px; transition: background .2s; outline: none; }
+.hb-row:hover, .hb-row:focus-visible { background: var(--soft); }
+.hb-name { font-size: 14px; color: var(--ink2); line-height: 1.35; }
+.hb-track { position: relative; height: 14px; }
+.bar { position: absolute; top: 0; height: 100%; border-radius: 0 4px 4px 0; background: var(--slate2); width: var(--w); transition: width .7s cubic-bezier(.2, .8, .2, 1); }
+.bar.ours { background: var(--ink); }
+.bar.peer { background: var(--slate); }
+.bar.bad { background: var(--bad); }
+.bar.neg { right: 50%; border-radius: 4px 0 0 4px; background: var(--ink); }
+.bar.pos { left: 50%; background: var(--bad); }
+.hb-val { text-align: right; font-size: 14px; color: var(--ink2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.hb-row.ours .hb-name, .hb-row.ours .hb-val { color: var(--ink); font-weight: 700; }
+.dv .hb-track { height: 16px; }
+.dv .hb-track::before { content: ""; position: absolute; left: 50%; top: -10px; bottom: -10px; border-left: 1px solid var(--slate); }
+.dv .hb-row.sum { border-top: 1px solid var(--line); border-radius: 0; margin-top: 4px; padding-top: 4px; }
+.dv-axis { display: grid; grid-template-columns: minmax(0, 14em) minmax(0, 1fr) 4.2em; gap: 0 14px; padding-inline: 6px; font-size: 13px; color: var(--muted); }
+.dv-axis > span:nth-child(2) { display: flex; justify-content: space-between; }
+@media (prefers-reduced-motion: reduce) { .bar, .mline i { transition: none; } }
 
-.cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
-.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 10px 12px; text-align: center; display: grid; gap: 2px; align-content: start; }
-.card .lbl { font-size: 12px; color: var(--muted); line-height: 1.45; }
-.card .num { font-size: 28px; font-weight: 700; color: var(--ours); line-height: 1.3; font-variant-numeric: tabular-nums; }
-.card .num.gap { color: var(--gap); }
-.card .sub { font-size: 12px; color: var(--muted); line-height: 1.45; }
+/* Two-up layouts */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: stretch; }
+@media (min-width: 961px) { .split > .side { position: sticky; top: 72px; align-self: start; } }
+.points { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 28px; }
+.pt { display: grid; gap: 6px; padding-top: 14px; border-top: 2px solid var(--ink); }
+.pt.warn { border-top-color: var(--bad); }
+.pt p { font-size: 15px; color: var(--ink2); line-height: 1.7; }
+.three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px 28px; }
 
-.chart-box { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 14px 8px; display: grid; gap: 6px; min-width: 0; }
-.chart-head { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: baseline; justify-content: space-between; }
-.chart-title { font-weight: 700; font-size: 14px; }
-.chart-note { font-size: 12px; color: var(--muted); }
-.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12.5px; color: var(--ink2); }
-.legend span { display: inline-flex; align-items: center; gap: 6px; }
-.legend i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
-.legend i.ours { background: var(--ours); } .legend i.peer { background: var(--peer); } .legend i.other { background: var(--other); }
-.legend i.dot { border-radius: 50%; width: 11px; height: 11px; }
-.plot { width: 100%; min-width: 0; }
-.plot svg { display: block; overflow: visible; }
+/* Tables */
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 14.5px; }
+th { font-size: 13px; font-weight: 600; color: var(--muted); text-align: right; padding: 8px 10px; border-bottom: 1px solid var(--ink); vertical-align: bottom; line-height: 1.4; }
+td { text-align: right; padding: 10px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; color: var(--ink2); white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+td:first-child { color: var(--ink); white-space: normal; }
+tr.ours td { background: var(--soft); color: var(--ink); font-weight: 650; }
+td.best { color: var(--ink); font-weight: 700; }
+td.worse { color: var(--bad); font-weight: 650; }
+tr:last-child td { border-bottom: 0; }
+.chip { display: inline-block; font-size: 13px; font-weight: 600; padding: 1px 9px; border-radius: 999px; background: var(--soft); color: var(--ink); }
+.chip.bad { background: var(--bad-soft); color: var(--bad); }
+.chip.mid { color: var(--muted); }
+details { font-size: 14px; }
+summary { cursor: pointer; color: var(--muted); font-size: 14px; padding: 4px 0; }
+summary:hover { color: var(--ink); }
+details table { margin-top: 10px; font-size: 13.5px; }
 
-svg .grid { stroke: var(--grid); stroke-width: 1; }
-svg .axis { stroke: var(--axis); stroke-width: 1; }
-svg .tick { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
-svg .rowlabel { fill: var(--ink2); font-size: 12.5px; }
-svg .rowlabel.strong, svg .val.strong { fill: var(--ink); font-weight: 700; }
-svg .val { fill: var(--ink2); font-size: 12px; font-variant-numeric: tabular-nums; }
-svg .bar.ours, svg .dot.ours { fill: var(--ours); }
-svg .bar.peer, svg .dot.peer { fill: var(--peer); }
-svg .bar.other, svg .dot.other { fill: var(--other); }
-svg .ring { stroke: var(--card); stroke-width: 2; }
-svg .hit { fill: transparent; cursor: default; outline: none; }
-svg .hit:focus-visible { stroke: var(--ours); stroke-width: 1.5; }
-svg .note { fill: var(--muted); font-size: 11.5px; }
+/* Timeline */
+.tl { list-style: none; margin: 0; padding: 0; display: grid; }
+.tl li { display: grid; grid-template-columns: 7.2em 18px minmax(0, 1fr) auto; gap: 0 14px; align-items: start; }
+.tl .d { font-size: 14px; font-weight: 650; padding-top: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tl .rail { position: relative; align-self: stretch; }
+.tl .rail::before { content: ""; position: absolute; left: 8px; top: 0; bottom: 0; border-left: 2px solid var(--line); }
+.tl li:first-child .rail::before { top: 22px; }
+.tl li:last-child .rail::before { bottom: calc(100% - 22px); }
+.tl .rail::after { content: ""; position: absolute; left: 3px; top: 17px; width: 12px; height: 12px; border-radius: 50%; background: var(--bg); border: 2px solid var(--slate); }
+.tl li.ours .rail::after { background: var(--ink); border-color: var(--ink); box-shadow: 0 0 0 4px var(--hl); }
+.tl li.gate .rail::after { width: 10px; height: 10px; left: 4px; background: var(--slate); border-color: var(--slate); border-radius: 2px; transform: rotate(45deg); }
+.tl .t { padding-block: 12px; border-bottom: 1px solid var(--line); display: grid; gap: 2px; }
+.tl li:last-child .t { border-bottom: 0; }
+.tl .t b { font-size: 15.5px; }
+.tl .t span { font-size: 14px; color: var(--ink2); }
+.tl .v { padding-block: 12px; text-align: right; display: grid; gap: 2px; justify-items: end; }
+.tl .v .n { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.3; }
+.tl .v .n.muted { color: var(--muted); }
+.tl li.ours .v .n { background: var(--hl); color: var(--on-hl); padding: 0 8px; border-radius: 6px; }
+.tl .v small { font-size: 13px; color: var(--muted); white-space: nowrap; }
 
-.seg { display: inline-flex; background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 3px; gap: 2px; justify-self: center; }
-.seg button { font: inherit; font-size: 13px; border: 0; background: transparent; color: var(--ink2); padding: 4px 16px; border-radius: 999px; cursor: pointer; }
-.seg button[aria-pressed="true"] { background: var(--ours); color: var(--on-ours); }
-.seg button:focus-visible { outline: 2px solid var(--ours); outline-offset: 2px; }
-
-details.data { font-size: 13px; }
-details.data summary { cursor: pointer; color: var(--muted); }
-.tbl-wrap { overflow-x: auto; }
-table.raw { border-collapse: collapse; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
-details table.raw { margin-top: 8px; font-size: 12.5px; }
-table.raw th { font-size: 11.5px; letter-spacing: 0.04em; color: var(--muted); font-weight: 600; text-align: right; padding: 7px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
-table.raw td { text-align: right; padding: 8px; border-bottom: 1px solid var(--line); white-space: nowrap; color: var(--ink2); }
-table.raw th:first-child, table.raw td:first-child { text-align: left; }
-table.raw td:first-child { color: var(--ink); white-space: normal; min-width: 7em; }
-table.raw tr.ours td { color: var(--ink); font-weight: 600; }
-table.raw td.best { background: var(--ours-soft); color: var(--ours); font-weight: 700; }
-table.raw td.worse { color: var(--gap); font-weight: 600; }
-table.raw tr:last-child td { border-bottom: 0; }
-table.gap-table th { text-align: left; }
-table.gap-table td { white-space: normal; text-align: left; vertical-align: top; line-height: 1.6; min-width: 9em; }
-table.gap-table td:first-child { min-width: 6.5em; font-weight: 600; }
-table.gap-table td:last-child { color: var(--ink); }
-
+/* Target-speaker schematic */
 .schema { display: grid; gap: 10px; }
 .lane { display: grid; grid-template-columns: 6.5em minmax(0, 1fr); gap: 12px; align-items: center; }
-.lane .tag { font-size: 12.5px; color: var(--ink2); text-align: right; }
-.lane svg { width: 100%; height: 38px; display: block; }
-.wave-ours { fill: var(--ours); } .wave-other { fill: var(--other); }
-.outcomes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.outcome { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; font-size: 14px; display: grid; gap: 2px; }
-.outcome .who { font-size: 12px; color: var(--muted); }
-.outcome mark { background: var(--ours-soft); color: var(--ours); font-weight: 600; border-radius: 3px; padding: 0 3px; }
+.lane .tag { font-size: 13.5px; color: var(--ink2); text-align: right; }
+.lane svg { width: 100%; height: 40px; display: block; }
+.w-ours { fill: var(--ink); } .w-other { fill: var(--slate2); }
+.outcomes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.outcome { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; font-size: 14.5px; display: grid; gap: 4px; }
+.outcome .who { font-size: 13px; color: var(--muted); }
+.outcome mark { background: var(--hl); color: var(--on-hl); font-weight: 600; border-radius: 4px; padding: 0 4px; }
 .outcome s { color: var(--muted); }
+.mt { display: grid; gap: 6px; }
+.mt-row { display: grid; grid-template-columns: minmax(0, 10em) minmax(0, 1fr); gap: 0 14px; align-items: center; padding: 8px 6px; border-radius: 10px; border-bottom: 1px solid var(--line); }
+.mt-row:last-child { border-bottom: 0; }
+.mt-name { font-size: 14px; color: var(--ink); line-height: 1.4; }
+.mt-name small { display: block; color: var(--muted); font-size: 13px; }
+.mt-bars { display: grid; gap: 4px; }
+.mline { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink2); font-variant-numeric: tabular-nums; }
+.mline i { display: block; height: 9px; border-radius: 0 3px 3px 0; background: var(--slate2); width: var(--w); transition: width .7s cubic-bezier(.2, .8, .2, 1); }
+.mline.ours i { background: var(--ink); }
+.mline.ours { color: var(--ink); font-weight: 700; }
+.mline.peer i { background: var(--slate); }
 
-.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px; }
-.two ul { font-size: 14.5px; }
-
-footer { border-top: 1px solid var(--line); padding-top: 16px; font-size: 12.5px; color: var(--muted); display: grid; gap: 8px; line-height: 1.7; }
+footer { border-top: 1px solid var(--line); }
+footer .wrap { gap: 10px; font-size: 13.5px; color: var(--muted); line-height: 1.75; }
 footer a { color: var(--ink2); }
-#tip { position: fixed; z-index: 20; pointer-events: none; background: var(--ink); color: var(--page); font-size: 12.5px; line-height: 1.5; padding: 7px 10px; border-radius: 6px; max-width: 280px; box-shadow: 0 4px 14px rgba(0,0,0,.18); }
+#tip { position: fixed; z-index: 30; pointer-events: none; background: var(--ink); color: var(--bg); font-size: 13px; line-height: 1.55; padding: 8px 11px; border-radius: 9px; max-width: 290px; opacity: 0; transition: opacity .15s; }
+#tip.show { opacity: 1; }
 #tip b { font-weight: 700; }
-@media (max-width: 720px) {
-  .tracks, .two { grid-template-columns: minmax(0, 1fr); }
-  .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .outcomes { grid-template-columns: minmax(0, 1fr); }
-  .v-row { grid-template-columns: minmax(0, 1fr) auto; }
-  .v-reason { grid-column: 1 / -1; }
+
+@media (max-width: 960px) {
+  .hero-grid, .split { grid-template-columns: minmax(0, 1fr); }
+  .figs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-@media (max-width: 560px) {
-  .doc { gap: 44px; padding-top: 36px; }
-  .hero .lead { font-size: 17.5px; }
-  .answer { padding: 4px 14px 16px; }
-  .panel { padding: 16px 12px 12px; }
+@media (max-width: 720px) {
+  .three, .points { grid-template-columns: minmax(0, 1fr); }
+  .outcomes { grid-template-columns: minmax(0, 1fr); }
+  .brand { display: none; }
+  .links { margin-left: 0; }
+}
+@media (max-width: 600px) {
+  .dp-row { grid-template-columns: minmax(0, 1fr) 4em; grid-template-areas: "name name" "track val"; min-height: 0; padding-block: 6px; }
+  .dp-name { grid-area: name; }
+  .dp-track { grid-area: track; height: 22px; }
+  .dp-val { grid-area: val; }
+  .dp-axis { grid-template-areas: "track val"; padding-block: 0; }
+  .dp-axis .dp-name { display: none; }
+  .tick.minor { display: none; }
+  .hb-row, .dv-axis { grid-template-columns: minmax(0, 1fr) 3.6em; grid-template-areas: "name name" "track val"; padding-block: 6px; }
+  .hb-name { grid-area: name; } .hb-track { grid-area: track; } .hb-val { grid-area: val; }
+  .dv-axis > span:first-child { display: none; }
+  .dv-axis > span:nth-child(2) { grid-area: track; }
+  .mt-row { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .tl li { grid-template-columns: 18px minmax(0, 1fr) auto; }
+  .tl .d { grid-column: 2 / 4; padding-top: 12px; }
+  .tl .rail { grid-row: 1 / 3; grid-column: 1; }
+  .tl .t { padding-top: 0; }
+  .tl .rail::after { top: 16px; }
+  table { font-size: 13px; }
+  th, td { padding: 7px 5px; }
   .lane { grid-template-columns: 4.8em minmax(0, 1fr); }
+  /* Abilities table: one stacked row per ability so nothing scrolls sideways. */
+  .abil thead { display: none; }
+  .abil tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; grid-template-areas: "name name chip" "a b b"; gap: 4px 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .abil td { border: 0; padding: 0; text-align: left; white-space: normal; }
+  .abil td:nth-child(1) { grid-area: name; font-weight: 600; }
+  .abil td:nth-child(2) { grid-area: a; }
+  .abil td:nth-child(3) { grid-area: b; }
+  .abil td:nth-child(4) { grid-area: chip; }
+  .abil td:nth-child(2)::before { content: "榜单版 "; color: var(--muted); font-weight: 400; }
+  .abil td:nth-child(3)::before { content: "11.17 "; color: var(--muted); }
 }
 </style>
-
-<div class="doc">
-
-  <header class="hero">
-    <h1>AmphionASR 打榜报告</h1>
-    <div class="date">2026 年 12 月 3 日 · 现状</div>
-    <p class="lead"><b>英文榜开源单模型第一，我们在本地评测上已经做到了：</b>9 个测试集平均词错率估算约 5.49%，比现在的第一 oruk-fourier-2b 的 5.52% 低。还没有正式提交，需要先决定要不要公开权重。目标说话人识别仍然领先；英文全榜第一和多语种第一缺的是数据，这部分还没有投入。</p>
-  </header>
-
-  <section class="answer" aria-label="结论">
-    <div class="label">各项现状</div>
-
-    <div class="v-row">
-      <div class="v-goal"><b>英文榜 · 开源单模型第一</b><small>我们约 5.49（本地估算）· 现第一 oruk-fourier-2b 5.52</small></div>
-      <span class="pill ahead">本地已达到</span>
-      <div class="v-reason">新做的榜单版按榜单规则全量测过一次，公开 7 集 4.88。还没提交，私有 2 集要提交后由榜单维护者测。领先幅度小，详见第一节。</div>
+<nav class="nav" aria-label="页面导航">
+  <div class="nav-in">
+    <a class="brand" href="#top">AmphionASR 打榜报告</a>
+    <div class="links">
+      <a href="#top" data-sec="top">现状</a>
+      <a href="#board" data-sec="board">英文榜</a>
+      <a href="#path" data-sec="path">怎么做到的</a>
+      <a href="#abilities" data-sec="abilities">其他能力</a>
+      <a href="#ts" data-sec="ts">目标说话人识别</a>
     </div>
-    <div class="v-row">
-      <div class="v-goal"><b>英文榜 · 全榜第一</b><small>第一 yoob（商用）4.47 · 我们估算约第 8</small></div>
-      <span class="pill gap">差数据</span>
-      <div class="v-reason">排在我们前面的 7 个里，6 个是商用 API，用的是未公开的专有数据；另一个是开源的多模型组合 ishiki-asr-1.0（5.02），不算单模型。</div>
-    </div>
-    <div class="v-row">
-      <div class="v-goal"><b>多语种榜 · 第一</b><small>第一 Azure（商用）3.27 · 开源最好 4.31</small></div>
-      <span class="pill gap">差数据和算力</span>
-      <div class="v-reason">11 月 25 日以来没有投入。我们德、法、意、葡、荷、印地语几乎没有训练数据，交付模型多语种平均 11.18。</div>
-    </div>
-    <div class="v-row">
-      <div class="v-goal"><b>目标说话人识别</b><small>只转写指定的人，公开榜单不测</small></div>
-      <span class="pill ahead">已领先</span>
-      <div class="v-reason">交付模型 11.17 和小米开源模型、7 家商用 API 逐条对比：中文 44 个场景组全部最好，英文 40 组里 39 组最好。见第四节。</div>
+  </div>
+</nav>
+
+<section class="band" id="top">
+  <div class="wrap">
+    <div class="sec-head" style="max-width:none">
+      <span class="kicker">2026 年 12 月 3 日 · 现状</span>
+      <h1>英文榜开源单模型第一，本地评测已经做到</h1>
+      <p class="lead">9 个测试集估算约 5.49%，比现在的第一 oruk-fourier-2b（5.52%）低。还没有正式提交，因为提交要公开权重，需要先决定。目标说话人识别仍然领先。</p>
     </div>
 
-    <div class="label">需要决定</div>
-    <div class="decide">
-      <ol>
-        <li><b>是否正式提交英文榜单版。</b>要在 Hugging Face 公开模型权重，模型卡写明底座含 Musci-ASR 的权重，并按 Apache-2.0 署名 Qwen3-ASR 和 Musci-ASR。准备发布包和模型卡约半天；提交前再核对一次实时榜单。</li>
-        <li>是否启动目标说话人识别的开源发布：公开权重、评测集和排行榜，由 Amphion 定义这条赛道。</li>
-        <li>是否为英文全榜第一、多语种第一立项，先评估数据和算力投入。</li>
-      </ol>
+    <div class="figs">
+      <div class="fi key"><span class="n">4.88</span><span class="l">公开 7 集平均词错率</span><span class="s">本地按榜单规则实测，70,985 条</span></div>
+      <div class="fi"><span class="n">≈5.49</span><span class="l">9 集估算（排名用）</span><span class="s">私有 2 集按 Musci-ASR 的成绩计</span></div>
+      <div class="fi"><span class="n">5.52</span><span class="l">现开源第一</span><span class="s">oruk-fourier-2b，12 月 2 日登顶</span></div>
+      <div class="fi"><span class="n">0.03</span><span class="l">领先幅度</span><span class="s">私有 2 集之和不超过 15.48 才保得住</span></div>
     </div>
-  </section>
 
-  <section class="sec">
-    <h2>一、英文榜：本地估算排开源单模型第一</h2>
-    <p>榜单现在按 9 个测试集排名：7 个公开集，加 2 个私有集（提交后由维护者测）。我们按榜单规则在本地复现评测，复测底座时每个数据集和榜单公布值相差不超过 0.11。私有 2 集我们测不了，按 Musci-ASR 的成绩估算，因为新版本的底座含 Musci。</p>
-
-    <div class="panel" id="fig-board">
-      <p class="panel-title">图 1 · Open ASR Leaderboard 英文榜</p>
-      <p class="panel-sub">9 个测试集的平均词错率（%），越低越好。榜上共 75 个模型，这里列出代表性的 9 个，加上我们的估算。</p>
-      <div class="chart-box">
-        <div class="legend"><span><i class="ours"></i>AmphionASR 榜单版（估算）</span><span><i class="peer"></i>开源单模型</span><span><i class="other"></i>商用 API、多模型组合</span></div>
-        <div class="plot" data-chart="board"></div>
+    <div class="hero-grid">
+      <div class="panel">
+        <div class="p-head"><span class="p-title">开源模型排名 · 9 集平均词错率（%）</span><span class="note">越靠左越好</span></div>
+        <div class="legend"><span><i class="sw ours"></i>AmphionASR 榜单版（估算）</span><span><i class="sw"></i>开源单模型</span><span><i class="sw ens"></i>多模型组合</span></div>
+        <div class="dp" id="ruler" role="img" aria-label="开源模型 9 集平均词错率排名"></div>
+        <p class="note"># 后是榜单总名次（含商用 API）。只列开源模型，完整 75 个模型见第一节。榜单数据为 12 月 2 日抓取，12 月 3 日起访问不了 Hugging Face，提交前要再核对。</p>
       </div>
-      <details class="data"><summary>查看完整榜单</summary><div class="tbl-wrap" data-table="board"></div></details>
-      <p class="fig-cap">榜单数据为 12 月 2 日抓取（榜单版本 1.17.0）。12 月 3 日上午起访问不了 Hugging Face，最新榜单还没复核。</p>
-    </div>
-
-    <div class="panel">
-      <p class="panel-title">表 1 · 和开源前几名逐集对比（%）</p>
-      <p class="panel-sub">越低越好。我们的数是本地评测，其他模型取榜单公布值。</p>
-      <div class="tbl-wrap">
-        <table class="raw">
-          <thead><tr><th>测试集</th><th>AmphionASR 榜单版</th><th>oruk-fourier-2b<br>（现开源第一）</th><th>Musci-ASR<br>（我们的底座之一）</th><th>Qwen3-ASR-1.7B<br>（原底座）</th></tr></thead>
-          <tbody>
-            <tr><td>AMI 会议</td><td>6.61</td><td>6.73</td><td class="best">6.53</td><td>8.31</td></tr>
-            <tr><td>Earnings22 财报电话</td><td class="best">5.49</td><td>5.61</td><td>5.83</td><td>5.84</td></tr>
-            <tr><td>GigaSpeech 网络音频</td><td class="worse">6.72</td><td>6.50</td><td class="best">6.41</td><td>7.22</td></tr>
-            <tr><td>SPGISpeech 财报</td><td class="best">1.81</td><td>1.87</td><td>1.86</td><td>2.57</td></tr>
-            <tr><td>URGENT2024 嘈杂语音</td><td class="best">8.69</td><td>9.03</td><td>10.49</td><td>9.93</td></tr>
-            <tr><td>Voice Arena</td><td class="best">3.29</td><td>3.42</td><td>3.44</td><td>3.50</td></tr>
-            <tr><td>VoxPopuli 议会演讲</td><td>1.56</td><td class="best">1.46</td><td>1.47</td><td>2.85</td></tr>
-            <tr class="ours"><td>公开 7 集平均</td><td class="best">4.88</td><td>4.95</td><td>5.15</td><td>5.75</td></tr>
-            <tr><td>私有 2 集之和</td><td>未测</td><td class="best">15.03</td><td>15.28</td><td>15.16</td></tr>
-            <tr class="ours"><td>9 集平均（排名用）</td><td class="best">约 5.49</td><td>5.52</td><td>5.70</td><td>6.15</td></tr>
-          </tbody>
-        </table>
-      </div>
-      <p class="fig-cap">私有 2 集按 Musci 计时估算为 5.49；按原底座计为 5.47。</p>
-    </div>
-
-    <p><b>领先是否可靠：</b></p>
-    <ul class="plain">
-      <li><b>比 Musci-ASR 好，统计上站得住。</b>和 Musci 官方输出逐条配对比较，7 集平均低 0.27 个点（98.75% 置信区间 0.14 至 0.40）。</li>
-      <li><b>领先主要来自嘈杂语音。</b>URGENT2024 一集低 1.4；不算这一集，只比 Musci 低 0.07，基本持平。GigaSpeech 仍比 Musci 高 0.3，查过原因：Musci 在这一集上的提升，我们的开发集和公开训练数据都够不到。</li>
-      <li><b>对现第一的领先很小。</b>9 集估算只低约 0.03。私有 2 集的词错率之和超过 15.48 就会掉到第二；作为参照，Musci 是 15.28，原底座 15.16。</li>
-      <li><b>榜单变化快。</b>oruk-fourier-2b 是 12 月 2 日才登顶的，提交前必须重新核对。</li>
-    </ul>
-  </section>
-
-  <section class="sec">
-    <h2>二、怎么做到的</h2>
-    <p class="lead">先试过在交付模型上补英文，到 5.6 左右到顶；不用 Musci 权重的路线做到 5.12，和 Musci 打平但超不过；负责人放开 Musci 底座后，用干净数据继续训练，做到 4.88。</p>
-
-    <div class="panel">
-      <p class="panel-title">表 2 · 关键节点</p>
-      <p class="panel-sub">公开 7 集平均词错率（%），越低越好。每个候选只测一次榜单。</p>
-      <div class="tbl-wrap">
-        <table class="raw gap-table">
-          <thead><tr><th>日期</th><th>做了什么</th><th>公开 7 集</th><th>结果</th></tr></thead>
-          <tbody>
-            <tr><td>11-25</td><td>起点：交付模型 11.17</td><td>6.12</td><td>榜上第 25 名</td></tr>
-            <tr><td>11-26 至 11-27</td><td>在交付模型上补英文数据、蒸馏、合并，要求全部能力不回退</td><td>5.64</td><td>到顶，约 5.6</td></tr>
-            <tr><td>11-28</td><td>分出单独的榜单版，其他能力允许在预先定好的范围内回退</td><td>—</td><td>不影响交付模型</td></tr>
-            <tr><td>11-29</td><td>含 Musci 权重的候选</td><td>4.94</td><td>负责人决定底座不能含 Musci，停用</td></tr>
-            <tr><td>11-29 至 12-02</td><td>不含 Musci 权重：Musci 只当老师，加 Musci 生成的伪标注，试了强化学习和束搜索</td><td>5.12</td><td>和 Musci 打平，超不过</td></tr>
-            <tr><td>12-02</td><td>负责人放开 Musci 底座</td><td>—</td><td></td></tr>
-            <tr class="ours"><td>12-03</td><td>含 Musci 的底座，用干净数据继续训练 1 万步（1 个节点约 5 小时）</td><td class="best">4.88</td><td>本地估算开源单模型第一</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-
-    <p><b>为了经得起检查，做了这几件事：</b></p>
-    <ul class="plain">
-      <li><b>训练数据去污染。</b>训练数据和榜单测试集逐条比对音频和文本，重合的都排除。例如发现 GigaSpeech 测试集有 6.1% 被一个训练集收录过，排除了 14,604 条。</li>
-      <li><b>挑模型不看榜单。</b>只用开发集和能力门槛挑候选，每个候选只测一次榜单。这次预先定的 4 个合并比例都没过目标说话人门槛，看榜单之前补了一个中间值并记录在案，过了门槛才去测榜单。</li>
-      <li><b>如实披露。</b>底座含 Musci-ASR 的权重（Apache-2.0 许可，允许这样用），训练用了 Musci 生成的伪标注。模型卡会写明，并署名 Qwen3-ASR 和 Musci-ASR。现在的开源第一 oruk-fourier-2b 也是 Musci 的衍生模型。</li>
-    </ul>
-  </section>
-
-  <section class="sec">
-    <h2>三、榜单版的其他能力</h2>
-    <p class="lead">多数能力比交付模型好，但目标说话人识别明显变差。所以榜单版只用于打榜，不替代交付模型 11.17。</p>
-
-    <div class="panel">
-      <p class="panel-title">表 3 · 榜单版和交付模型 11.17 对比</p>
-      <p class="panel-sub">错误率越低越好，召回越高越好。</p>
-      <div class="tbl-wrap">
-        <table class="raw">
-          <thead><tr><th>能力</th><th>榜单版</th><th>11.17</th></tr></thead>
-          <tbody>
-            <tr><td>热词召回（给正确热词）</td><td class="best">98.31</td><td>94.03</td></tr>
-            <tr><td>目标说话人 + 热词召回</td><td class="best">91.34</td><td>89.88</td></tr>
-            <tr><td>中文普通识别</td><td class="best">3.94</td><td>4.40</td></tr>
-            <tr><td>方言 KeSpeech</td><td class="best">4.63</td><td>5.30</td></tr>
-            <tr><td>西语</td><td class="best">4.05</td><td>5.25</td></tr>
-            <tr><td>英文未见数据 Earnings-21</td><td class="best">7.15</td><td>8.00</td></tr>
-            <tr><td>客户目标说话人测试</td><td>16.67（误报 1、漏识 1）</td><td>18.75（误报 0、漏识 1）</td></tr>
-            <tr><td>中文目标说话人</td><td class="worse">17.40（误报 7.7%）</td><td>12.8（误报 2.5%）</td></tr>
-            <tr><td>英文目标说话人</td><td class="worse">18.53（误报 12.2%）</td><td>13.6（误报 6.2%）</td></tr>
-          </tbody>
-        </table>
-      </div>
-      <p class="fig-cap">目标说话人识别按 11 月 28 日定的门槛：和小米 CocktailASR-1（中文字错 33.4%、误报 61.5%）拉开差距即可，不要求达到 11.17。阿语、葡语、上下文纠偏、会议误报、中英书写规范这次没有测。</p>
-    </div>
-  </section>
-
-  <section class="sec">
-    <h2>四、目标说话人识别：交付模型仍然领先</h2>
-    <p class="lead">在会议、多人对话、旁边有人说话的场合，只转写指定的那个人。用户先录 5 秒注册音，模型据此认出目标。下面是交付模型 11.17 的结果。</p>
-
-    <div class="panel">
-      <p class="panel-title">这项任务是什么</p>
-      <div class="schema">
-        <div class="lane"><span class="tag">注册音 5 秒</span><svg data-wave="enroll" aria-hidden="true"></svg></div>
-        <div class="lane"><span class="tag">现场录音</span><svg data-wave="mix" aria-hidden="true"></svg></div>
-        <div class="outcomes">
-          <div class="outcome"><span class="who">AmphionASR</span><span><mark>下午三点在二号会议室开评审会。</mark></span></div>
-          <div class="outcome"><span class="who">普通语音识别、商用 API</span><span>下午三点 <s>你那边投影仪好了吗</s> 在二号会议室 <s>还差一根线</s> 开评审会。</span></div>
+      <div class="side">
+        <div class="panel">
+          <span class="p-title">现状</span>
+          <div class="status">
+            <div class="st"><div class="st-top"><b>英文榜 · 开源单模型第一</b><span class="badge hl">本地已达到</span></div><p>公开 7 集已实测；私有 2 集要提交后由榜单维护者测，所以 9 集是估算。</p></div>
+            <div class="st"><div class="st-top"><b>目标说话人识别</b><span class="badge">领先</span></div><p>交付模型 11.17 和小米开源模型、7 家商用 API 逐条比：中文 44 组全部最好，英文 40 组里 39 组最好。</p></div>
+          </div>
+        </div>
+        <div class="panel">
+          <span class="p-title">需要决定</span>
+          <ol class="ask">
+            <li><span><b>是否正式提交英文榜单版</b>要在 Hugging Face 公开权重；模型卡写明底座含 Musci-ASR 的权重，按 Apache-2.0 署名 Qwen3-ASR 和 Musci-ASR。准备约半天，提交前再核对一次实时榜单。</span></li>
+            <li><span><b>是否开源发布目标说话人识别</b>公开权重、评测集和排行榜，由 Amphion 定义这条赛道。</span></li>
+          </ol>
         </div>
       </div>
-      <p class="fig-cap">蓝色是注册人（目标）的声音，灰色是旁边的人。示例文字仅作示意。</p>
+    </div>
+  </div>
+</section>
+
+<section class="band alt" id="board">
+  <div class="wrap">
+    <div class="sec-head">
+      <h2>英文榜：领先现第一，但幅度很小</h2>
+      <p class="lead">榜单按 9 个测试集排名：7 个公开集，加 2 个提交后才测的私有集。我们按榜单规则在本地复现，复测底座时每个数据集和榜单公布值相差不超过 0.11。</p>
     </div>
 
-    <div class="panel" id="fig-ts">
-      <p class="panel-title">图 2 · 和 9 个系统逐条对比</p>
-      <p class="panel-sub">同一批 49,771 条测试（中文约 75 小时、英文约 64 小时），同一套打分。对手是小米开源的 CocktailASR-1 和 7 家商用语音 API。</p>
-      <div class="cards">
-        <div class="card"><span class="lbl">中文场景组最好</span><span class="num">44 / 44</span><span class="sub">含并列</span></div>
-        <div class="card"><span class="lbl">英文场景组最好</span><span class="num">39 / 40</span><span class="sub">只输在“目标一个人说话”</span></div>
-        <div class="card"><span class="lbl">目标不在场时误写别人的话（中文）</span><span class="num">2.5%</span><span class="sub">其他系统 60%–94%</span></div>
-        <div class="card"><span class="lbl">只有环境声时凭空出字</span><span class="num">0.1%</span><span class="sub">其他系统 3%–75%</span></div>
+    <div class="split">
+      <div class="panel">
+        <div class="p-head"><span class="p-title">逐集差距：我们减对手（个百分点）</span></div>
+        <div class="seg" role="group" aria-label="对比对象">
+          <button type="button" data-cmp="oruk" aria-pressed="true">oruk-fourier-2b</button><button type="button" data-cmp="musci" aria-pressed="false">Musci-ASR</button><button type="button" data-cmp="qwen" aria-pressed="false">原底座</button>
+        </div>
+        <div class="dv-axis"><span></span><span><span>← 我们更低（更好）</span><span>我们更高 →</span></span><span></span></div>
+        <div class="dv" id="diverge"></div>
+        <p class="note" id="dv-note"></p>
       </div>
-      <div class="seg" role="group" aria-label="切换语言"><button type="button" id="lang-zh" aria-pressed="true">中文</button><button type="button" id="lang-en" aria-pressed="false">英文</button></div>
-      <div class="chart-box">
-        <div class="chart-head"><span class="chart-title" id="ts-title-err">目标在场时的字错率（%）</span><span class="chart-note">越低越好</span></div>
-        <div class="legend"><span><i class="ours"></i>AmphionASR 11.17</span><span><i class="peer"></i>小米 CocktailASR-1</span><span><i class="other"></i>商用 API</span></div>
-        <div class="plot" data-chart="ts-err"></div>
+      <div class="panel">
+        <span class="p-title">逐集词错率（%）</span>
+        <div class="scroll">
+          <table>
+            <thead><tr><th>测试集</th><th>我们</th><th>oruk</th><th>Musci</th><th>原底座</th></tr></thead>
+            <tbody>
+              <tr><td>AMI 会议</td><td>6.61</td><td>6.73</td><td class="best">6.53</td><td>8.31</td></tr>
+              <tr><td>Earnings22 财报电话</td><td class="best">5.49</td><td>5.61</td><td>5.83</td><td>5.84</td></tr>
+              <tr><td>GigaSpeech 网络音频</td><td class="worse">6.72</td><td>6.50</td><td class="best">6.41</td><td>7.22</td></tr>
+              <tr><td>SPGISpeech 财报</td><td class="best">1.81</td><td>1.87</td><td>1.86</td><td>2.57</td></tr>
+              <tr><td>URGENT2024 嘈杂语音</td><td class="best">8.69</td><td>9.03</td><td>10.49</td><td>9.93</td></tr>
+              <tr><td>Voice Arena</td><td class="best">3.29</td><td>3.42</td><td>3.44</td><td>3.50</td></tr>
+              <tr><td>VoxPopuli 议会演讲</td><td>1.56</td><td class="best">1.46</td><td>1.47</td><td>2.85</td></tr>
+              <tr class="ours"><td>公开 7 集平均</td><td class="best">4.88</td><td>4.95</td><td>5.15</td><td>5.75</td></tr>
+              <tr><td>私有 2 集之和</td><td>未测</td><td class="best">15.03</td><td>15.28</td><td>15.16</td></tr>
+              <tr class="ours"><td>9 集平均</td><td class="best">≈5.49</td><td>5.52</td><td>5.70</td><td>6.15</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="note">我们的数是本地评测，其他取榜单公布值。私有 2 集按 Musci 计为 5.49，按原底座计为 5.47。</p>
       </div>
-      <p class="fig-cap">商用 API 没有“只转写指定的人”的功能，只能整段转写，别人的话都算错，所以错误率会超过 100%。“说话人分离 + 声纹匹配 + 识别”的组合基线还没有补。英文“目标一个人说话”一组我们不领先：AssemblyAI 3.8，我们 5.4。</p>
-      <details class="data"><summary>查看数据表</summary><div class="tbl-wrap" data-table="ts"></div></details>
     </div>
 
-    <div class="panel" id="fig-meet">
-      <p class="panel-title">图 3 · 真实会议录音</p>
-      <p class="panel-sub">5 个公开会议语料，目标在场时的错误率（%），越低越好。我们比 CocktailASR 低 41%–80%。</p>
-      <div class="chart-box">
-        <div class="legend"><span><i class="ours"></i>AmphionASR 11.17</span><span><i class="peer"></i>CocktailASR-1（两种模式取较好）</span><span><i class="other"></i>商用 API（7 家取最好）</span></div>
-        <div class="plot" data-chart="meet"></div>
-      </div>
-      <details class="data"><summary>查看数据表</summary><div class="tbl-wrap" data-table="meet"></div></details>
+    <div class="points">
+      <div class="pt"><h3>比 Musci-ASR 好，统计上站得住</h3><p>和 Musci 官方输出逐条配对比较，7 集平均低 0.27 个点，98.75% 置信区间为 0.14 至 0.40。</p></div>
+      <div class="pt"><h3>领先主要来自嘈杂语音</h3><p>主要赢在 URGENT2024；不算这一集，只比 Musci 低 0.07，基本持平。GigaSpeech 仍高 0.3：Musci 在这一集的提升，我们的开发集和公开训练数据都够不到。</p></div>
+      <div class="pt warn"><h3>对现第一只领先约 0.03</h3><p>私有 2 集的词错率之和超过 15.48 就会掉到第二。作为参照：oruk 15.03、原底座 15.16、Musci 15.28。</p></div>
+      <div class="pt warn"><h3>榜单变化快</h3><p>oruk-fourier-2b 是 12 月 2 日才登顶的。提交前必须重新抓实时榜单核对。</p></div>
     </div>
-  </section>
 
-  <section class="sec">
-    <h2>五、英文全榜第一和多语种第一：还差数据</h2>
-    <p>这两项 11 月 25 日以来没有投入，差距和当时一样，缺的是数据，不是方法。</p>
+    <details><summary>查看完整英文榜（12 月 2 日，75 个模型，加上我们的估算）</summary><div class="scroll" id="full-board"></div></details>
+  </div>
+</section>
+
+<section class="band" id="path">
+  <div class="wrap">
+    <div class="sec-head">
+      <h2>怎么做到的：换到含 Musci 的底座后才越过第一</h2>
+      <p class="lead">在交付模型上补英文，到 5.6 左右到顶；不用 Musci 权重的路线做到 5.12，和 Musci 打平但超不过；负责人放开 Musci 底座后，用干净数据继续训练，做到 4.88。</p>
+    </div>
+    <div class="split">
+      <div class="panel">
+        <div class="p-head"><span class="p-title">关键节点 · 公开 7 集平均词错率（%）</span><span class="note">现第一为 4.95</span></div>
+        <ol class="tl">
+          <li><span class="d">11-25</span><span class="rail"></span><span class="t"><b>起点：交付模型 11.17</b><span>没有针对这个榜训练过</span></span><span class="v"><span class="n">6.12</span><small>第 25 名</small></span></li>
+          <li><span class="d">11-26 至 27</span><span class="rail"></span><span class="t"><b>在交付模型上补英文</b><span>英文数据、蒸馏、合并，要求所有能力都不回退</span></span><span class="v"><span class="n">5.64</span><small>到顶</small></span></li>
+          <li class="gate"><span class="d">11-28</span><span class="rail"></span><span class="t"><b>分出单独的榜单版</b><span>其他能力允许在事先定好的范围内回退，不影响交付模型</span></span><span class="v"></span></li>
+          <li><span class="d">11-29</span><span class="rail"></span><span class="t"><b>含 Musci 权重的候选</b><span>负责人决定底座不能含 Musci，停用</span></span><span class="v"><span class="n muted">4.94</span><small>停用</small></span></li>
+          <li><span class="d">11-29 至 12-02</span><span class="rail"></span><span class="t"><b>不含 Musci 权重</b><span>Musci 只当老师，加它生成的伪标注；试了强化学习和束搜索</span></span><span class="v"><span class="n">5.12</span><small>和 Musci 打平</small></span></li>
+          <li class="gate"><span class="d">12-02</span><span class="rail"></span><span class="t"><b>负责人放开 Musci 底座</b><span>榜单版可以含 Musci 权重，模型卡必须写明</span></span><span class="v"></span></li>
+          <li class="ours"><span class="d">12-03</span><span class="rail"></span><span class="t"><b>含 Musci 的底座，干净数据继续训练</b><span>训练 1 万步，1 个节点约 5 小时</span></span><span class="v"><span class="n">4.88</span><small>本地第一</small></span></li>
+        </ol>
+      </div>
+      <div class="side">
+        <div class="pt"><h3>训练数据去污染</h3><p>训练数据和榜单测试集逐条比对音频和文本，重合的都排除。例如发现 GigaSpeech 测试集有 6.1% 被一个训练集收录过，排除了 14,604 条。</p></div>
+        <div class="pt"><h3>挑模型不看榜单</h3><p>只用开发集和能力门槛挑候选，每个候选只测一次榜单。这次预先定的 4 个合并比例都没过目标说话人门槛，看榜单之前补了一个中间值并记录在案，过了门槛才去测。</p></div>
+        <div class="pt"><h3>如实披露</h3><p>底座含 Musci-ASR 的权重（Apache-2.0 许可，允许这样用），训练用了 Musci 生成的伪标注。模型卡会写明，并署名 Qwen3-ASR 和 Musci-ASR。现开源第一 oruk-fourier-2b 也是 Musci 的衍生模型。</p></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band alt" id="abilities">
+  <div class="wrap">
+    <div class="sec-head">
+      <h2>其他能力：多数更好，目标说话人识别变差</h2>
+      <p class="lead">所以榜单版只用于打榜，不替代交付模型 11.17。</p>
+    </div>
     <div class="panel">
-      <p class="panel-title">表 4 · 差距</p>
-      <div class="tbl-wrap">
-        <table class="raw gap-table">
-          <thead><tr><th>目标</th><th>现在的第一</th><th>我们</th><th>缺什么</th></tr></thead>
+      <div class="scroll">
+        <table class="abil">
+          <thead><tr><th>能力</th><th>榜单版</th><th>交付模型 11.17</th><th>变化</th></tr></thead>
           <tbody>
-            <tr><td>英文榜<br>全榜第一</td><td>yoob（商用）4.47；开源只有多模型组合 ishiki-asr-1.0 进了前 7（5.02）</td><td>榜单版估算约 5.49，约第 8</td><td>专有或采购的英文数据，以及相应的训练算力</td></tr>
-            <tr><td>多语种榜<br>第一</td><td>Azure（商用）3.27；开源最好 TheStage Whisper 4.31、NVIDIA Nemotron 4.50（172 万小时、77 种语言，含采购数据）</td><td>交付模型 11.18；西语约 2,700 小时，其他语种几乎没有</td><td>公开的 Granary（约 65 万小时、25 种欧洲语言）可用；印地语要另找；训练规模要大一到两个数量级</td></tr>
+            <tr><td>热词召回（给正确热词，越高越好）</td><td class="best">98.31</td><td>94.03</td><td><span class="chip">更好</span></td></tr>
+            <tr><td>目标说话人 + 热词召回（越高越好）</td><td class="best">91.34</td><td>89.88</td><td><span class="chip">更好</span></td></tr>
+            <tr><td>中文普通识别（字错率）</td><td class="best">3.94</td><td>4.40</td><td><span class="chip">更好</span></td></tr>
+            <tr><td>方言 KeSpeech</td><td class="best">4.63</td><td>5.30</td><td><span class="chip">更好</span></td></tr>
+            <tr><td>西语</td><td class="best">4.05</td><td>5.25</td><td><span class="chip">更好</span></td></tr>
+            <tr><td>英文未见数据 Earnings-21</td><td class="best">7.15</td><td>8.00</td><td><span class="chip">更好</span></td></tr>
+            <tr><td>客户目标说话人测试</td><td>16.67 · 误报 1 · 漏识 1</td><td>18.75 · 误报 0 · 漏识 1</td><td><span class="chip mid">相近</span></td></tr>
+            <tr><td>中文目标说话人</td><td class="worse">17.40 · 误报 7.7%</td><td>12.8 · 误报 2.5%</td><td><span class="chip bad">变差</span></td></tr>
+            <tr><td>英文目标说话人</td><td class="worse">18.53 · 误报 12.2%</td><td>13.6 · 误报 6.2%</td><td><span class="chip bad">变差</span></td></tr>
           </tbody>
         </table>
       </div>
-      <p class="fig-cap">榜单数值为 12 月 2 日抓取。</p>
+      <p class="note">目标说话人识别按 11 月 28 日定的门槛：和小米 CocktailASR-1（中文字错 33.4%、误报 61.5%）拉开差距即可，不要求达到 11.17。阿语、葡语、上下文纠偏、会议误报、中英书写规范这次没有测。</p>
     </div>
-  </section>
+  </div>
+</section>
 
-  <footer>
-    <div><b>评测口径：</b>Open ASR Leaderboard 英文榜 1.17.0（按 9 个测试集排名，其中 2 个私有）。我们按榜单规则本地复现，复测底座逐数据集误差 ±0.11。榜单版用 vLLM 部署推理、贪心解码，7 个公开集共 70,985 条，失败 0 条。目标说话人识别测试集为中文 ts-asr-benchmark v12 和英文 ts-asr-benchmark-en v1，注册音 5 秒，所有系统逐条配对、同一套打分。</div>
-    <div><b>数据来源：</b>
-      <a href="https://huggingface.co/spaces/hf-audio/open_asr_leaderboard" target="_blank" rel="noopener">Open ASR Leaderboard</a>（12 月 2 日抓取）；
-      <a href="https://huggingface.co/Musci-research/Musci-ASR-qwen-1019-hf" target="_blank" rel="noopener">Musci-ASR 模型卡</a>；
-      <a href="https://arxiv.org/abs/2601.21337" target="_blank" rel="noopener">Qwen3-ASR 技术报告</a>；
-      <a href="https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B" target="_blank" rel="noopener">Nemotron 3.5 Transcribe 模型卡</a>（172 万小时，含采购数据）。</div>
-    <div>详细实验记录：oal-leaderboard-survey 仓库 docs/experiments/2026-11-25-aline-english-board/README.md；open-audio-llm PR #174。11 月 25 日的原版评估报告见同仓库 docs/research/2026-11-23-public-asr-leaderboards/ 的 git 历史。</div>
-  </footer>
-</div>
-<div id="tip" hidden></div>
+<section class="band" id="ts">
+  <div class="wrap">
+    <div class="sec-head">
+      <h2>目标说话人识别：交付模型 11.17 仍然领先</h2>
+      <p class="lead">在会议、多人对话、旁边有人说话的场合，只转写指定的那个人。用户先录 5 秒注册音，模型据此认出目标。公开榜单不测这项。</p>
+    </div>
+
+    <div class="split">
+      <div class="panel">
+        <span class="p-title">这项任务是什么</span>
+        <div class="schema">
+          <div class="lane"><span class="tag">注册音 5 秒</span><svg data-wave="enroll" aria-hidden="true"></svg></div>
+          <div class="lane"><span class="tag">现场录音</span><svg data-wave="mix" aria-hidden="true"></svg></div>
+          <div class="outcomes">
+            <div class="outcome"><span class="who">AmphionASR</span><span><mark>下午三点在二号会议室开评审会。</mark></span></div>
+            <div class="outcome"><span class="who">普通语音识别、商用 API</span><span>下午三点 <s>你那边投影仪好了吗</s> 在二号会议室 <s>还差一根线</s> 开评审会。</span></div>
+          </div>
+        </div>
+        <p class="note">深色是注册人（目标）的声音，浅色是旁边的人。示例文字仅作示意。</p>
+      </div>
+      <div class="figs" style="grid-template-columns:repeat(2,minmax(0,1fr));align-content:start">
+        <div class="fi"><span class="n">44 / 44</span><span class="l">中文场景组最好</span><span class="s">含并列</span></div>
+        <div class="fi"><span class="n">39 / 40</span><span class="l">英文场景组最好</span><span class="s">只输在“目标一个人说话”：AssemblyAI 3.8，我们 5.4</span></div>
+        <div class="fi"><span class="n">2.5%</span><span class="l">目标不在场时误写别人的话</span><span class="s">中文；其他系统 60%–94%</span></div>
+        <div class="fi"><span class="n">0.1%</span><span class="l">只有环境声时凭空出字</span><span class="s">其他系统 3%–75%</span></div>
+      </div>
+    </div>
+
+    <div class="split">
+      <div class="panel">
+        <div class="p-head"><span class="p-title" id="ts-title">目标在场时的字错率（%）</span><div class="seg" role="group" aria-label="切换语言"><button type="button" data-lang="zh" aria-pressed="true">中文</button><button type="button" data-lang="en" aria-pressed="false">英文</button></div></div>
+        <div class="legend"><span><i class="sw sq ours" style="box-shadow:none"></i>AmphionASR 11.17</span><span><i class="sw sq"></i>小米 CocktailASR-1</span><span><i class="sw sq c2"></i>商用 API</span></div>
+        <div id="tsbars"></div>
+        <p class="note">同一批 49,771 条测试（中文约 75 小时、英文约 64 小时），同一套打分。商用 API 没有“只转写指定的人”的功能，别人的话都算错，所以会超过 100%。“说话人分离 + 声纹匹配 + 识别”的组合基线还没有补。</p>
+        <details><summary>查看数据表</summary><div class="scroll" id="ts-table"></div></details>
+      </div>
+      <div class="panel">
+        <div class="p-head"><span class="p-title">真实会议录音 · 目标在场时的错误率（%）</span></div>
+        <div class="legend"><span><i class="sw sq ours" style="box-shadow:none"></i>AmphionASR 11.17</span><span><i class="sw sq"></i>CocktailASR-1（两种模式取较好）</span><span><i class="sw sq c2"></i>商用 API（7 家取最好）</span></div>
+        <div class="mt" id="meet"></div>
+        <p class="note">5 个公开会议语料，我们比 CocktailASR 低 41%–80%。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer class="band">
+  <div class="wrap">
+    <p><b>评测口径：</b>Open ASR Leaderboard 英文榜 1.17.0（按 9 个测试集排名，其中 2 个私有）。我们按榜单规则本地复现，复测底座逐数据集误差 ±0.11。榜单版用 vLLM 部署推理、贪心解码，7 个公开集共 70,985 条，失败 0 条。目标说话人识别测试集为中文 ts-asr-benchmark v12 和英文 ts-asr-benchmark-en v1，注册音 5 秒，所有系统逐条配对、同一套打分。</p>
+    <p><b>数据来源：</b><a href="https://huggingface.co/spaces/hf-audio/open_asr_leaderboard" target="_blank" rel="noopener">Open ASR Leaderboard</a>（12 月 2 日抓取）；<a href="https://huggingface.co/Musci-research/Musci-ASR-qwen-1019-hf" target="_blank" rel="noopener">Musci-ASR 模型卡</a>；<a href="https://arxiv.org/abs/2601.21337" target="_blank" rel="noopener">Qwen3-ASR 技术报告</a>。</p>
+    <p>详细实验记录：oal-leaderboard-survey 仓库 docs/experiments/2026-11-25-aline-english-board/README.md；open-audio-llm PR #174。11 月 25 日的原版评估报告见同仓库 docs/research/2026-11-23-public-asr-leaderboards/ 的 git 历史。</p>
+  </div>
+</footer>
+<div id="tip" role="tooltip"></div>
 
 <script>
-(function () {
+{
   const DATA = {"rank":[{"rank":1,"m":"yoob/yoob-asr-pro-v1","open":false,"ens":false,"v":4.47,"p7":3.676},{"rank":2,"m":"zoom/scribe_v2.1_pro","open":false,"ens":false,"v":4.87,"p7":4.19},{"rank":3,"m":"ishiki-labs/ishiki-asr-1.0","open":true,"ens":true,"v":5.02,"p7":4.419},{"rank":4,"m":"eesi-ai/nur-v1","open":false,"ens":false,"v":5.07,"p7":4.509},{"rank":5,"m":"OtterAI/speech-v3.1","open":false,"ens":false,"v":5.21,"p7":4.569},{"rank":6,"m":"p99lab/audrey-1","open":false,"ens":false,"v":5.37,"p7":4.803},{"rank":7,"m":"Sonaflow/bessel-consensus3-r1","open":false,"ens":false,"v":5.4,"p7":4.881},{"rank":8,"m":"microsoft/azure-speech-09-2026","open":false,"ens":false,"v":5.5,"p7":4.871},{"rank":9,"m":"oruk/oruk-fourier-2b","open":true,"ens":false,"v":5.52,"p7":4.946},{"rank":10,"m":"modulate/velma-2-stt-batch","open":false,"ens":false,"v":5.57,"p7":5.081},{"rank":11,"m":"TheStageAI/thewhisper-large-v3-turbo","open":true,"ens":false,"v":5.65,"p7":4.96},{"rank":12,"m":"opusclip/steno-v1-preview","open":false,"ens":false,"v":5.67,"p7":5.093},{"rank":13,"m":"Musci-research/Musci-ASR-qwen-1019-hf","open":true,"ens":false,"v":5.7,"p7":5.147},{"rank":14,"m":"mistral/voxtral-small-transcribe-3","open":false,"ens":false,"v":5.89,"p7":5.313},{"rank":15,"m":"mistral/voxtral-mini-transcribe-3","open":false,"ens":false,"v":5.93,"p7":5.306},{"rank":16,"m":"elevenlabs/scribe_v2","open":false,"ens":false,"v":5.93,"p7":5.37},{"rank":17,"m":"reson8/rumble-2","open":false,"ens":false,"v":5.95,"p7":5.487},{"rank":18,"m":"salesforce-sovereign-intelligence/SOV-Transcribe-1","open":true,"ens":false,"v":5.96,"p7":5.44},{"rank":19,"m":"oruk/orukqwen-asr-1.7b","open":true,"ens":false,"v":5.97,"p7":5.526},{"rank":20,"m":"gabsy/gabsy-ear","open":false,"ens":false,"v":5.98,"p7":5.363},{"rank":21,"m":"FluidVoice-Labs/fluid-speech-pro","open":true,"ens":false,"v":6.06,"p7":5.433},{"rank":22,"m":"sophea/asr-k1","open":false,"ens":false,"v":6.11,"p7":5.511},{"rank":23,"m":"nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B-FP8","open":true,"ens":false,"v":6.12,"p7":5.52},{"rank":24,"m":"nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B","open":true,"ens":false,"v":6.13,"p7":5.511},{"rank":25,"m":"Qwen/Qwen3-ASR-1.7B-hf","open":true,"ens":false,"v":6.15,"p7":5.746},{"rank":26,"m":"assemblyai/universal-3-5-pro","open":false,"ens":false,"v":6.21,"p7":5.8},{"rank":27,"m":"moondream/parakeet-ultra","open":true,"ens":false,"v":6.56,"p7":6.053},{"rank":28,"m":"smallestai/pulse","open":false,"ens":false,"v":6.57,"p7":5.964},{"rank":29,"m":"Banafo/Kroko-ASR-XL-EN-Offline (fast-gpu-asr)","open":true,"ens":false,"v":6.59,"p7":5.98},{"rank":30,"m":"Reson8/Rumble-2-Flash","open":true,"ens":false,"v":6.6,"p7":6.081},{"rank":31,"m":"ibm-granite/granite-speech-5.0-2b","open":true,"ens":false,"v":6.68,"p7":6.051},{"rank":32,"m":"CohereLabs/cohere-transcribe-03-2026","open":true,"ens":false,"v":6.72,"p7":6.263},{"rank":33,"m":"Edge0/ARK-ASR-0.6B","open":true,"ens":false,"v":6.75,"p7":6.291},{"rank":34,"m":"openai/gpt-transcribe","open":false,"ens":false,"v":6.8,"p7":6.384},{"rank":35,"m":"sprag/symphony","open":false,"ens":false,"v":6.85,"p7":6.327},{"rank":36,"m":"gladia/solaria-3","open":false,"ens":false,"v":6.86,"p7":6.574},{"rank":37,"m":"nvidia/parakeet-tdt-0.6b-v2 (fast-gpu-asr)","open":true,"ens":false,"v":6.91,"p7":6.444},{"rank":38,"m":"OpenMOSS-Team/MOSS-Transcribe-Diarize","open":true,"ens":false,"v":6.91,"p7":6.289},{"rank":39,"m":"nvidia/canary-qwen-2.5b","open":true,"ens":false,"v":6.92,"p7":6.369},{"rank":40,"m":"nvidia/parakeet-tdt-0.6b-v2","open":true,"ens":false,"v":6.93,"p7":6.433},{"rank":41,"m":"nvidia/parakeet-tdt-0.6b-v3 (fast-gpu-asr)","open":true,"ens":false,"v":6.95,"p7":6.376},{"rank":42,"m":"ibm-granite/granite-speech-5.0-470m-turboctc-nc","open":true,"ens":false,"v":6.98,"p7":6.407},{"rank":43,"m":"meta/muse-voice-transcribe","open":false,"ens":false,"v":7.0,"p7":6.483},{"rank":44,"m":"ibm-granite/granite-speech-4.1-2b","open":true,"ens":false,"v":7.03,"p7":6.421},{"rank":45,"m":"nvidia/parakeet-tdt-0.6b-v3","open":true,"ens":false,"v":7.04,"p7":6.514},{"rank":46,"m":"fonada/kapture-v3","open":false,"ens":false,"v":7.05,"p7":6.373},{"rank":47,"m":"FermionResearch/Phonon-2.5-English","open":true,"ens":false,"v":7.05,"p7":6.464},{"rank":48,"m":"Qwen/Qwen3-ASR-0.6B-hf","open":true,"ens":false,"v":7.07,"p7":6.601},{"rank":49,"m":"ibm-granite/granite-speech-4.1-2b-nar","open":true,"ens":false,"v":7.16,"p7":6.45},{"rank":50,"m":"FermionResearch/Phonon-2.5","open":true,"ens":false,"v":7.16,"p7":6.6},{"rank":51,"m":"SpeedAudio261119/SpeedASR-v1-65M","open":true,"ens":false,"v":7.38,"p7":6.899},{"rank":52,"m":"ibm-granite/granite-speech-5.0-470m-turboctc","open":true,"ens":false,"v":7.41,"p7":6.837},{"rank":53,"m":"mistralai/Voxtral-Small-24B-2507","open":true,"ens":false,"v":7.44,"p7":6.901},{"rank":54,"m":"nvidia/nemotron-speech-streaming-en-0.6b","open":true,"ens":false,"v":7.47,"p7":6.894},{"rank":55,"m":"ibm-granite/granite-4.0-1b-speech","open":true,"ens":false,"v":7.69,"p7":7.02},{"rank":56,"m":"soundsgoodai/Zipformer-cr-ctc-transducer-XL-290M (fast-gpu-asr, transducer_modified_beam_search)","open":true,"ens":false,"v":8.07,"p7":7.376},{"rank":57,"m":"openai/whisper-large-v3","open":true,"ens":false,"v":8.24,"p7":7.841},{"rank":58,"m":"mistralai/Voxtral-Mini-3B-2507","open":true,"ens":false,"v":8.32,"p7":7.837},{"rank":59,"m":"nvidia/canary-1b-v2","open":true,"ens":false,"v":8.43,"p7":7.911},{"rank":60,"m":"FunAudioLLM/Fun-ASR-Nano-2512-hf","open":true,"ens":false,"v":8.54,"p7":7.761},{"rank":61,"m":"OpenLLM-France/Luciole-8B-Audio-1.0","open":true,"ens":false,"v":8.73,"p7":8.104},{"rank":62,"m":"openai/whisper-large-v3-turbo","open":true,"ens":false,"v":8.75,"p7":8.387},{"rank":63,"m":"lokutor/conv-2.0","open":false,"ens":false,"v":9.22,"p7":8.421},{"rank":64,"m":"espnet/owsm_ctc_v4_1B","open":true,"ens":false,"v":9.26,"p7":8.554},{"rank":65,"m":"Edge0/Audio8-ASR-0.1B","open":true,"ens":false,"v":9.3,"p7":8.753},{"rank":66,"m":"hf-audio/omniasr-llm-7b-v2","open":true,"ens":false,"v":9.51,"p7":8.859},{"rank":67,"m":"microsoft/VibeVoice-ASR-HF","open":true,"ens":false,"v":9.54,"p7":8.227},{"rank":68,"m":"mistralai/Voxtral-Mini-4B-Realtime-2602","open":true,"ens":false,"v":9.72,"p7":9.011},{"rank":69,"m":"soundsgoodai/Zipformer-cr-ctc-transducer-XL-290M (fast-gpu-asr, ctc_greedy_search)","open":true,"ens":false,"v":9.95,"p7":9.014},{"rank":70,"m":"futo-org/asr4all-l","open":true,"ens":false,"v":9.97,"p7":9.1},{"rank":71,"m":"qvac/TranscribePsy-250M-EU-sub","open":true,"ens":false,"v":10.48,"p7":10.114},{"rank":72,"m":"abr-ai/niagara-84m-batch.en","open":true,"ens":false,"v":10.9,"p7":9.881},{"rank":73,"m":"nvidia/nemotron-3.5-asr-streaming-0.6b","open":true,"ens":false,"v":11.09,"p7":10.506},{"rank":74,"m":"google/gemma-4-E4B-it","open":true,"ens":false,"v":13.2,"p7":12.66},{"rank":75,"m":"hf-audio/omniasr-ctc-7b-v2","open":true,"ens":false,"v":13.28,"p7":12.013}],"ts":{"zh":[{"m":"AmphionASR 11.17","g":"ours","err":12.8,"fa":2.5,"miss":2.8},{"m":"小米 CocktailASR-1","g":"open","err":33.4,"fa":61.5,"miss":2.7},{"m":"小米 CocktailASR-1（思维链）","g":"open","err":39.6,"fa":60.5,"miss":3.0},{"m":"Deepgram Nova-3","g":"api","err":97.4,"fa":86.7,"miss":1.7},{"m":"AssemblyAI Universal-3.5 Pro","g":"api","err":110.9,"fa":94.2,"miss":0.1},{"m":"MOSS transcribe-diarize","g":"api","err":260.0,"fa":90.1,"miss":0.4},{"m":"火山 豆包 ASR 2.0","g":"api","err":88.0,"fa":89.2,"miss":1.1},{"m":"阿里 Fun-ASR","g":"api","err":98.3,"fa":91.1,"miss":0.0},{"m":"阿里 Qwen3-ASR-Flash","g":"api","err":103.7,"fa":94.4,"miss":0.0},{"m":"腾讯 混元 ASR 3.0","g":"api","err":92.7,"fa":89.0,"miss":0.5}],"en":[{"m":"AmphionASR 11.17","g":"ours","err":13.6,"fa":6.2,"miss":3.0},{"m":"小米 CocktailASR-1","g":"open","err":26.3,"fa":50.6,"miss":5.0},{"m":"小米 CocktailASR-1（思维链）","g":"open","err":25.3,"fa":61.3,"miss":0.6},{"m":"Deepgram Nova-3","g":"api","err":129.6,"fa":89.6,"miss":0.8},{"m":"AssemblyAI Universal-3.5 Pro","g":"api","err":111.8,"fa":89.6,"miss":0.3},{"m":"MOSS transcribe-diarize","g":"api","err":160.1,"fa":88.2,"miss":1.5},{"m":"火山 豆包 ASR 2.0","g":"api","err":107.2,"fa":90.0,"miss":1.7},{"m":"阿里 Fun-ASR","g":"api","err":118.2,"fa":91.2,"miss":0.1},{"m":"阿里 Qwen3-ASR-Flash","g":"api","err":117.7,"fa":97.6,"miss":0.0},{"m":"腾讯 混元 ASR 3.0","g":"api","err":106.9,"fa":87.8,"miss":1.9}]},"meet":{"AliMeeting 远场会议（目标在场）":{"ours":7.4,"cock":36.9,"api":42.2,"n":115,"fa_ours":2.0,"fa_min_other":92.0},"AISHELL-4 远场会议（目标在场）":{"ours":13.6,"cock":23.0,"api":53.5,"n":141,"fa_ours":6.4,"fa_min_other":97.1},"AMI 远场会议（英文，目标在场）":{"ours":15.7,"cock":28.6,"api":50.1,"n":122,"fa_ours":9.3,"fa_min_other":94.9},"NOTSOFAR-1 远场会议（英文，目标在场）":{"ours":9.6,"cock":20.6,"api":49.3,"n":107,"fa_ours":7.3,"fa_min_other":91.7},"ICSI 会议（近讲耳麦混音，英文，目标在场）":{"ours":8.5,"cock":16.5,"api":61.7,"n":118,"fa_ours":3.2,"fa_min_other":96.0}}};
-  const OURS = { m: "AmphionASR 榜单版（本地估算）", v: 5.49, p7: 4.882 };
-  const NS = "http://www.w3.org/2000/svg";
-  const tip = document.getElementById("tip");
-  function S(tag, attrs, parent) { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; }
-  function showTip(html, x, y) {
-    tip.innerHTML = html; tip.hidden = false;
-    const r = tip.getBoundingClientRect();
-    let left = x + 14, top = y + 14;
-    if (left + r.width > innerWidth - 8) left = x - r.width - 14;
-    if (top + r.height > innerHeight - 8) top = y - r.height - 14;
-    tip.style.left = Math.max(8, left) + "px"; tip.style.top = Math.max(8, top) + "px";
-  }
-  function hideTip() { tip.hidden = true; }
-  function bind(node, html) {
-    node.setAttribute("tabindex", "0");
-    node.setAttribute("aria-label", html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim());
-    node.addEventListener("pointermove", e => showTip(html, e.clientX, e.clientY));
-    node.addEventListener("pointerleave", hideTip);
-    node.addEventListener("focus", () => { const r = node.getBoundingClientRect(); showTip(html, r.left + r.width / 2, r.top); });
-    node.addEventListener("blur", hideTip);
-  }
-  function step(max) { const raw = max / 5, p = Math.pow(10, Math.floor(Math.log10(raw))); return [1, 2, 2.5, 5, 10].map(x => x * p).find(x => x >= raw); }
-  function ticks(max) { const st = step(max), t = []; for (let v = 0; v <= max + 1e-9; v += st) t.push(+v.toFixed(6)); return t; }
-  function niceMax(v) { const st = step(v); return Math.ceil(v / st) * st; }
-  function barPath(x0, y, w, h, r) {
-    if (w <= 0.5) return "";
-    r = Math.min(r, w, h / 2);
-    return `M${x0},${y}H${x0 + w - r}A${r},${r} 0 0 1 ${x0 + w},${y + r}V${y + h - r}A${r},${r} 0 0 1 ${x0 + w - r},${y + h}H${x0}Z`;
-  }
-  const fmt = (v, d = 1) => Number(v).toFixed(d);
-
-  // Horizontal bars. rows: {label, value, cls, text, tip, strong}
-  function hbars(host, rows, opt) {
-    host.innerHTML = "";
-    const W = Math.max(280, host.clientWidth || 600);
-    const stacked = W < 560;
-    const labelW = stacked ? 0 : (opt.labelW || 200);
-    const right = 54, barH = opt.barH || 16, rowH = stacked ? barH + 26 : (opt.rowH || 30), top = 6, axisH = 24;
-    const plotW = W - labelW - right;
-    const max = opt.max || niceMax(Math.max(...rows.map(r => r.value)));
-    const H = top + rows.length * rowH + axisH;
-    const svg = S("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": opt.aria || "" }, host);
-    const x = v => labelW + Math.min(v, max) / max * plotW;
-    for (const t of ticks(max)) {
-      S("line", { x1: x(t), x2: x(t), y1: top, y2: H - axisH, class: t === 0 ? "axis" : "grid" }, svg);
-      S("text", { x: x(t), y: H - axisH + 16, class: "tick", "text-anchor": "middle" }, svg).textContent = t + (opt.unit || "");
-    }
-    rows.forEach((r, i) => {
-      const rowTop = top + i * rowH;
-      const y = stacked ? rowTop + 20 : rowTop + (rowH - barH) / 2;
-      const lbl = S("text", stacked ? { x: 0, y: rowTop + 14, class: "rowlabel" + (r.strong ? " strong" : "") }
-                                     : { x: labelW - 10, y: y + barH / 2 + 4.5, class: "rowlabel" + (r.strong ? " strong" : ""), "text-anchor": "end" }, svg);
-      lbl.textContent = r.label;
-      const w = Math.min(r.value, max) / max * plotW;
-      S("path", { d: barPath(x(0), y, w, barH, 4), class: "bar " + r.cls }, svg);
-      S("text", { x: x(0) + w + 6, y: y + barH / 2 + 4.5, class: "val" + (r.strong ? " strong" : "") }, svg).textContent = r.text;
-      bind(S("rect", { x: 0, y: rowTop, width: W, height: rowH, class: "hit" }, svg), r.tip);
-    });
-  }
-
-  // Grouped horizontal bars. groups: {label, bars: [{cls, value, text, tip}]}
-  function grouped(host, groups, opt) {
-    host.innerHTML = "";
-    const W = Math.max(280, host.clientWidth || 600);
-    const stacked = W < 560;
-    const labelW = stacked ? 0 : (opt.labelW || 170);
-    const right = 54, barH = 12, gap = 3, n = groups[0].bars.length;
-    const groupBars = n * barH + (n - 1) * gap;
-    const groupH = (stacked ? 22 : 0) + groupBars + 18, top = 6, axisH = 24;
-    const plotW = W - labelW - right;
-    const max = opt.max || niceMax(Math.max(...groups.flatMap(g => g.bars.map(b => b.value))));
-    const H = top + groups.length * groupH + axisH;
-    const svg = S("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": opt.aria || "" }, host);
-    const x = v => labelW + Math.min(v, max) / max * plotW;
-    for (const t of ticks(max)) {
-      S("line", { x1: x(t), x2: x(t), y1: top, y2: H - axisH, class: t === 0 ? "axis" : "grid" }, svg);
-      S("text", { x: x(t), y: H - axisH + 16, class: "tick", "text-anchor": "middle" }, svg).textContent = t + (opt.unit || "");
-    }
-    groups.forEach((g, i) => {
-      const gTop = top + i * groupH + 6;
-      const bTop = gTop + (stacked ? 22 : 0);
-      S("text", stacked ? { x: 0, y: gTop + 13, class: "rowlabel strong" }
-                        : { x: labelW - 10, y: bTop + groupBars / 2 + 4.5, class: "rowlabel strong", "text-anchor": "end" }, svg).textContent = g.label;
-      g.bars.forEach((b, j) => {
-        const y = bTop + j * (barH + gap);
-        const w = Math.min(b.value, max) / max * plotW;
-        S("path", { d: barPath(x(0), y, w, barH, 4), class: "bar " + b.cls }, svg);
-        S("text", { x: x(0) + w + 6, y: y + barH / 2 + 4, class: "val" + (b.cls === "ours" ? " strong" : "") }, svg).textContent = b.text;
-        bind(S("rect", { x: 0, y: y - gap / 2, width: W, height: barH + gap, class: "hit" }, svg), b.tip);
-      });
-    });
-  }
-
-  function table(host, head, rows, oursIndex) {
-    const t = document.createElement("table"); t.className = "raw";
-    t.innerHTML = "<thead><tr>" + head.map(h => `<th>${h}</th>`).join("") + "</tr></thead><tbody>" +
-      rows.map((r, i) => `<tr${i === oursIndex ? ' class="ours"' : ""}>` + r.map(c => `<td>${c}</td>`).join("") + "</tr>").join("") + "</tbody>";
-    host.innerHTML = ""; host.appendChild(t);
-  }
-
-  // ---- Figure 1: board (9-set average, 12-02 snapshot) + our local estimate ----
-  const pick = ["yoob/yoob-asr-pro-v1", "zoom/scribe_v2.1_pro", "ishiki-labs/ishiki-asr-1.0", "microsoft/azure-speech-09-2026",
-                "oruk/oruk-fourier-2b", "TheStageAI/thewhisper-large-v3-turbo", "Musci-research/Musci-ASR-qwen-1019-hf",
-                "Qwen/Qwen3-ASR-1.7B-hf", "openai/whisper-large-v3"];
-  const nice = { "yoob/yoob-asr-pro-v1": "yoob ASR Pro（API，全榜第一）", "zoom/scribe_v2.1_pro": "Zoom Scribe v2.1 Pro（API）",
-                 "ishiki-labs/ishiki-asr-1.0": "ishiki-asr-1.0（开源，多模型组合）", "microsoft/azure-speech-09-2026": "Azure Speech（API）",
-                 "oruk/oruk-fourier-2b": "oruk-fourier-2b（现开源第一）", "TheStageAI/thewhisper-large-v3-turbo": "TheStage Whisper turbo",
-                 "Musci-research/Musci-ASR-qwen-1019-hf": "Musci-ASR", "Qwen/Qwen3-ASR-1.7B-hf": "Qwen3-ASR-1.7B（原底座）",
-                 "openai/whisper-large-v3": "Whisper large-v3" };
+  const OURS = { v: 5.49, p7: 4.882 };
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const f2 = v => Number(v).toFixed(2), f1 = v => Number(v).toFixed(1);
   const kind = r => r.ours ? "本项目（估算）" : r.open ? (r.ens ? "开源 · 多模型组合" : "开源") : "商用 API";
-  const boardRows = pick.map(m => DATA.rank.find(r => r.m === m)).filter(Boolean)
-    .concat([{ m: OURS.m, v: OURS.v, ours: true }])
-    .sort((a, b) => a.v - b.v)
-    .map(r => {
-      const cls = r.ours ? "ours" : (r.open && !r.ens ? "peer" : "other");
-      const name = r.ours ? "AmphionASR 榜单版（估算）" : nice[r.m];
-      return { label: r.ours ? `≈  ${name}` : `#${r.rank}  ${name}`, value: r.v, cls, strong: !!r.ours, text: (r.ours ? "约 " : "") + fmt(r.v, 2),
-               tip: r.ours ? `<b>${name}</b><br>公开 7 集 ${fmt(OURS.p7, 2)}%（本地实测）<br>私有 2 集按 Musci-ASR 计，9 集约 ${fmt(r.v, 2)}%<br>尚未提交`
-                           : `<b>${name}</b><br>第 ${r.rank} 名 · 9 集 ${fmt(r.v, 2)}% · 公开 7 集 ${fmt(r.p7, 2)}%<br>${kind(r)}` };
+
+  // Ruler: open models on one 9-set WER scale.
+  const OPEN = [["ishiki-labs/ishiki-asr-1.0", "ishiki-asr-1.0"], ["oruk/oruk-fourier-2b", "oruk-fourier-2b"],
+    ["TheStageAI/thewhisper-large-v3-turbo", "TheStage Whisper turbo"], ["Musci-research/Musci-ASR-qwen-1019-hf", "Musci-ASR"],
+    ["salesforce-sovereign-intelligence/SOV-Transcribe-1", "SOV-Transcribe-1"], ["oruk/orukqwen-asr-1.7b", "orukqwen-asr-1.7b"],
+    ["FluidVoice-Labs/fluid-speech-pro", "fluid-speech-pro"], ["nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B", "NVIDIA Nemotron 30B"],
+    ["Qwen/Qwen3-ASR-1.7B-hf", "Qwen3-ASR-1.7B（原底座）"]];
+  const LO = 4.75, HI = 6.25, TICKS = [4.75, 5, 5.25, 5.5, 5.75, 6, 6.25];
+  const pos = v => ((v - LO) / (HI - LO) * 100).toFixed(2) + "%";
+  const ruler = OPEN.map(([id, name]) => ({ ...DATA.rank.find(r => r.m === id), name })).filter(r => r.rank)
+    .concat([{ name: "AmphionASR 榜单版", v: OURS.v, p7: OURS.p7, ours: true }]).sort((a, b) => a.v - b.v);
+  document.getElementById("ruler").innerHTML = ruler.map(r => {
+    const tip = r.ours ? `<b>AmphionASR 榜单版</b><br>公开 7 集 ${f2(r.p7)}%（本地实测）<br>私有 2 集按 Musci-ASR 计，9 集约 ${f2(r.v)}%<br>尚未提交`
+                       : `<b>${esc(r.name)}</b><br>榜单第 ${r.rank} 名 · 9 集 ${f2(r.v)}%<br>公开 7 集 ${f2(r.p7)}% · ${kind(r)}`;
+    return `<div class="dp-row${r.ours ? " ours" : ""}" tabindex="0" data-tip="${esc(tip)}">
+      <div class="dp-name"><span class="dp-rank">${r.ours ? "估算" : "#" + r.rank}</span><span>${esc(r.name)}${r.ens ? " <em>多模型组合</em>" : ""}</span></div>
+      <div class="dp-track"><i class="dot${r.ours ? " ours" : r.ens ? " ens" : ""}" style="--x:${pos(r.v)}"></i></div>
+      <div class="dp-val">${r.ours ? "≈" : ""}${f2(r.v)}</div></div>`;
+  }).join("") + `<div class="dp-row dp-axis" aria-hidden="true"><div class="dp-name"></div><div class="dp-track">${
+    TICKS.map((t, i) => `<span class="tick${i % 2 ? "" : " minor"}" style="left:${pos(t)}">${t.toFixed(2)}</span>`).join("")}</div><div class="dp-val"></div></div>`;
+
+  // Per-set gap: ours minus the chosen model, diverging from zero.
+  const SETS = [["AMI 会议", 6.61, 6.73, 6.53, 8.31], ["Earnings22 财报电话", 5.49, 5.61, 5.83, 5.84], ["GigaSpeech 网络音频", 6.72, 6.50, 6.41, 7.22],
+    ["SPGISpeech 财报", 1.81, 1.87, 1.86, 2.57], ["URGENT2024 嘈杂语音", 8.69, 9.03, 10.49, 9.93], ["Voice Arena", 3.29, 3.42, 3.44, 3.50],
+    ["VoxPopuli 议会演讲", 1.56, 1.46, 1.47, 2.85]];
+  const avg = k => SETS.reduce((s, r) => s + r[k], 0) / SETS.length;
+  const ROWS = SETS.concat([["公开 7 集平均", avg(1), avg(2), avg(3), avg(4)]]);
+  const CMP = { oruk: { k: 2, name: "oruk-fourier-2b", max: 0.4, note: "对现第一：7 集里赢 5 集，输在 GigaSpeech 和 VoxPopuli；平均低 0.06。" },
+                musci: { k: 3, name: "Musci-ASR", max: 2, note: "对 Musci：URGENT2024 低 1.8，是主要差距来源；GigaSpeech 仍高 0.3。" },
+                qwen: { k: 4, name: "原底座 Qwen3-ASR-1.7B", max: 2, note: "对原底座：7 集全部更好，平均低 0.86。" } };
+  const dv = document.getElementById("diverge");
+  dv.innerHTML = ROWS.map((r, i) => `<div class="hb-row${i === SETS.length ? " sum ours" : ""}" tabindex="0"><span class="hb-name">${r[0]}</span>
+    <div class="hb-track"><i class="bar neg" style="--w:0%"></i><i class="bar pos" style="--w:0%"></i></div><span class="hb-val"></span></div>`).join("");
+  function drawDiverge(key) {
+    const c = CMP[key];
+    [...dv.children].forEach((row, i) => {
+      const r = ROWS[i], d = r[1] - r[c.k], w = Math.min(Math.abs(d), c.max) / c.max * 50;
+      row.querySelector(".neg").style.setProperty("--w", (d < 0 ? w : 0) + "%");
+      row.querySelector(".pos").style.setProperty("--w", (d > 0 ? w : 0) + "%");
+      row.querySelector(".hb-val").textContent = (d > 0 ? "+" : d < 0 ? "−" : "") + Math.abs(d).toFixed(2);
+      row.dataset.tip = `<b>${r[0]}</b><br>我们 ${f2(r[1])} · ${esc(c.name)} ${f2(r[c.k])}<br>${d < 0 ? "我们低" : "我们高"} ${Math.abs(d).toFixed(2)}`;
     });
-  const fullBoard = DATA.rank.concat([{ m: OURS.m, v: OURS.v, p7: OURS.p7, ours: true }]).sort((a, b) => a.v - b.v || (a.ours ? -1 : 1));
-
-  // ---- Figure 2: target-speaker ASR ----
-  let lang = "zh";
-  const grpName = { ours: "AmphionASR", open: "开源同类", api: "商用 API" };
-  function tsRows() {
-    const rows = DATA.ts[lang].slice().sort((a, b) => a.err - b.err);
-    return rows.map(r => ({ label: r.m, value: r.err, cls: r.g === "ours" ? "ours" : r.g === "open" ? "peer" : "other", strong: r.g === "ours",
-      text: fmt(r.err),
-      tip: `<b>${r.m}</b>（${grpName[r.g]}）<br>目标在场错误率 ${fmt(r.err)}<br>目标不在场误输出 ${fmt(r.fa)}%<br>漏识 ${fmt(r.miss)}%` }));
+    document.getElementById("dv-note").textContent = c.note;
   }
+  document.querySelectorAll("[data-cmp]").forEach(b => b.addEventListener("click", () => {
+    document.querySelectorAll("[data-cmp]").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+    drawDiverge(b.dataset.cmp);
+  }));
+  drawDiverge("oruk");
 
-  // ---- Figure 3: meetings ----
-  const meetLabel = { "AliMeeting 远场会议（目标在场）": "AliMeeting 中文", "AISHELL-4 远场会议（目标在场）": "AISHELL-4 中文",
-    "AMI 远场会议（英文，目标在场）": "AMI 英文", "NOTSOFAR-1 远场会议（英文，目标在场）": "NOTSOFAR-1 英文", "ICSI 会议（近讲耳麦混音，英文，目标在场）": "ICSI 英文" };
-  const meetGroups = Object.entries(DATA.meet).map(([k, v]) => ({ label: meetLabel[k], bars: [
-    { cls: "ours", value: v.ours, text: fmt(v.ours), tip: `<b>${meetLabel[k]}</b>（${v.n} 条）<br>AmphionASR ${fmt(v.ours)}<br>目标不在场误输出 ${fmt(v.fa_ours)}%` },
-    { cls: "peer", value: v.cock, text: fmt(v.cock), tip: `<b>${meetLabel[k]}</b><br>CocktailASR-1（较好模式）${fmt(v.cock)}` },
-    { cls: "other", value: v.api, text: fmt(v.api), tip: `<b>${meetLabel[k]}</b><br>商用 API 最好一家 ${fmt(v.api)}` } ] }));
+  // Full board table.
+  const full = DATA.rank.concat([{ m: "AmphionASR 榜单版（本地估算）", v: OURS.v, p7: OURS.p7, ours: true }]).sort((a, b) => a.v - b.v || (a.ours ? -1 : 1));
+  document.getElementById("full-board").innerHTML = `<table><thead><tr><th>名次</th><th>模型</th><th>类型</th><th>9 集</th><th>公开 7 集</th></tr></thead><tbody>${
+    full.map(r => `<tr${r.ours ? ' class="ours"' : ""}><td>${r.ours ? "—" : r.rank}</td><td style="text-align:left;white-space:normal">${esc(r.m)}</td><td style="text-align:left">${kind(r)}</td><td>${r.ours ? "≈" : ""}${f2(r.v)}</td><td>${f2(r.p7)}</td></tr>`).join("")}</tbody></table>`;
 
-  function renderTS() {
-    document.getElementById("ts-title-err").textContent = lang === "zh" ? "目标在场时的字错率（%）" : "目标在场时的词错率（%）";
-    hbars(document.querySelector('[data-chart="ts-err"]'), tsRows(), { labelW: 220, max: lang === "zh" ? 270 : 170, aria: "目标在场错误率" });
-    const rows = DATA.ts[lang].slice().sort((a, b) => a.err - b.err);
-    table(document.querySelector('[data-table="ts"]'), ["模型", lang === "zh" ? "字错率" : "词错率", "漏识 %", "目标不在场误输出 %"],
-          rows.map(r => [r.m, fmt(r.err), fmt(r.miss), fmt(r.fa)]), rows.findIndex(r => r.g === "ours"));
-  }
-  function renderAll() {
-    hbars(document.querySelector('[data-chart="board"]'), boardRows, { labelW: 270, max: 9, aria: "Open ASR 英文榜 9 集平均词错率" });
-    renderTS();
-    grouped(document.querySelector('[data-chart="meet"]'), meetGroups, { labelW: 150, max: 70, aria: "真实会议错误率" });
-  }
-  table(document.querySelector('[data-table="board"]'), ["名次", "模型", "类型", "9 集平均 %", "公开 7 集 %"],
-        fullBoard.map(r => [r.ours ? "—" : String(r.rank), r.m, kind(r), (r.ours ? "约 " : "") + fmt(r.v, 2), fmt(r.p7, 2)]),
-        fullBoard.findIndex(r => r.ours));
-  table(document.querySelector('[data-table="meet"]'), ["会议语料", "条数", "AmphionASR", "CocktailASR", "商用 API 最好", "我们的不在场误输出 %"],
-        Object.entries(DATA.meet).map(([k, v]) => [meetLabel[k], String(v.n), fmt(v.ours), fmt(v.cock), fmt(v.api), fmt(v.fa_ours)]), -1);
-
-  for (const id of ["lang-zh", "lang-en"]) {
-    document.getElementById(id).addEventListener("click", () => {
-      lang = id === "lang-zh" ? "zh" : "en";
-      document.getElementById("lang-zh").setAttribute("aria-pressed", String(lang === "zh"));
-      document.getElementById("lang-en").setAttribute("aria-pressed", String(lang === "en"));
-      hideTip(); renderTS();
+  // Target-speaker bars (fixed order so switching language animates widths).
+  const order = DATA.ts.zh.slice().sort((a, b) => a.err - b.err).map(r => r.m);
+  const TSMAX = { zh: 270, en: 170 };
+  const tsb = document.getElementById("tsbars");
+  tsb.innerHTML = order.map(m => { const g = DATA.ts.zh.find(r => r.m === m).g;
+    return `<div class="hb-row${g === "ours" ? " ours" : ""}" tabindex="0"><span class="hb-name">${esc(m)}</span><div class="hb-track"><i class="bar ${g === "ours" ? "ours" : g === "open" ? "peer" : ""}" style="--w:0%"></i></div><span class="hb-val"></span></div>`; }).join("");
+  const grp = { ours: "AmphionASR", open: "开源同类", api: "商用 API" };
+  function drawTS(lang) {
+    [...tsb.children].forEach((row, i) => {
+      const r = DATA.ts[lang].find(x => x.m === order[i]);
+      row.querySelector(".bar").style.setProperty("--w", (Math.min(r.err, TSMAX[lang]) / TSMAX[lang] * 100).toFixed(1) + "%");
+      row.querySelector(".hb-val").textContent = f1(r.err);
+      row.dataset.tip = `<b>${esc(r.m)}</b>（${grp[r.g]}）<br>目标在场错误率 ${f1(r.err)}<br>目标不在场误输出 ${f1(r.fa)}% · 漏识 ${f1(r.miss)}%`;
     });
+    document.getElementById("ts-title").textContent = lang === "zh" ? "目标在场时的字错率（%）" : "目标在场时的词错率（%）";
+    const rows = DATA.ts[lang].slice().sort((a, b) => a.err - b.err);
+    document.getElementById("ts-table").innerHTML = `<table><thead><tr><th>模型</th><th>${lang === "zh" ? "字错率" : "词错率"}</th><th>漏识 %</th><th>不在场误输出 %</th></tr></thead><tbody>${
+      rows.map(r => `<tr${r.g === "ours" ? ' class="ours"' : ""}><td>${esc(r.m)}</td><td>${f1(r.err)}</td><td>${f1(r.miss)}</td><td>${f1(r.fa)}</td></tr>`).join("")}</tbody></table>`;
   }
+  document.querySelectorAll("[data-lang]").forEach(b => b.addEventListener("click", () => {
+    document.querySelectorAll("[data-lang]").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+    drawTS(b.dataset.lang);
+  }));
+  drawTS("zh");
 
-  // Schematic waveforms (deterministic): enrollment = target only; mix = target and others overlapping.
+  // Meetings: three thin bars per corpus.
+  const MNAME = { "AliMeeting 远场会议（目标在场）": ["AliMeeting", "中文远场"], "AISHELL-4 远场会议（目标在场）": ["AISHELL-4", "中文远场"],
+    "AMI 远场会议（英文，目标在场）": ["AMI", "英文远场"], "NOTSOFAR-1 远场会议（英文，目标在场）": ["NOTSOFAR-1", "英文远场"], "ICSI 会议（近讲耳麦混音，英文，目标在场）": ["ICSI", "英文耳麦混音"] };
+  const MMAX = 70, mw = v => (Math.min(v, MMAX) / MMAX * 82).toFixed(1) + "%";
+  document.getElementById("meet").innerHTML = Object.entries(DATA.meet).map(([k, v]) => { const [n, s] = MNAME[k];
+    return `<div class="mt-row" tabindex="0" data-tip="${esc(`<b>${n}</b>（${v.n} 条）<br>AmphionASR ${f1(v.ours)} · CocktailASR ${f1(v.cock)} · 商用 API ${f1(v.api)}<br>我们目标不在场误输出 ${f1(v.fa_ours)}%`)}">
+      <div class="mt-name">${n}<small>${s} · ${v.n} 条</small></div>
+      <div class="mt-bars"><div class="mline ours"><i style="--w:${mw(v.ours)}"></i>${f1(v.ours)}</div><div class="mline peer"><i style="--w:${mw(v.cock)}"></i>${f1(v.cock)}</div><div class="mline"><i style="--w:${mw(v.api)}"></i>${f1(v.api)}</div></div></div>`; }).join("");
+
+  // Schematic waveforms (deterministic).
   function wave(svg, segs) {
-    svg.innerHTML = "";
-    const W = Math.max(200, svg.clientWidth || 600), H = 38, n = Math.floor(W / 4);
+    const W = Math.max(200, svg.clientWidth || 600), H = 40, n = Math.floor(W / 4);
     svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+    let out = "";
     for (let i = 0; i < n; i++) {
       const t = i / n;
       for (const s of segs) {
@@ -581,23 +578,50 @@ footer a { color: var(--ink2); }
         const env = Math.sin(Math.PI * (t - s.a) / (s.b - s.a));
         const amp = (0.25 + 0.75 * Math.abs(Math.sin(i * s.f) * Math.cos(i * 0.37 + s.f))) * env * s.g;
         const h = Math.max(2, amp * (H - 4));
-        S("rect", { x: i * 4 + (s.dx || 0), y: (H - h) / 2, width: 2, height: h, rx: 1, class: s.cls }, svg);
+        out += `<rect x="${i * 4 + (s.dx || 0)}" y="${((H - h) / 2).toFixed(1)}" width="2" height="${h.toFixed(1)}" rx="1" class="${s.c}"/>`;
       }
     }
+    svg.innerHTML = out;
   }
-  function renderWaves() {
-    wave(document.querySelector('[data-wave="enroll"]'), [{ a: 0, b: 0.32, f: 0.9, g: 0.9, cls: "wave-ours" }]);
-    wave(document.querySelector('[data-wave="mix"]'), [
-      { a: 0.02, b: 0.42, f: 0.9, g: 0.9, cls: "wave-ours" }, { a: 0.3, b: 0.62, f: 1.7, g: 0.7, cls: "wave-other", dx: 2 },
-      { a: 0.55, b: 0.97, f: 1.1, g: 0.85, cls: "wave-ours" }, { a: 0.78, b: 0.95, f: 2.3, g: 0.6, cls: "wave-other", dx: 2 }]);
+  function waves() {
+    wave(document.querySelector('[data-wave="enroll"]'), [{ a: 0, b: 0.32, f: 0.9, g: 0.9, c: "w-ours" }]);
+    wave(document.querySelector('[data-wave="mix"]'), [{ a: 0.02, b: 0.42, f: 0.9, g: 0.9, c: "w-ours" }, { a: 0.3, b: 0.62, f: 1.7, g: 0.7, c: "w-other", dx: 2 },
+      { a: 0.55, b: 0.97, f: 1.1, g: 0.85, c: "w-ours" }, { a: 0.78, b: 0.95, f: 2.3, g: 0.6, c: "w-other", dx: 2 }]);
   }
+  waves();
+  let lastW = 0;
+  const waveObs = new ResizeObserver(() => { const w = document.querySelector(".schema").clientWidth; if (w !== lastW) { lastW = w; waves(); } });
+  waveObs.observe(document.querySelector(".schema"));
 
-  renderAll(); renderWaves();
-  let lastW = document.querySelector(".doc").clientWidth, pending = 0;
-  new ResizeObserver(() => {
-    const w = document.querySelector(".doc").clientWidth;
-    if (w === lastW) return;
-    lastW = w; cancelAnimationFrame(pending); pending = requestAnimationFrame(() => { renderAll(); renderWaves(); });
-  }).observe(document.querySelector(".doc"));
-})();
+  // Tooltip for any [data-tip] row.
+  const tip = document.getElementById("tip");
+  function place(x, y) {
+    const r = tip.getBoundingClientRect();
+    let left = x + 14, top = y + 14;
+    if (left + r.width > innerWidth - 8) left = x - r.width - 14;
+    if (top + r.height > innerHeight - 8) top = y - r.height - 14;
+    tip.style.left = Math.max(8, left) + "px"; tip.style.top = Math.max(8, top) + "px";
+  }
+  document.addEventListener("pointermove", e => {
+    const t = e.target.closest && e.target.closest("[data-tip]");
+    if (!t || e.pointerType === "touch") { tip.classList.remove("show"); return; }
+    tip.innerHTML = t.dataset.tip; tip.classList.add("show"); place(e.clientX, e.clientY);
+  });
+  document.addEventListener("focusin", e => {
+    const t = e.target.closest && e.target.closest("[data-tip]");
+    if (!t) { tip.classList.remove("show"); return; }
+    const r = t.getBoundingClientRect(); tip.innerHTML = t.dataset.tip; tip.classList.add("show"); place(r.left + r.width / 2, r.bottom - 6);
+  });
+  document.addEventListener("focusout", () => tip.classList.remove("show"));
+  addEventListener("scroll", () => tip.classList.remove("show"), { passive: true });
+
+  // Nav: highlight the section in view.
+  const links = [...document.querySelectorAll(".links a")];
+  const secObs = new IntersectionObserver(es => es.forEach(e => {
+    if (e.isIntersecting) links.forEach(a => a.classList.toggle("on", a.dataset.sec === e.target.id));
+  }), { rootMargin: "-45% 0px -50% 0px" });
+  document.querySelectorAll("section[id]").forEach(s => secObs.observe(s));
+  links[0].classList.add("on");
+
+}
 </script>
