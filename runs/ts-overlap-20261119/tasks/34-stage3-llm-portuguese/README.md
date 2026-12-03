@@ -125,3 +125,9 @@
   - ACP 作业 pt-jhwwctiy，1 节点，执行记录 `attempts/001`；
   - W&B `AmphionASR-ts-overlap-t34-stage3-pt-from-t32noctxr6-ptce-arretain-en2x-kltextrules-19393steps-8gpux2acc-codev5-001`；
   - 启动器会在第 4,148 步排队 checkpoint-4848 的中途检查，在第 18,593 步排队最终守门。
+  - W&B 远端核验：running，第 40 步起有训练指标。每步约 2.25 秒，比第六轮的 2.05 秒稍慢，全程约 12 小时。
+  - 葡语 10 个普通识别来源和 TS 场景池的记录，语种字段抽查都是 `pt`。
+- 中途检查的停训线用 [t34_early_check.py](../../scripts/t34_early_check.py) 一次算完：
+  - 用法：`t34_early_check.py ts-overlap-t34-pt-ck4848 pt-ck4848`。
+  - 在第六轮 checkpoint-4737 上复算，结果与当时的报告一致：中文 4.32，v12 误报 113，英文 TS 误报 485。
+  - [lang_tag_report.py](../../scripts/lang_tag_report.py) 加了葡语和阿语。复算葡语标签：11.17 为 0.15%（11,352 句判成西语），原版为 97.71%，与 11-18 的结果一致。

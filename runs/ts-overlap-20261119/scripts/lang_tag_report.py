@@ -1,12 +1,13 @@
 """tasks/31 language-tag gate: per model, the share of plain-ASR outputs tagged with their own language
 (predicted_language) for Chinese (all Chinese varieties of the asrfull suite except TALCS, which is code-switched),
-English and Spanish (eval-v18a-es116inc esasr). Rows count when the reference has speech (scoring.presence_text) and the
+English and Spanish (eval-v18a-es116inc esasr); tasks/34 adds Portuguese (pt-asr-test) and Arabic (ar-asr-test). Rows count when the reference has speech (scoring.presence_text) and the
 output carries a tag; an empty output is a miss, already in the error rate, not a tag. Also lists the wrong tags.
 usage: lang_tag_report.py NAME=RUN_DIR[,RUN_DIR...] ...   (amphion-eval python -I)"""
 import collections, json, sys
 from amphion_eval.integrations.open_audio_llm import scoring
 
-GROUP = {"English": "English", "en": "English", "english": "English", "es": "Spanish", "spanish": "Spanish"}
+GROUP = {"English": "English", "en": "English", "english": "English", "es": "Spanish", "spanish": "Spanish",
+         "pt": "Portuguese", "portuguese": "Portuguese", "ar": "Arabic", "arabic": "Arabic"}
 EXCLUDE = ("talcs@",)
 
 for arg in sys.argv[1:]:
@@ -21,7 +22,7 @@ for arg in sys.argv[1:]:
                 continue
             tags[GROUP.get(p["language"], "Chinese")][p["predicted_language"]] += 1
     print(f"== {name}")
-    for lang in ("Chinese", "English", "Spanish"):
+    for lang in ("Chinese", "English", "Spanish", "Portuguese", "Arabic"):
         c = tags[lang]; n = sum(c.values())
         if n:
             wrong = ", ".join(f"{k} {v}" for k, v in c.most_common() if k != lang)
