@@ -1728,6 +1728,19 @@ oruk 只在 SPGISpeech 2.0（7.76 vs 9.50）和 GigaSpeech（9.16 vs 9.33）上�
 
 **发布条件的变化**：R1 改为“底座含 Musci，模型卡如实写明”；R2、R5 不变；R3 按用户 12-01 的“只要第一”改为点估计第一（区间照报）；R4 照做；R6 加上 Musci 底座和 Apache-2.0 署名。
 
+### 12-03 提交前核对：按榜单的实际推理方式重测（结果出来前写定）
+
+**实时榜单复核**（12-03 08:30Z）：榜单 Space 的页面配置和 12-01 22:21Z 的快照逐字节相同（Space 版本 c924bf0，12-01 15:33Z 之后没更新）。开源单模型第一仍是 oruk-fourier-2b（9 集 5.517、公开 7 集 4.946）。排在它前面的开源权重模型只有 ishiki-asr-1.0（5.02），榜单标为多模型合成（🧩），默认显示。
+
+**为什么要重测**：榜单对 Qwen3-ASR 系模型用 transformers 原生实现跑（榜单仓库 cea6c49 的 `transformers/run_eval.py` 和 `submit_jobs_qwen3asr.sh`）：bf16、sdpa、batch 256、`apply_transcription_request(language="en")`、`max_new_tokens` 512，解码设置取模型自带的 `generation_config.json`。4.882 是用 vLLM 部署栈测的（贪心 + MTP 投机解码），两者在批内补齐和数值上不同。另外，transformers 原生实现在 sdpa 下会按 `n_window_infer`（默认 800，约 8 秒）把编码器注意力切成小窗；我们的训练（ms-swift，SDPA 不切窗）和部署（`n_window_infer` = 10^9）都是整段注意力。
+
+**做法**：
+1. 发布包：m1 c0.92 权重（`model-eacba004d22c8d30ffd32bc0`）改成 transformers 原生键名，去掉 MTP 头和只在 TS 提示里用的 `audio_tower.sep_token`。输出层和词嵌入逐元素相同（已核对），按绑定保存。分词文件与原版逐字节相同（已核对）。config、processor、tokenizer 取 `Qwen/Qwen3-ASR-1.7B-hf@bcd2b5b`，只改 `audio_config.n_window_infer = 1000000000`，与训练和部署一致；`generation_config.json` 用贪心。加载要严格：缺键或多键都算失败。
+2. 对照：`Qwen/Qwen3-ASR-1.7B-hf@bcd2b5b` 原样过同一套脚本，逐集和它在榜单上的那一行比。公开 7 集平均相差 ≤ 0.03，且单集相差 ≤ 0.15，才算脚本、数据、打分和榜单对齐。没对齐就先查原因，候选的数字不拿来判定。
+3. 数据用本地 HF 快照（`/workspace/data/datasets/open_asr_leaderboard/source`，11-24 下载）。打分用同一提交的 `normalizer`。transformers 用 5.25.1：拉不到榜单 Space 的版本时用当前最新版，对照组对齐就视为可用。
+4. 判定：候选按 transformers 测出的公开 7 集平均，代替 4.882 套用规则 5。9 集估计（私有 2 集按 Musci 的 15.25，与 12-03 判定同口径）< 5.517，即公开 7 集 < 4.915，就仍是第一，可以向用户申请提交；否则不是第一，如实报告。测完不再改 c、解码方式或 config，不对着榜单调参。
+5. 这一步只是同一个候选换一种推理实现，核对结果是否一致，不算新一次挑选候选的看榜。
+
 ## 工期
 
 约 4 周，数据登记的时间是最大变数。
