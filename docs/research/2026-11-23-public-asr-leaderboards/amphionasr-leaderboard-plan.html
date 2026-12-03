@@ -187,12 +187,73 @@ footer a { color: var(--ink2); }
 
   <header class="hero">
     <h1>AmphionASR 打榜评估报告</h1>
-    <div class="date">2026 年 11 月 25 日</div>
+    <div class="date">2026 年 11 月 25 日 · 12 月 3 日更新进展</div>
     <p class="lead">能不能拿第一，要看是哪一项。<b>英文榜的开源第一，我们现有资源就能争；</b>英文榜全榜第一和多语种榜第一，差在数据；<b>目标说话人识别，我们已经领先。</b></p>
   </header>
 
+  <section class="sec" id="update-1203" aria-label="最新进展">
+    <div class="label">最新进展 · 12 月 3 日</div>
+    <h2>英文榜开源第一：本地评测已经达到，待决定是否正式提交</h2>
+    <p class="lead">按榜单规则本地全量评测，新的榜单版公开 7 集平均词错率 <b>4.88%</b>；加上两个私有测试集的估算，9 集约 <b>5.49%</b>，低于现在的开源第一 oruk-fourier-2b（5.517%）。</p>
+
+    <div class="panel">
+      <p class="panel-title">表 A · 英文榜对比（%）</p>
+      <p class="panel-sub">榜单现在按 9 个测试集排名，其中 2 个是私有集，提交后由维护者测。我们的 9 集是估算：私有 2 集按 Musci-ASR 的公布值计（新版本底座含 Musci，这样估偏保守）。越低越好。</p>
+      <div class="tbl-wrap">
+        <table class="raw">
+          <thead><tr><th>模型</th><th>公开 7 集</th><th>9 集</th></tr></thead>
+          <tbody>
+            <tr class="ours"><td>AmphionASR 榜单版（新）</td><td class="best">4.88</td><td class="best">约 5.49</td></tr>
+            <tr><td>oruk-fourier-2b（现开源第一，Musci 衍生）</td><td>4.95</td><td>5.52</td></tr>
+            <tr><td>Musci-ASR（11 月 25 日时的开源第一）</td><td>5.15</td><td>5.70</td></tr>
+            <tr><td>底座 Qwen3-ASR-1.7B</td><td>5.75</td><td>6.15</td></tr>
+            <tr><td>AmphionASR 11.17（交付模型）</td><td>6.12</td><td>—</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="fig-cap">其他模型取 12 月 2 日的实时榜单。12 月 3 日外网访问不了 Hugging Face，正式提交前还要再核对一次。</p>
+    </div>
+
+    <p><b>怎么做到的：</b></p>
+    <ul class="plain">
+      <li><b>底座换成含 Musci 的版本。</b>不含 Musci 的路线做到约 5.1% 后停住（12 月 2 日），负责人决定放开这条限制。Musci-ASR 是 Apache-2.0 许可，可以作为底座；发布时模型卡写明底座含 Musci 权重，并署名 Qwen3-ASR 和 Musci。现在的开源第一 oruk-fourier-2b 也是 Musci 的衍生模型。</li>
+      <li><b>用干净的数据继续训练。</b>训练数据已排除和榜单测试集重合的音频与文本，在此基础上训练 1 万步（1 个节点约 5 小时）。</li>
+      <li><b>挑模型不看榜单。</b>只用开发集和能力门槛挑选，榜单只测了一次。和 Musci 官方输出逐条对比低 0.27 个点，统计上可靠；主要赢在嘈杂语音 URGENT2024，GigaSpeech 仍比 Musci 差 0.29。</li>
+    </ul>
+
+    <div class="panel">
+      <p class="panel-title">表 B · 其他能力（和交付模型 11.17 对比）</p>
+      <p class="panel-sub">错误率越低越好，召回越高越好。</p>
+      <div class="tbl-wrap">
+        <table class="raw">
+          <thead><tr><th>能力</th><th>榜单版（新）</th><th>11.17</th></tr></thead>
+          <tbody>
+            <tr><td>热词召回（给正确热词）</td><td class="best">98.31</td><td>94.03</td></tr>
+            <tr><td>目标说话人 + 热词召回</td><td class="best">91.34</td><td>89.88</td></tr>
+            <tr><td>中文普通识别</td><td class="best">3.94</td><td>4.40</td></tr>
+            <tr><td>方言 KeSpeech</td><td class="best">4.63</td><td>5.30</td></tr>
+            <tr><td>西语</td><td class="best">4.05</td><td>5.25</td></tr>
+            <tr><td>英文未见数据 Earnings-21</td><td class="best">7.15</td><td>8.00</td></tr>
+            <tr><td>客户目标说话人测试</td><td>16.67（误报 1、漏识 1）</td><td>18.75（误报 0、漏识 1）</td></tr>
+            <tr><td>中文目标说话人 v12</td><td class="worse">17.40（误报 7.7%）</td><td>12.8（误报 2.5%）</td></tr>
+            <tr><td>英文目标说话人</td><td class="worse">18.53（误报 12.2%）</td><td>13.6（误报 6.2%）</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="fig-cap">目标说话人识别按 11 月 28 日定的门槛：和小米 CocktailASR-1（中文字错 33.4%、误报 61.5%）拉开差距即可，不要求达到 11.17。新版本过了门槛，但明显不如 11.17，所以只做榜单版，不替代交付模型。阿语、葡语、上下文纠偏、会议误报、中英书写规范这次没有测。</p>
+    </div>
+
+    <div class="decide">
+      <div class="label">需要决定</div>
+      <ol>
+        <li>是否正式提交：要在 Hugging Face 公开模型权重，私有 2 集由榜单维护者测后公开。准备发布包和模型卡约半天，建议先复核实时榜单再提交。</li>
+      </ol>
+    </div>
+    <p class="fig-cap">风险：领先幅度小，两个私有集的词错率之和比 Musci 高 0.23 以上就会掉下第一。</p>
+  </section>
+
   <section class="answer" aria-label="结论">
-    <div class="label">结论</div>
+    <div class="label">结论（11 月 25 日原报告，下同）</div>
 
     <div class="v-row">
       <div class="v-goal"><b>英文榜 · 开源模型第一</b><small>第一 Musci-ASR 5.15 · 我们 6.12（第 25 名）</small></div>
