@@ -729,6 +729,15 @@ class CatalogSwiftDataset(OnlineAudioDataset):
                 row = replace(row, record=replace(row.record, metadata={
                     **row.record.metadata, "nonspeech": source["nonspeech"],
                 }))
+            if source.get("hotword_negative") is not None:
+                if source["hotword_negative"] is not True:
+                    raise ValueError("hotword_negative must be true when set")
+                # A hotword prompt over audio without speech: render the empty-transcript plain-ASR record as
+                # asr_hotwords, so its list holds distractors only and the answer stays "language None". Otherwise
+                # every hotword-prompted example has speech (runs/ts-overlap-20261119 tasks/34 README, 12-04).
+                if row.record.task != "asr" or row.record.target.strip():
+                    raise ValueError(f"{row.record.id}: hotword_negative needs an empty-transcript ASR record")
+                row = replace(row, record=replace(row.record, task="asr_hotwords"))
             if source.get("online_meeting") is not None:
                 if row.record.task != "speaker_attributed_asr" or "meeting_template" not in row.record.metadata:
                     raise ValueError(f"{row.record.id}: online_meeting needs a speaker-attributed template window")

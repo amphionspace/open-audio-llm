@@ -386,6 +386,43 @@ def test_plain_asr_nonspeech_source_trains_on_an_empty_transcript(catalog_config
                             "split": "dev", "nonspeech": {"level_dbfs": [-50, -50]}}]}, message_format="qwen3_asr")
 
 
+def test_hotword_negative_source_prompts_distractors_over_no_speech(catalog_config, tmp_path):
+    nonspeech = _add_nonspeech_source(catalog_config, tmp_path)
+    record = AudioRecord("hw-example", "asr_hotwords",
+                         (AudioSlot("primary", AudioRef("speech", "1", "train", "s0", duration=.25)),),
+                         "la obra de Ensor y Bruselas", language="es", hotwords=("Ensor", "Bruselas"))
+    write_records([record], tmp_path / "hw.jsonl.gz")
+    spec = DatasetSpec("hw", "1", ("es",), ("asr_hotwords",),
+                       (ArtifactRef("records", "audio-records", "data", "hw.jsonl.gz"),),
+                       {"train": Split({"records": ("records",)})})
+    with Path(catalog_config["catalog"]).open("a") as stream:
+        stream.write("\n" + json.dumps(spec.to_dict()))
+    hw = {"dataset_id": "hw", "version": "1", "split": "train", "task": "asr_hotwords"}
+    catalog_config.update(augmentation={}, hotwords={"hotword_prompt_prob": 1.0, "same_language_distractor_prob": 0.0})
+
+    catalog_config["train"] = [nonspeech, hw]
+    plain = CatalogSwiftDataset(catalog_config, message_format="qwen3_asr")[0]
+    assert plain["task"] == "asr" and plain["messages"][0]["content"] == ""
+
+    catalog_config["train"] = [{**nonspeech, "hotword_negative": True}, hw]
+    dataset = CatalogSwiftDataset(catalog_config, message_format="qwen3_asr")
+    prompts = set()
+    for epoch in range(8):
+        dataset.set_epoch(epoch)
+        sample = dataset[0]
+        assert sample["task"] == "asr_hotwords" and sample["solution"] == "language None<asr_text>"
+        prompts.add(sample["messages"][0]["content"])
+    # distractors only (the record has no words of its own); an empty draw leaves no prompt
+    assert prompts - {""} and all(p == "" or set(p.removeprefix("Hotwords: ").split(",")) <= {"Ensor", "Bruselas"}
+                                  for p in prompts)
+
+    with pytest.raises(ValueError, match="empty-transcript"):
+        CatalogSwiftDataset({**catalog_config, "train": [{**hw, "hotword_negative": True}]}, message_format="qwen3_asr")
+    with pytest.raises(ValueError, match="must be true"):
+        CatalogSwiftDataset({**catalog_config, "train": [{**nonspeech, "hotword_negative": 1}, hw]},
+                            message_format="qwen3_asr")
+
+
 @pytest.fixture
 def catalog_config(tmp_path):
     sr = 16000
