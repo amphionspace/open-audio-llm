@@ -8,7 +8,9 @@ final model is not used to build the strata, so its counts are not circular.
 Then: the segments the final outputs on where 11.17 judged "no speech" (the 533), by stratum, language and text; and the
 text-side counterpart, rows of zh/en/pt training text that are a lone filler or laughter.
 
-usage: t34_empty_strata.py
+With --write FILE, also writes the strata as "<segment id>\t<speech|blank>" lines (frozen; the non-speech gate reads it).
+
+usage: t34_empty_strata.py [--write FILE]
 """
 import collections
 import difflib
@@ -16,6 +18,7 @@ import gzip
 import itertools
 import json
 import re
+import sys
 
 R = "/workspace/data/ae-runs"
 RUNS = {
@@ -63,6 +66,9 @@ for i in ids:
     texts = [t for t in (out("11.17", i), out("start", i), out("qwen3-1.7b", i)) if len(t.split()) >= MIN_WORDS]
     agree = any(difflib.SequenceMatcher(None, a, b).ratio() >= AGREE for x, a in enumerate(texts) for b in texts[x + 1:])
     stratum[i] = "speech" if agree else "blank"
+if "--write" in sys.argv:
+    with open(sys.argv[sys.argv.index("--write") + 1], "w") as f:
+        f.writelines(f"{i}\t{stratum[i]}\n" for i in sorted(ids))
 print(f"== {len(ids)} empty-reference segments: {dict(collections.Counter(stratum.values()))}")
 for k in RUNS:
     c = collections.Counter(stratum[i] for i in ids if out(k, i))
