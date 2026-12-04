@@ -7,6 +7,7 @@ import fcntl
 import hashlib
 import json
 import os
+import shlex
 import shutil
 import signal
 import subprocess
@@ -20,6 +21,11 @@ import yaml
 from .handoff import HANDOFF_SCHEMA_VERSION
 from .run_config import absolute, child_environment, command, load_config, preview
 from .storage import StorageError, preflight_problems, pull, push, remote_path
+
+# W&B is only a record (user, 2026-12-04): a recorder that cannot reach W&B never fails, stops or delays the run. A dead
+# recorder is restarted this often; it resumes the same W&B run and uploads what it has not seen from the saved logs.
+TRACKER_RESTART_SECONDS = 600
+TRACKING_PENDING = "W&B 未核实，实验不受影响；记录进程会重试，也可事后补录："
 
 
 def now():
@@ -342,26 +348,29 @@ def execute(config, attempt):
                 stale = attempt / marker
                 if stale.exists():
                     stale.rename(attempt / f"{stale.stem}-{time.time_ns()}.json")
-            with (attempt / "logs/wandb.log").open("a") as log:
-                tracker = subprocess.Popen(
-                    tracked_command(config, attempt),
-                    env=tracking_env,
-                    stdout=log,
-                    stderr=subprocess.STDOUT,
-                    start_new_session=True,
-                )
-            children.append(tracker)
-            deadline = time.monotonic() + config["tracking"].get("startup_timeout", 180)
+            def start_tracker():
+                with (attempt / "logs/wandb.log").open("a") as log:
+                    started = subprocess.Popen(
+                        tracked_command(config, attempt),
+                        env=tracking_env,
+                        stdout=log,
+                        stderr=subprocess.STDOUT,
+                        start_new_session=True,
+                    )
+                children.append(started)
+                return started, time.monotonic()
+
+            backfill = shlex.join(tracked_command(config, attempt))
+            tracker, tracker_started = start_tracker()
+            deadline = tracker_started + config["tracking"].get("startup_timeout", 180)
             verification = attempt / "wandb-start-verification.json"
             while not verification.exists():
-                if (
-                    interrupted
-                    or tracker.poll() is not None
-                    or time.monotonic() > deadline
-                ):
-                    raise RuntimeError(
-                        "W&B startup metrics were not verified remotely; see logs/wandb.log"
-                    )
+                if interrupted:
+                    raise KeyboardInterrupt()
+                if tracker.poll() is not None or time.monotonic() > deadline:
+                    status["tracking"] = TRACKING_PENDING + backfill
+                    print("W&B startup not verified (logs/wandb.log); the run goes on", file=sys.stderr)
+                    break
                 time.sleep(0.2)
         for preparation in config.get("preflight", []):
             prepared = {**config, "task": preparation}
@@ -398,9 +407,9 @@ def execute(config, attempt):
                     tracker is not None
                     and tracker.poll() is not None
                     and not interrupted
+                    and time.monotonic() - tracker_started >= TRACKER_RESTART_SECONDS
                 ):
-                    os.killpg(process.pid, signal.SIGTERM)
-                    raise RuntimeError("W&B recorder stopped during execution")
+                    tracker, tracker_started = start_tracker()
                 time.sleep(0.1)
             code = process.returncode
             status["process_exit_code"] = code
@@ -440,20 +449,19 @@ def execute(config, attempt):
             status["execution"] = "interrupted"
         status.update(ended=now(), exit_code=code)
         write_json(attempt / "status.json", status)
-        if tracker is not None and tracker.poll() is None:
+        if tracker is not None:
+            # also when the recorder is dead: a later backfill run stops at this marker
             write_json(attempt / "tracking-stop.json", {"exit_code": code})
-            try:
-                tracker.wait(timeout=config["tracking"].get("finish_timeout", 90))
-            except subprocess.TimeoutExpired:
-                os.killpg(tracker.pid, signal.SIGTERM)
+            if tracker.poll() is None:
+                try:
+                    tracker.wait(timeout=config["tracking"].get("finish_timeout", 90))
+                except subprocess.TimeoutExpired:
+                    os.killpg(tracker.pid, signal.SIGTERM)
             if (
                 tracker.poll() != 0
                 or not (attempt / "wandb-verification.json").exists()
             ):
-                status["tracking"] = "远端结束状态未核实"
-                if code == 0:
-                    code = 1
-                    status.update(execution="failed", exit_code=code)
+                status["tracking"] = TRACKING_PENDING + backfill
             else:
                 status["tracking"] = json.loads(
                     (attempt / "wandb-verification.json").read_text()

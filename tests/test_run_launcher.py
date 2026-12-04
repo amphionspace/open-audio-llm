@@ -564,3 +564,25 @@ def test_cluster_submission_failure_is_recorded(tmp_path):
     )
     assert status["execution"] == "failed"
     assert "quota denied" in status["error"]
+
+
+def test_wandb_failure_never_stops_the_run(tmp_path, monkeypatch):
+    """W&B is only a record: a recorder that cannot start or dies leaves the run, its exit code and status alone."""
+    path, config = recipe(tmp_path)
+    worker = tmp_path / "worker.py"
+    worker.write_text(worker.read_text().replace("raise SystemExit", "import time; time.sleep(1); raise SystemExit"))
+    config["tracking"] = {"enabled": True, "python": sys.executable, "startup_timeout": 1}
+    path.write_text(yaml.safe_dump(config))
+    started = []
+    monkeypatch.setattr("open_audio_llm.cli.TRACKER_RESTART_SECONDS", 0)
+    monkeypatch.setattr(
+        "open_audio_llm.cli.tracked_command",
+        lambda config, attempt: started.append(1) or [sys.executable, "-c", "raise SystemExit(3)"],
+    )
+    assert main(["prepare", "--config", str(path)]) == 0
+    attempt = tmp_path / "tasks/prepare/attempts/001"
+    status = json.loads((attempt / "status.json").read_text())
+    assert status["execution"] == "completed" and status["exit_code"] == 0
+    assert status["tracking"].startswith("W&B 未核实")
+    assert (attempt / "tracking-stop.json").exists()
+    assert len(started) > 2  # the backfill command, the first recorder and at least one restart
