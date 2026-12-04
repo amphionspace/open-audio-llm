@@ -1,0 +1,99 @@
+# tasks/32 seventh round smoke (README "第七轮"): smoke-train-t32-stage2-r6.yaml with the round-7 CE / replay streams and
+# code-v7; dev GPU 7, 30 steps x grad_accum 2. Written by scripts/make_t32_r7_configs.py.
+version: 1
+runtime:
+  python: /workspace/workspace/mingdong/miniconda3/envs/oal-train/bin/python
+  cwd: /workspace/workspace/mingdong/repo/oal-clean-teacher
+  pythonpath:
+  - /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/shared/code-v7/src
+  - /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/shared/code-v7/audio-data-contract-src
+  - /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/scripts
+  gpus:
+  - 7
+  threads:
+    omp: 2
+    openblas: 1
+  environment:
+    TOKENIZERS_PARALLELISM: false
+    HF_HUB_OFFLINE: '1'
+    PYTHONUNBUFFERED: '1'
+    PYTORCH_ALLOC_CONF: expandable_segments:True
+    WANDB_HTTP_PROXY: http://127.0.0.1:7890
+    WANDB_HTTPS_PROXY: http://127.0.0.1:7890
+    PATH: /workspace/workspace/mingdong/.local-tools/ffmpeg-7.0.2-static/bin:/workspace/workspace/mingdong/miniconda3/envs/oal-train/bin:/usr/local/nvidia/bin:/usr/local/cuda/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+  distributed:
+    processes: 1
+    port: 29873
+task:
+  kind: train
+  module: ctx_kl_train
+  accepts_config: true
+  arguments:
+    --output_dir:
+      path: '{attempt}/artifacts/training'
+parameters:
+  init_model: /workspace/data/ts-overlap-20261119/task32-stage2/base-t31-dialog-s30000
+  export_base: /workspace/data/ts-overlap-20261119/task32-stage2/base-t31-dialog-s30000
+  ce_data: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/t32-ce-data-noctx-r7.yaml
+  replay_data: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/t32-replay-data-r7.yaml
+  steps: 30
+  kl_teacher_text_rules: true
+  dialog_ce:
+    tse_runtime: /workspace/data/ts-overlap-20261119/task31-stage1/runtime
+    pools: train_final4
+    every: 1
+    weight: 1.0
+    seed: 20261201
+    workers: 2
+  grad_accum: 2
+  kl_weight: 1.0
+  ce_text_only: false
+  decision_kl_weight: 0.0
+  decision_batch: 0
+  lr: 3.55e-06
+  min_lr: 1.0e-06
+  warmup_ratio: 0.1
+  weight_decay: 0.0
+  max_grad_norm: 1.0
+  frozen_prefixes:
+  - thinker.model.embed_tokens
+  - thinker.audio_tower
+  save_fractions:
+  - 1.0
+  checkpoint_root: /workspace/data/ts-overlap-20261119/task32-stage2/smoke-r7/checkpoints
+  seed: 20261129
+  ce_workers: 2
+  replay_workers: 6
+  log_every: 10
+preflight:
+- kind: prepare
+  module: open_audio_llm.data.catalog_cache
+  arguments:
+    --data_config: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/t32-ce-data-noctx-r7.yaml
+    --batch-size: 1
+    --world-size: 1
+    --preflight-report:
+      path: '{attempt}/artifacts/data-preflight-ce.json'
+- kind: prepare
+  module: open_audio_llm.data.catalog_cache
+  arguments:
+    --data_config: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/t32-replay-data-r7.yaml
+    --batch-size: 1
+    --world-size: 1
+    --preflight-report:
+      path: '{attempt}/artifacts/data-preflight-replay.json'
+recording:
+  attempts_dir:
+    path: ../tasks/32-stage2-llm-arabic/attempts-smoke-r7
+tracking:
+  pythonpath:
+  - /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/shared/code-v7/src
+  enabled: true
+  python: /workspace/workspace/mingdong/miniconda3/envs/oal-train/bin/python
+  credentials_file: /workspace/workspace/mingdong/.config/open-audio-llm/wandb-cluster.sh
+  entity: 1016097967-amphion
+  project: open-audio-llm
+  name: AmphionASR-ts-overlap-t32-stage2-noctx-r7-emptyaudio-hwneg-smoke30-acc2-fromt31s30k-1gpu-codev7
+  interval: 5
+  startup_timeout: 180
+  finish_timeout: 300
