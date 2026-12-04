@@ -13,8 +13,7 @@ E=/workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119
 O=/workspace/data/ts-overlap-20261119/$SUB/gate-$T; L=$O/logs
 AEM=/workspace/workspace/mingdong/scratch/acp-dev/ae-models.sh
 echo "node ip $(hostname -I) $(date -u +%FT%TZ)" > $L/node-0.txt
-for _ in $(seq 120); do [ -f $O/wandb-ready ] && break; sleep 20; done
-[ -f $O/wandb-ready ] || { echo "no wandb-ready flag $(date -u +%FT%TZ)" >> $L/status.txt; exit 3; }
+# no wait for W&B admission: the suites record offline and upload afterwards (eval_lanes.sh)
 for _ in $(seq 90); do bash $AEM fetch $NAME > /dev/null 2>&1 && break; sleep 60; done
 bash $AEM fetch $NAME > /dev/null 2>&1 || { echo "$NAME not cached $(date -u +%FT%TZ)" >> $L/status.txt; exit 3; }
 export PACK=$E/shared/pack-mtp-cap AE_ENV=/workspace/data/ts-overlap-20261119/ar-baseline/ae-ca7d87f-venv NO_REUSE=1

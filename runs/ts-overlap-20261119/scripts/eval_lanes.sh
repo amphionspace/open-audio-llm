@@ -42,16 +42,23 @@ lane() { local ga=$1 gt=$2 pa=$3 pt=$4; shift 4
   echo "servers $pa/$pt ready $(date -u +%FT%TZ)"
   local r=0
   for x in "$@"; do local src=${x%%/*} s=${x##*/}; mk $src $s $pa $pt || { r=1; continue; }
-    env -u PYTHONPATH ${AE_ENV:-$ENVS/amphion-eval}/bin/ae open-audio-llm after-training --handoff $O/handoff.json --config $O/after-training-$s.yaml > $L/eval-$s.log 2>&1
-    e=$?; echo "$T $s exit=$e $(date -u +%FT%TZ)"; [ $e = 0 ] || r=1; done
+    WANDB_MODE=offline env -u PYTHONPATH ${AE_ENV:-$ENVS/amphion-eval}/bin/ae open-audio-llm after-training --handoff $O/handoff.json --config $O/after-training-$s.yaml > $L/eval-$s.log 2>&1
+    e=$?; echo "$T $s exit=$e $(date -u +%FT%TZ)"; [ $e = 0 ] || r=1; wbsync $s & done
   # wait for the whole process groups (the EngineCore outlives the API server): a lane started next on these GPUs
   # otherwise profiles memory while it is being freed and vLLM aborts ("Initial free memory ... current free memory")
-  kill -TERM -$a -$b; wait $a $b 2>/dev/null; while pgrep -g $a >/dev/null || pgrep -g $b >/dev/null; do sleep 5; done; return $r; }
+  kill -TERM -$a -$b; wait $a $b 2>/dev/null; while pgrep -g $a >/dev/null || pgrep -g $b >/dev/null; do sleep 5; done; wait; return $r; }
 source /workspace/workspace/mingdong/.config/open-audio-llm/wandb-cluster.sh >/dev/null 2>&1
 export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 PYTHONUNBUFFERED=1 AMPHION_EVAL_HOME=/workspace/data/ae-state
 # W&B goes through a dev-machine forwarder that only admits listed node IPs; WB_PROXY picks which one.
 WB=${WB_PROXY:-http://10.119.17.252:17920}
 export WANDB_HTTP_PROXY=$WB WANDB_HTTPS_PROXY=$WB
+# W&B is only a record (user, 12-04): each suite records offline, so W&B can never fail or stall an evaluation; after the
+# suite its run (the "output" of the log's last line) is uploaded in the background, bounded. What did not upload is
+# listed as "pending" in logs/wandb-sync.txt; wandb_backfill.sh uploads it from the dev machine.
+wbsync() { local out d; out=$(tail -1 $L/eval-$1.log | python3 -c "import json,sys; print(json.load(sys.stdin)['output'])" 2>/dev/null) || return 0
+  for d in $out/wandb/offline-run-*; do [ -d "$d" ] || continue
+    timeout 300 ${AE_ENV:-$ENVS/amphion-eval}/bin/python -m wandb sync "$d" > /dev/null 2>&1 && echo "synced $d" || echo "pending $d"
+  done >> $L/wandb-sync.txt; }
 export AUDIO_DATA_CATALOG=${CATALOG:-/workspace/data/registry/catalog} AUDIO_DATA_ROOTS_FILE=${ROOTS:-/workspace/data/registry/roots.json}
 pids=(); i=0
 for spec in "$@"; do lane $((GB+2*i)) $((GB+2*i+1)) $((PB+10*i)) $((PB+10*i+1)) $spec & pids+=($!); i=$((i+1)); sleep 60; done

@@ -12,7 +12,7 @@ data brought to docs/guides/empty-audio.md. Nothing else changes (start, teacher
    weight x H/P (H = hotword-prompted CE samples, P = plain-ASR CE samples), so the hotword-prompted CE has the same
    empty share as plain ASR and the same source mix ("来源构成与普通识别的空目标来源相同"). Round 6 had none: every
    hotword-prompted sample had speech, and output under hotwords on blank segments rose to 40.4% (11.17 30.6%).
-Code snapshot code-v6 (= code-v5 + hotword_negative). Epoch = window = the new total (one CE epoch is the run).
+Code snapshot code-v7 (= code-v5 + hotword_negative + W&B never stops the run). Epoch = window = the new total (one CE epoch is the run).
 usage: oal-train python -I make_t32_r7_configs.py MUSAN_LISTS_DIR   (writes configs/t32-ce-data-noctx-r7.yaml,
 configs/t32-replay-data-r7.yaml, configs/train-t32-stage2-noctx-r7.yaml, configs/smoke-train-t32-stage2-r7.yaml;
 prints the steps)"""
@@ -121,7 +121,7 @@ def main():
     for old, new, count in (("configs/t32-ce-data-noctx-r6.yaml", "configs/t32-ce-data-noctx-r7.yaml", 2),
                             ("configs/t32-replay-data-r5.yaml", "configs/t32-replay-data-r7.yaml", 2),
                             ("task32-stage2/checkpoints-noctx-r6", "task32-stage2/checkpoints-noctx-r7", 1),
-                            ("shared/code-v5/", "shared/code-v6/", 3),
+                            ("shared/code-v5/", "shared/code-v7/", 3),
                             # the dev machine's IP since its 12-03 restart (the W&B forwarder runs there; task 34 uses it)
                             ("http://10.119.18.89:17922", "http://10.119.18.112:17922", 2),
                             ("  steps: 18947\n", f"  steps: {steps}\n", 1)):
@@ -129,10 +129,10 @@ def main():
         body = body.replace(old, new)
     lines = body.splitlines(keepends=True)
     (i,) = [k for k, line in enumerate(lines) if line.startswith("  name: AmphionASR-")]
-    lines[i] = f"  name: {NAME}-{steps}steps-codev6\n"
+    lines[i] = f"  name: {NAME}-{steps}steps-codev7\n"
     assert len(lines[i].split(": ", 1)[1].strip()) <= 123, "W&B names are <= 128 chars incl. -NNN"
     new_head = ("# tasks/32 seventh round, the Arabic delivery round (README \"第七轮\"): train-t32-stage2-noctx-r6.yaml with the CE\n"
-                f"# stream t32-ce-data-noctx-r7.yaml, replay t32-replay-data-r7.yaml (empty-audio definition), code-v6, steps {steps}\n"
+                f"# stream t32-ce-data-noctx-r7.yaml, replay t32-replay-data-r7.yaml (empty-audio definition), code-v7, steps {steps}\n"
                 "# (one CE epoch), its own checkpoint_root and W&B name. Written by scripts/make_t32_r7_configs.py.\n")
     (C / "train-t32-stage2-noctx-r7.yaml").write_text(new_head + "version: 1\n" + "".join(lines))
     smoke = (C / "smoke-train-t32-stage2-r6.yaml").read_text()
@@ -141,15 +141,15 @@ def main():
                             ("configs/t32-replay-data-r5.yaml", "configs/t32-replay-data-r7.yaml", 2),
                             ("task32-stage2/smoke-r6/", "task32-stage2/smoke-r7/", 1),
                             ("attempts-smoke-r6", "attempts-smoke-r7", 1),
-                            ("shared/code-v5/", "shared/code-v6/", 3),
+                            ("shared/code-v5/", "shared/code-v7/", 3),
                             ("  gpus:\n  - 7\n", f"  gpus:\n  - {SMOKE_GPU}\n", 1),
                             ("noctx-r6-en2x-kltextrules-smoke30", "noctx-r7-emptyaudio-hwneg-smoke30", 1),
-                            ("-codev5\n", "-codev6\n", 1)):
+                            ("-codev5\n", "-codev7\n", 1)):
         assert body.count(old) == count, (old, body.count(old))
         body = body.replace(old, new)
     (C / "smoke-train-t32-stage2-r7.yaml").write_text(
         f"# tasks/32 seventh round smoke (README \"第七轮\"): smoke-train-t32-stage2-r6.yaml with the round-7 CE / replay streams and\n"
-        f"# code-v6; dev GPU {SMOKE_GPU}, 30 steps x grad_accum 2. Written by scripts/make_t32_r7_configs.py.\n"
+        f"# code-v7; dev GPU {SMOKE_GPU}, 30 steps x grad_accum 2. Written by scripts/make_t32_r7_configs.py.\n"
         + "version: 1\n" + body)
     print(f"CE total {total} (round 6 {base}), hotword negatives {neg} in {len(twins)} rows (H {hot}, P {plain}), steps {steps}")
 
