@@ -489,7 +489,9 @@ GigaSpeech test 里没有参考文本的 5,446 段（普通识别），终版输
 | 门槛只在空白层判（用户"其余按建议"含这一条） | 分层名单固定为 [cause-1204/gigaspeech-test-empty-strata-v1.tsv](cause-1204/gigaspeech-test-empty-strata-v1.tsv)（空白 4,678 / 可懂人声 768），脚本 `scripts/t34_nonspeech_gate.py`。11.17 空白层：普通识别 577（12.3%），热词模式 30.6%（旧推理栈，同栈补测后替换）。葡语终版 23.0% / 56.3%，阿语候选 19.4% / 40.4%，都不过。说明两点：一是起点（阿语候选）参与了分层投票，它的数不如终版干净；二是空白层里仍有单个短词和三个模型都没转写的独唱片段，按定义这两类该转写，却记作误输出。这类至多几十段，差距约 500 段，结论不变 |
 | 热词提示让空白误输出变多 | 11.17 自己就有：空白层不带热词 12.2%，20 / 50 / 100 个热词 27.0% / 41.5% / 41.8%，和线上反馈一致 |
 | 中文整行只有笑声的行 | 名单已建，还没有配方引用，下一轮配方换用： `/workspace/data/ts-overlap-20261119/task34-stage3-pt/exclude-laugh-1204/`：WenetSpeech 891 条（已和原评测隔离名单 1,323 条合并，共 2,214）、AISHELL-2 4、RAMC 8；脚本 `scripts/t34_zh_laugh_exclude.py` |
-| 葡语事件标签 | amphiondata-db 的葡语修订版本处理 |
+| 葡语事件标签 | amphiondata-db 的修订版本 pt-train-v3-20261204（adc #392）已删掉事件标签、只剩事件词的行和超短未核验行；7 个来源换到 v3（cetuc、fleurs_pt 仍 v2，mls_pt 仍 v1）。db 12-04 说还要在同一版本里补删约 120 行残留事件词（文件会变），发"可用"前不起训 |
+| 只有一个引擎读对的葡语超短句 | 按规范不进训练（db 留给交付线定）：v3 里 reason too_short 且 CER 为 0 的引擎少于两个的行，emilia2 24,940、coraa 7,571、coraa_mupe 2,145、NURC-SP 1,179、YODAS 3,121（beleza / obrigado / tchau / amém 最多）、mTEDx 152，共 39,108；Common Voice 照旧豁免（有听众投票）。名单 `/workspace/data/ts-overlap-20261119/task34-stage3-pt/exclude-v3-short-1engine/`（已并入 v3 登记的排除行），脚本 `scripts/t34_pt_short_two_engine.py` |
+| 第二轮配置 | `scripts/make_t34r2_configs.py` 加了第 3 项改动，重新生成 `configs/t34r2-ce-data-pt.yaml`：13 个葡语条目换 v3 并用上面的名单，热词名单按 v3 重建，3 个中文条目接上笑声名单；训练配置和步数（19,045）不变，所有名单 ID 都能在对应数据里找到。db 补完 v3 后要重跑这个脚本和上面两个名单脚本，再核对一遍 |
 | 中英阿西文本里的嵌入事件标签 | 已扫，没有（vitw 2 行，可忽略） |
 | MUSAN 音乐里带唱词的片段 | 现在整体标空，违反"只有歌声要转写"。本地没有 MUSAN 的人声标注，已请 audio-data-contract-cd 用这周的节点，给 24,000 段（约 38 小时）跑 Qwen3-ASR-1.7B 和 FireRedASR2-AED，交回原始输出。分类规则待定（不能"有一个引擎写字就不用"，单个引擎在空白上写字很常见），倾向只移出两者都写出相近文字的片段。判完之前，下一轮不能用现在的音乐池 |
 | 远讲池、背景人声池 | 已符合定义，不改 |

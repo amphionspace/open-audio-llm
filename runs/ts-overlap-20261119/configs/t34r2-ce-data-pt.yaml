@@ -1,6 +1,7 @@
 # tasks/34 round 2, CE stream of scripts/ctx_kl_train.py; written by scripts/make_t34r2_configs.py (S_PT 0.6, S_AR 0.33, NEG_PER_LANG 6000).
 # = configs/t34-ce-data-pt.yaml with Portuguese x 0.6 (141002), its Arabic retention rows replaced by round 6's Arabic block x 0.33,
-# zh / en / es single-speaker TS present-only + absent-only rows from the replay (18000), the other rows unchanged.
+# zh / en / es single-speaker TS present-only + absent-only rows from the replay (18000), the other rows unchanged;
+# Portuguese on pt-train-v3-20261204 and the empty-audio exclude lists (docs/guides/empty-audio.md).
 # replay.epoch_samples = window_samples = 304720 = 16 x 19045 steps: one CE epoch is the run.
 augmentation:
   enrollment_noise_snr_db:
@@ -173,47 +174,50 @@ batching:
   packing: sorted
 train:
 - dataset_id: emilia2
-  version: pt-train-v2-20261129
+  version: pt-train-v3-20261204
   split: train
   task: asr
   require_clean_pass: true
-  exclude_records: /workspace/data/datasets/emilia2/versions/pt-train-v2-20261129/exclude-records-eval-isolation.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task34-stage3-pt/exclude-v3-short-1engine/emilia2-exclude.txt
   weight: 5581
 - dataset_id: coraa
-  version: pt-train-v2-20261129
+  version: pt-train-v3-20261204
   split: train
   task: asr
   require_clean_pass: true
-  exclude_records: /workspace/data/datasets/coraa/versions/pt-train-v2-20261129/exclude-records.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task34-stage3-pt/exclude-v3-short-1engine/coraa-exclude.txt
   weight: 5581
 - dataset_id: coraa_mupe
-  version: pt-train-v2-20261129
+  version: pt-train-v3-20261204
   split: train
   task: asr
   require_clean_pass: true
   weight: 5581
+  exclude_records: /workspace/data/ts-overlap-20261119/task34-stage3-pt/exclude-v3-short-1engine/coraa_mupe-exclude.txt
 - dataset_id: coraa_nurc_sp
-  version: pt-train-v2-20261129
+  version: pt-train-v3-20261204
   split: train
   task: asr
   require_clean_pass: true
   weight: 5581
+  exclude_records: /workspace/data/ts-overlap-20261119/task34-stage3-pt/exclude-v3-short-1engine/coraa_nurc_sp-exclude.txt
 - dataset_id: mtedx
-  version: pt-train-v2-20261129
+  version: pt-train-v3-20261204
   split: train
   task: asr
   require_clean_pass: true
   max_duration: 120
-  exclude_records: /workspace/data/datasets/mtedx/versions/pt-train-v2-20261129/exclude-records.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task34-stage3-pt/exclude-v3-short-1engine/mtedx-exclude.txt
   weight: 5581
 - dataset_id: yodas_granary_es_pt
-  version: pt-train-v2-20261129
+  version: pt-train-v3-20261204
   split: train
   task: asr
   require_clean_pass: true
   weight: 5581
+  exclude_records: /workspace/data/ts-overlap-20261119/task34-stage3-pt/exclude-v3-short-1engine/yodas_granary_es_pt-exclude.txt
 - dataset_id: common_voice_pt
-  version: pt-train-v1-20261117
+  version: pt-train-v3-20261204
   split: train
   task: asr
   require_clean_pass: true
@@ -237,49 +241,52 @@ train:
   require_clean_pass: true
   weight: 698
 - dataset_id: coraa
-  version: pt-train-v2-20261129
+  version: pt-train-v3-20261204
   split: train
   task: asr_hotwords
   require_clean_pass: true
-  include_records: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/records/include-hotwords-coraa@pt-train-v2-20261129-train.txt
-  exclude_records: /workspace/data/datasets/coraa/versions/pt-train-v2-20261129/exclude-records.txt
+  include_records: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/records/include-hotwords-coraa@pt-train-v3-20261204-train.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task34-stage3-pt/exclude-v3-short-1engine/coraa-exclude.txt
   weight: 7838
 - dataset_id: coraa_mupe
-  version: pt-train-v2-20261129
+  version: pt-train-v3-20261204
   split: train
   task: asr_hotwords
   require_clean_pass: true
-  include_records: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/records/include-hotwords-coraa_mupe@pt-train-v2-20261129-train.txt
+  include_records: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/records/include-hotwords-coraa_mupe@pt-train-v3-20261204-train.txt
   weight: 7837
+  exclude_records: /workspace/data/ts-overlap-20261119/task34-stage3-pt/exclude-v3-short-1engine/coraa_mupe-exclude.txt
 - dataset_id: coraa_nurc_sp
-  version: pt-train-v2-20261129
+  version: pt-train-v3-20261204
   split: train
   task: asr_hotwords
   require_clean_pass: true
-  include_records: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/records/include-hotwords-coraa_nurc_sp@pt-train-v2-20261129-train.txt
+  include_records: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/records/include-hotwords-coraa_nurc_sp@pt-train-v3-20261204-train.txt
   weight: 7837
+  exclude_records: /workspace/data/ts-overlap-20261119/task34-stage3-pt/exclude-v3-short-1engine/coraa_nurc_sp-exclude.txt
 - dataset_id: mtedx
-  version: pt-train-v2-20261129
+  version: pt-train-v3-20261204
   split: train
   task: asr_hotwords
   require_clean_pass: true
   max_duration: 120
-  include_records: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/records/include-hotwords-mtedx@pt-train-v2-20261129-train.txt
-  exclude_records: /workspace/data/datasets/mtedx/versions/pt-train-v2-20261129/exclude-records.txt
+  include_records: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/records/include-hotwords-mtedx@pt-train-v3-20261204-train.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task34-stage3-pt/exclude-v3-short-1engine/mtedx-exclude.txt
   weight: 7837
 - dataset_id: yodas_granary_es_pt
-  version: pt-train-v2-20261129
+  version: pt-train-v3-20261204
   split: train
   task: asr_hotwords
   require_clean_pass: true
-  include_records: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/records/include-hotwords-yodas_granary_es_pt@pt-train-v2-20261129-train.txt
+  include_records: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/records/include-hotwords-yodas_granary_es_pt@pt-train-v3-20261204-train.txt
   weight: 7837
+  exclude_records: /workspace/data/ts-overlap-20261119/task34-stage3-pt/exclude-v3-short-1engine/yodas_granary_es_pt-exclude.txt
 - dataset_id: common_voice_pt
-  version: pt-train-v1-20261117
+  version: pt-train-v3-20261204
   split: train
   task: asr_hotwords
   require_clean_pass: true
-  include_records: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/records/include-hotwords-common_voice_pt@pt-train-v1-20261117-train.txt
+  include_records: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/records/include-hotwords-common_voice_pt@pt-train-v3-20261204-train.txt
   weight: 1959
 - dataset_id: mls_pt
   version: pt-train-v1-20261117
@@ -1675,7 +1682,7 @@ train:
   task: asr
   version: train-punc-v1-20261102-final-v6-20261201
   weight: 7331
-  exclude_records: /workspace/data/datasets/wenetspeech_clean/versions/train-punc-v1-20261102-final-v6-20261201/exclude-records-eval-isolation.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task34-stage3-pt/exclude-laugh-1204/wenetspeech_clean-exclude.txt
 - dataset_id: common_voice_en
   split: train
   task: asr
@@ -1706,6 +1713,7 @@ train:
   task: asr
   version: train-punc-v1-20261102-final-v4-20261127
   weight: 2094
+  exclude_records: /workspace/data/ts-overlap-20261119/task34-stage3-pt/exclude-laugh-1204/aishell2-exclude.txt
 - dataset_id: librispeech
   split: train
   task: asr
@@ -1723,6 +1731,7 @@ train:
   task: asr
   version: train-punc-v1-20261102-final-v4-20261127
   weight: 660
+  exclude_records: /workspace/data/ts-overlap-20261119/task34-stage3-pt/exclude-laugh-1204/magicdata_ramc-exclude.txt
 - dataset_id: common_voice_zh
   split: train
   task: asr

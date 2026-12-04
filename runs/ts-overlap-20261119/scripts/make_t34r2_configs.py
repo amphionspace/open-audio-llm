@@ -10,6 +10,11 @@ round 1's checkpoint-4848 already failed:
    as present-only and target-absent-only rows, the online_mix copied verbatim from the replay rows
    (aishellmix / librimix train_1spk, ts_scene_pool es-1spk), present : absent at the replay's ratio, NEG_PER_LANG rows
    per language, so CE trains both sides of the decision (absent only would make their TS CE all "silent").
+3. Data per docs/guides/empty-audio.md (user 12-04): Portuguese moves to amphiondata-db's pt-train-v3-20261204 (event
+   tags and unverifiable short rows removed upstream) for the seven sources it covers, minus the too-short rows only one
+   engine read (lists of scripts/t34_pt_short_two_engine.py), with hotword include lists rebuilt on v3; the Chinese
+   sources lose their lone-laughter rows (lists of scripts/t34_zh_laugh_exclude.py). Every list already merges its
+   version's registered excludes, so it replaces the old exclude_records.
 The replay stream is round 1's file unchanged. Other CE rows unchanged.
 usage: oal-train python -I make_t34r2_configs.py [S_PT S_AR NEG_PER_LANG]   (writes t34r2-ce-data-pt.yaml and
 train-t34r2-stage3-pt.yaml, prints the sizes and steps; does not touch round 1's files)"""
@@ -19,6 +24,9 @@ import sys
 from pathlib import Path
 
 import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import make_t34_pt_configs as pt_configs  # noqa: E402  (catalog lookups and hotword include lists)
 
 E = Path(__file__).resolve().parents[1]
 C = E / "configs"
@@ -32,6 +40,12 @@ EN = ("gigaspeech", "common_voice_en", "librispeech", "fleurs_en")
 # (dataset_id, split, version prefix) of the replay's single-speaker mixes per language
 SINGLE = {"zh": ("aishellmix", "train_1spk", "pack3-"), "en": ("librimix", "train_1spk", "960-"),
           "es": ("ts_scene_pool", "es", "es-1spk-")}
+PT3 = "pt-train-v3-20261204"
+TO_V3 = ("emilia2", "coraa", "coraa_mupe", "coraa_nurc_sp", "mtedx", "yodas_granary_es_pt", "common_voice_pt")
+LISTS = Path("/workspace/data/ts-overlap-20261119/task34-stage3-pt")
+LAUGH = (("wenetspeech_clean", "train-punc-v1-20261102-final-v6-20261201"),
+         ("aishell2", "train-punc-v1-20261102-final-v4-20261127"),
+         ("magicdata_ramc", "train-punc-v1-20261102-final-v4-20261127"))
 
 
 def integer_weights(values, total):
@@ -52,6 +66,38 @@ def scale(rows, factor, total=None):
 
 def asr_rows(rows):
     return sum(r["weight"] for r in rows if r.get("task") in ("asr", "asr_hotwords") and r["dataset_id"] != "ts_nonspeech_pool")
+
+
+def apply_definition(rows):
+    """Change 3 of the docstring, in place."""
+    entries = pt_configs.catalog()
+    includes, laugh = {}, 0
+    for r in rows:
+        ds = r["dataset_id"]
+        if ds in TO_V3 and str(r["version"]).startswith("pt-train-"):
+            r["version"] = PT3
+            d = pt_configs.current(entries, ds, PT3)
+            short = LISTS / "exclude-v3-short-1engine" / f"{ds}-exclude.txt"
+            if short.exists():
+                r["exclude_records"] = str(short)
+            elif (x := pt_configs.exclude_list(d)):
+                r["exclude_records"] = str(x)
+            else:
+                r.pop("exclude_records", None)
+            if "include_records" in r:
+                if ds not in includes:
+                    includes[ds] = pt_configs.hotword_include(d)[0]
+                r["include_records"] = includes[ds]
+        elif (ds, r["version"]) in LAUGH:
+            assert r.get("task") == "asr", r
+            r["exclude_records"] = str(LISTS / "exclude-laugh-1204" / f"{ds}-exclude.txt")
+            laugh += 1
+    assert laugh == len(LAUGH), laugh
+    moved = sum(1 for r in rows if r["version"] == PT3)
+    left = sorted({(r["dataset_id"], r["version"]) for r in rows if str(r["version"]).startswith("pt-train-") and r["version"] != PT3})
+    print(f"  empty-audio: {moved} Portuguese rows on {PT3}, hotword lists rebuilt for {sorted(includes)}; still on older"
+          f" versions {left}; laughter lists on {laugh} Chinese rows")
+    return rows
 
 
 def main():
@@ -104,14 +150,15 @@ def main():
     if ratio > RATIO_MAX:
         raise SystemExit(f"new-language / English ratio {ratio:.2f} > {RATIO_MAX}")
     out = copy.deepcopy(ce)
-    out["train"] = pt_new + ar_new + neg + keep
+    out["train"] = apply_definition(pt_new + ar_new + neg + keep)
     out["replay"] = {"epoch_samples": epoch, "window_samples": epoch}
     CE_OUT.write_text(
         f"# tasks/34 round 2, CE stream of scripts/ctx_kl_train.py; written by scripts/make_t34r2_configs.py"
         f" (S_PT {S_PT}, S_AR {S_AR}, NEG_PER_LANG {NEG_PER_LANG}).\n"
         f"# = configs/{CE_T34.name} with Portuguese x {S_PT} ({pt_total}), its Arabic retention rows replaced by round 6's"
         f" Arabic block x {S_AR},\n# zh / en / es single-speaker TS present-only + absent-only rows from the replay"
-        f" ({sum(r['weight'] for r in neg)}), the other rows unchanged.\n"
+        f" ({sum(r['weight'] for r in neg)}), the other rows unchanged;\n# Portuguese on {PT3} and the empty-audio"
+        f" exclude lists (docs/guides/empty-audio.md).\n"
         f"# replay.epoch_samples = window_samples = {epoch} = {RANKS} x {steps} steps: one CE epoch is the run.\n"
         + yaml.safe_dump(out, allow_unicode=True, sort_keys=False, width=160))
 
