@@ -13,12 +13,15 @@ round 1's checkpoint-4848 already failed:
 3. Data per docs/guides/empty-audio.md (user 12-04): Portuguese moves to amphiondata-db's pt-train-v3-20261204 (event
    tags and unverifiable short rows removed upstream) for the seven sources it covers, minus the too-short rows only one
    engine read (lists of scripts/t34_pt_short_two_engine.py), with hotword include lists rebuilt on v3; the Chinese
-   sources lose their lone-laughter rows (lists of scripts/t34_zh_laugh_exclude.py). Every list already merges its
-   version's registered excludes, so it replaces the old exclude_records.
+   sources lose their lone-laughter rows (lists of scripts/t34_zh_laugh_exclude.py); the Portuguese TS scene pools lose
+   the records whose target sentence is a row v3 dropped (0.10-0.16% per pool, e.g. "Muito.", "Chivatergeza.";
+   amphiondata-db's pt-train-20261129/v3-1204/ts-pool-overlap.json). Every list already merges its version's
+   registered excludes, so it replaces the old exclude_records.
 The replay stream is round 1's file unchanged. Other CE rows unchanged.
 usage: oal-train python -I make_t34r2_configs.py [S_PT S_AR NEG_PER_LANG]   (writes t34r2-ce-data-pt.yaml and
 train-t34r2-stage3-pt.yaml, prints the sizes and steps; does not touch round 1's files)"""
 import copy
+import json
 import math
 import sys
 from pathlib import Path
@@ -43,6 +46,7 @@ SINGLE = {"zh": ("aishellmix", "train_1spk", "pack3-"), "en": ("librimix", "trai
 PT3 = "pt-train-v3-20261204"
 TO_V3 = ("emilia2", "coraa", "coraa_mupe", "coraa_nurc_sp", "mtedx", "yodas_granary_es_pt", "common_voice_pt")
 LISTS = Path("/workspace/data/ts-overlap-20261119/task34-stage3-pt")
+TS_OVERLAP = Path("/workspace/workspace/mingdong/data/amphiondata/pt-train-20261129/v3-1204/ts-pool-overlap.json")
 LAUGH = (("wenetspeech_clean", "train-punc-v1-20261102-final-v6-20261201"),
          ("aishell2", "train-punc-v1-20261102-final-v4-20261127"),
          ("magicdata_ramc", "train-punc-v1-20261102-final-v4-20261127"))
@@ -71,7 +75,8 @@ def asr_rows(rows):
 def apply_definition(rows):
     """Change 3 of the docstring, in place."""
     entries = pt_configs.catalog()
-    includes, laugh = {}, 0
+    includes, laugh, ts = {}, 0, 0
+    overlap = json.loads(TS_OVERLAP.read_text())
     for r in rows:
         ds = r["dataset_id"]
         if ds in TO_V3 and str(r["version"]).startswith("pt-train-"):
@@ -88,6 +93,13 @@ def apply_definition(rows):
                 if ds not in includes:
                     includes[ds] = pt_configs.hotword_include(d)[0]
                 r["include_records"] = includes[ds]
+        elif ds == "ts_scene_pool" and overlap.get(r["version"], {}).get("list"):
+            assert "exclude_records" not in r, r
+            x = LISTS / "exclude-v3-ts-pool" / f"{r['version']}.txt"
+            x.parent.mkdir(exist_ok=True)
+            x.write_text("\n".join(sorted(e["record_id"] for e in overlap[r["version"]]["list"])) + "\n")
+            r["exclude_records"] = str(x)
+            ts += 1
         elif (ds, r["version"]) in LAUGH:
             assert r.get("task") == "asr", r
             r["exclude_records"] = str(LISTS / "exclude-laugh-1204" / f"{ds}-exclude.txt")
@@ -96,7 +108,7 @@ def apply_definition(rows):
     moved = sum(1 for r in rows if r["version"] == PT3)
     left = sorted({(r["dataset_id"], r["version"]) for r in rows if str(r["version"]).startswith("pt-train-") and r["version"] != PT3})
     print(f"  empty-audio: {moved} Portuguese rows on {PT3}, hotword lists rebuilt for {sorted(includes)}; still on older"
-          f" versions {left}; laughter lists on {laugh} Chinese rows")
+          f" versions {left}; laughter lists on {laugh} Chinese rows; dropped-target lists on {ts} TS scene rows")
     return rows
 
 
