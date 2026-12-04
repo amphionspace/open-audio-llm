@@ -165,7 +165,8 @@ def log_wandb(ts_run, result):
     import wandb
 
     run = json.load(open(os.path.join(ts_run, "run.json")))
-    entity, project = run["wandb_url"].split("wandb.ai/")[1].split("/")[:2]
+    # an evaluation recorded offline (eval_lanes.sh, 12-04) has no URL; its run is uploaded under the project default
+    entity, project = (run["wandb_url"] or "wandb.ai/1016097967-amphion/open-audio-llm/").split("wandb.ai/")[1].split("/")[:2]
     summary = {}
     flatten("breakdown", result, summary)
     w = wandb.init(entity=entity, project=project, id=run["run_id"], resume="must")
@@ -201,7 +202,10 @@ def main():
     if result.get("interference"):
         print("  interference", result["interference"])
     if args.wandb:
-        log_wandb(args.ts_run, result)
+        try:  # W&B is only a record: the breakdown is written either way
+            log_wandb(args.ts_run, result)
+        except Exception as exc:  # noqa: BLE001
+            print(f"W&B not updated ({exc}); rerun with W&B once the run is uploaded", flush=True)
 
 
 if __name__ == "__main__":

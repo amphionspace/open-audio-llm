@@ -205,7 +205,8 @@ def log_wandb(run_dir, result):
     import wandb
 
     run = json.load(open(os.path.join(run_dir, "run.json")))
-    entity, project = run["wandb_url"].split("wandb.ai/")[1].split("/")[:2]
+    # an evaluation recorded offline (eval_lanes.sh, 12-04) has no URL; its run is uploaded under the project default
+    entity, project = (run["wandb_url"] or "wandb.ai/1016097967-amphion/open-audio-llm/").split("wandb.ai/")[1].split("/")[:2]
     summary = {}
     flatten("meeting", result, summary)
     w = wandb.init(entity=entity, project=project, id=run["run_id"], resume="must")
@@ -241,7 +242,10 @@ def main():
             print("  matched", split, {k: v for k, v in r.items() if k != "by_sim"})
     if args.wandb:
         for name, runs in models:
-            log_wandb(runs[0], result[name])
+            try:  # W&B is only a record: the report is written either way
+                log_wandb(runs[0], result[name])
+            except Exception as exc:  # noqa: BLE001
+                print(f"W&B not updated for {name} ({exc}); rerun with W&B once the run is uploaded", flush=True)
 
 
 if __name__ == "__main__":
