@@ -154,6 +154,16 @@ def test_large_files_get_a_cos_copy_in_the_upload_plan(tmp_path, adc, monkeypatc
     assert module._ab_path("cos://bucket/a/b.txt") == "bucket:a/b.txt"
 
 
+def test_large_declarations_snapshot_stays_in_flow(tmp_path, adc):
+    path = write_spec(tmp_path, adc)
+    big = path.parent / "big.json"
+    big.write_bytes(b"x" * (module.MAX_STORED_BYTES + 1))
+    builder = Builder(path)
+    builder.add_file("data-declarations.json", big, "data-declarations")
+    entry = builder.files["data-declarations.json"]
+    assert "uri" not in entry and (builder.out / "files" / "data-declarations.json").is_file()
+
+
 def test_dirty_catalog_is_refused(tmp_path, adc):
     path = write_spec(tmp_path, adc)
     (adc / "catalog" / "pool.yaml").write_text("[]\n")

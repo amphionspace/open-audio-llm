@@ -30,6 +30,8 @@ SOURCE_REF = re.compile(r"([a-z0-9_]+)[@:]([A-Za-z0-9._-]+)")
 COS_TOOL = Path.home() / ".local" / "bin" / "ab"
 # Files up to this size are uploaded to Flow; larger ones are read from their COS copy.
 MAX_STORED_BYTES = 512 * 1024
+# The data-declarations snapshot is always stored in Flow (training-recipe/1 caps it at 4 MB).
+MAX_DECLARATIONS_BYTES = 4 * 1024 * 1024
 
 
 def _sha256(path):
@@ -159,7 +161,10 @@ class Builder:
         source = Path(source)
         size = source.stat().st_size
         entry = {"name": name, "role": role, "sha256": _sha256(source), "size_bytes": size}
-        if not uri and size > MAX_STORED_BYTES:
+        if role == "data-declarations":
+            if size > MAX_DECLARATIONS_BYTES:
+                raise ValueError(f"{name} is over 4 MB; the data-declarations snapshot must fit in Flow")
+        elif not uri and size > MAX_STORED_BYTES:
             if not self.cos_prefix:
                 raise ValueError(f"{name} is over 512 KB; give it a uri or set cos_prefix")
             uri = f"{self.cos_prefix}/files/{name}"
@@ -170,7 +175,7 @@ class Builder:
         self.files[name] = entry
         self.local[name] = source
         self.by_source[str(source.resolve())] = name
-        if size <= MAX_STORED_BYTES:
+        if size <= MAX_STORED_BYTES or role == "data-declarations":
             target = self.out / "files" / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, target)
