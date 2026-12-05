@@ -2374,10 +2374,12 @@ MTP 头沿用 a50b25（榜单路径不用）。和其他候选同一套转换、
 
 - 7 集全部持平或更好，Earnings22 降得最多（−0.25，开发集同方向 −0.13）。保守 9 集（公开 +0.02、私有 2 集按 Musci 15.28）5.423，领先 oruk（5.517）0.094、领先 KrokoMusci（🧩 合成模型，5.493）0.070。
 - 榜单路径检查：截断每集最多 1 条（AMI，0.013%）；过长 0 条（原包也是 0）；Earnings22 整句漏转 1 处 7 词，和原包相同（同一处接线员短句）。
-- 批大小：第 1 次（pt-evdniukh）按 256 跑，除 URGENT24 外各集显存都不够（束宽 3 每批 768 条序列），URGENT24 的 256 结果保留；第 2 次（pt-zggjljkt）其余集按 128 跑，VoxPopuli 在 128 下也不够，自动降到 64。解码规则没变，批大小只会带来很小的数值差异；榜单方在 H200 上可能用 256。日志 `scratch/acp-boardbeam/logs/attempt1-b256/`。
-- 算力：为满足 70% 利用率要求，SPGISpeech 切 3 片、GigaSpeech 切 2 片（按 256 整数倍切，拼回后与不切片顺序一致，已核对），按时长长者先排；第 2 次前 15 分钟 8 卡 97–99%，最后约 13 分钟只剩最长的 4 片在跑。节点跑完自动释放。
+- 批大小：第 1 次（pt-evdniukh）按 256 跑，除 URGENT24 外各集显存都不够（束宽 3 每批 768 条序列），URGENT24 的 256 结果保留；第 2 次（pt-zggjljkt）其余集按 128 跑，VoxPopuli 在 128 下也不够，自动降到 64。解码规则没变，但批大小对结果的影响**没有测过**：唯一两边批大小相同的是 URGENT24（都是 256，8.47 → 8.36）。0.072 的差距远大于通常的批大小效应，换包结论不变。日志 `scratch/acp-boardbeam/logs/attempt1-b256/`。
+- 算力：为满足 70% 利用率要求，SPGISpeech 切 3 片、GigaSpeech 切 2 片（按 256 整数倍切，拼回后与不切片顺序一致，已核对），按贪心时长长者先排。**实测利用率没达到 70%**：第 2 次 5 分钟采样平均约 52%（第 1 次因显存不够基本空转，约 39%）。原因是按贪心时长估算低估了 SPGISpeech：束宽 3 下三片各跑 20–28 分钟，其余任务 6–16 分钟。下次 SPGISpeech 切 6 片左右，排卡按这次实测的束宽时长。节点跑完自动释放。
 - **待提交包**：`board-tf-dev-20261203/models/rl4ab-c025-hf-beam3-nr8`（权重是指向 rl4ab-c025-hf 的符号链接，上传前要解引用；`generation_config.json`：num_beams 3、no_repeat_ngram_size 8）。部署推理栈不受影响。仍然不提交榜单，提交要负责人决定。
 - 按规则这一次之后不再调解码参数。
+- **提交时要注意**：榜单仓库的提交脚本（`transformers/submit_jobs_qwen3asr.sh`）给 oruk-fourier-2b 这类束宽 3 模型专门把批大小限到 64（H200 上，因为束宽 3 让音频编码器的批扩大 3 倍）。我们的包在榜单默认批大小下大概率显存不够，提交改动里要给它加同样的限制；我们本地测的是 128（URGENT24 256、VoxPopuli 64），和榜单实际会用的 64 不完全一致。
+- 实时榜单 12-05 08:15Z 复核：和 12-04 20:20Z 快照完全相同（105 个模型，数值不变），领先估算不变（`board-tf-check-20261203/logs/live-board-config-20261205T0815Z.json`）。
 - 证据：`board-tf-check-20261203/verdict-beam3.json`、`logs/score-rl4ab_c025_b3_nr8.txt`、`logs/run-beam3.log`；检查 `scratch/acp-boardbeam/logs/board-checks.json`；W&B `ugw0o5ao`（远端已读回）。
 
 ## 工期
