@@ -2,7 +2,8 @@
 # Evaluate one cached model on 11.17's suites, each lane = one ASR + one TS server on two GPUs (pack-mtp/serve.sh, no MTP,
 # the stack of the 11.17 gate runs). Configs are written to configs/eval-TAG/ from the 11.17-era templates.
 # LANE_MTP_TOKENS=k turns MTP on (a package self-check); the gates run without it.
-# Usage: [PACK=DIR] [MODEL_DIR=DIR] [LANE_MTP_TOKENS=k] [TEMPLATES=DIR] [CATALOG=DIR] [ROOTS=FILE] [AE_ENV=DIR] [NO_REUSE=1] eval_lanes.sh CACHE_NAME TAG GPU_BASE PORT_BASE "LANE1 suites" ...
+# ASR_ONLY=1: suites that only use the plain ASR server; each lane then takes one GPU and starts no TS server.
+# Usage: [PACK=DIR] [MODEL_DIR=DIR] [LANE_MTP_TOKENS=k] [ASR_ONLY=1] [TEMPLATES=DIR] [CATALOG=DIR] [ROOTS=FILE] [AE_ENV=DIR] [NO_REUSE=1] eval_lanes.sh CACHE_NAME TAG GPU_BASE PORT_BASE "LANE1 suites" ...
 # (suite = <template dir>/<name>; TEMPLATES holds the template dirs, CATALOG is the data catalog, default the registry;
 # AE_ENV = a venv made with --system-site-packages on the shared amphion-eval env plus a pinned amphion-eval, for eval
 # sets and scoring newer than that env, e.g. the Arabic sets. Not PYTHONPATH: after-training drops it when it starts the
@@ -25,10 +26,11 @@ import json, sys
 print(json.dumps({"framework": "open-audio-llm", "schema_version": 2, "checkpoint": sys.argv[1], "base_model": "", "tuner_type": "full",
                   "selection": "final", "global_step": 0, "training_run": sys.argv[2]}))
 PY
-mk() { local src=$1 s=$2 pa=$3 pt=$4
+mk() { local src=$1 s=$2 pa=$3 pt=$4 tn=$T-tsasr-$4
+  [ "${ASR_ONLY:-0}" = 1 ] && { pt=$pa; tn=$T-asr-$pa; }
   sed -E -e "s#^model_name: .*#model_name: $NAME#" -e "s#^output_root: .*#output_root: $OUT#" \
       -e "s#^server_url: .*#server_url: http://127.0.0.1:$pa#" -e "s#^served_model: .*#served_model: $T-asr-$pa#" \
-      -e "s#^tsasr_server_url: .*#tsasr_server_url: http://127.0.0.1:$pt#" -e "s#^tsasr_served_model: .*#tsasr_served_model: $T-tsasr-$pt#" \
+      -e "s#^tsasr_server_url: .*#tsasr_server_url: http://127.0.0.1:$pt#" -e "s#^tsasr_served_model: .*#tsasr_served_model: $tn#" \
       $G/$src/after-training-$s.yaml > $O/after-training-$s.yaml
   [ "${NO_REUSE:-0}" = 1 ] && echo "reuse: false" >> $O/after-training-$s.yaml
   # stale-template check on the template's own fields; the lines rewritten above carry this run's NAME/TAG, which
@@ -38,9 +40,12 @@ mk() { local src=$1 s=$2 pa=$3 pt=$4
 export no_proxy=localhost,127.0.0.1 NO_PROXY=localhost,127.0.0.1
 lane() { local ga=$1 gt=$2 pa=$3 pt=$4; shift 4
   CUDA_VISIBLE_DEVICES=$ga MODEL=$M PYTHON=$PY PORT=$pa NAME=$T-asr-$pa GPU_UTIL=0.5 AMPHION_MTP_TOKENS=${LANE_MTP_TOKENS:-0} setsid bash $P/serve.sh asr --max-num-seqs 48 > $L/serve-asr-$pa.log 2>&1 & local a=$!
-  CUDA_VISIBLE_DEVICES=$gt MODEL=$M PYTHON=$PY PORT=$pt NAME=$T-tsasr-$pt GPU_UTIL=0.5 AMPHION_MTP_TOKENS=${LANE_MTP_TOKENS:-0} setsid bash $P/serve.sh tsasr --max-num-seqs 48 > $L/serve-tsasr-$pt.log 2>&1 & local b=$!
+  local b=
+  if [ "${ASR_ONLY:-0}" != 1 ]; then
+  CUDA_VISIBLE_DEVICES=$gt MODEL=$M PYTHON=$PY PORT=$pt NAME=$T-tsasr-$pt GPU_UTIL=0.5 AMPHION_MTP_TOKENS=${LANE_MTP_TOKENS:-0} setsid bash $P/serve.sh tsasr --max-num-seqs 48 > $L/serve-tsasr-$pt.log 2>&1 & b=$!
+  fi
   # each server on its own: `kill -0 $a $b` succeeds while either one lives, so a dead server left the lane waiting
-  for p in $pa $pt; do until curl -s -m 5 http://127.0.0.1:$p/v1/models >/dev/null; do kill -0 $a 2>/dev/null && kill -0 $b 2>/dev/null || { echo "server died ($pa/$pt)"; kill -TERM -$a -$b 2>/dev/null; return 1; }; sleep 15; done; done
+  for p in $pa ${b:+$pt}; do until curl -s -m 5 http://127.0.0.1:$p/v1/models >/dev/null; do kill -0 $a 2>/dev/null && { [ -z "$b" ] || kill -0 $b 2>/dev/null; } || { echo "server died ($pa/$pt)"; kill -TERM -$a ${b:+-$b} 2>/dev/null; return 1; }; sleep 15; done; done
   echo "servers $pa/$pt ready $(date -u +%FT%TZ)"
   local r=0
   for x in "$@"; do local src=${x%%/*} s=${x##*/}; mk $src $s $pa $pt || { r=1; continue; }
@@ -48,7 +53,7 @@ lane() { local ga=$1 gt=$2 pa=$3 pt=$4; shift 4
     e=$?; echo "$T $s exit=$e $(date -u +%FT%TZ)"; [ $e = 0 ] || r=1; wbsync $s & done
   # wait for the whole process groups (the EngineCore outlives the API server): a lane started next on these GPUs
   # otherwise profiles memory while it is being freed and vLLM aborts ("Initial free memory ... current free memory")
-  kill -TERM -$a -$b; wait $a $b 2>/dev/null; while pgrep -g $a >/dev/null || pgrep -g $b >/dev/null; do sleep 5; done; wait; return $r; }
+  kill -TERM -$a ${b:+-$b}; wait $a $b 2>/dev/null; while pgrep -g $a >/dev/null || { [ -n "$b" ] && pgrep -g $b >/dev/null; }; do sleep 5; done; wait; return $r; }
 source /workspace/workspace/mingdong/.config/open-audio-llm/wandb-cluster.sh >/dev/null 2>&1
 export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 PYTHONUNBUFFERED=1 AMPHION_EVAL_HOME=/workspace/data/ae-state
 # W&B goes through a dev-machine forwarder that only admits listed node IPs; WB_PROXY picks which one.
@@ -63,5 +68,6 @@ wbsync() { local out d; out=$(tail -1 $L/eval-$1.log | python3 -c "import json,s
   done >> $L/wandb-sync.txt; }
 export AUDIO_DATA_CATALOG=${CATALOG:-/workspace/data/registry/catalog} AUDIO_DATA_ROOTS_FILE=${ROOTS:-/workspace/data/registry/roots.json}
 pids=(); i=0
-for spec in "$@"; do lane $((GB+2*i)) $((GB+2*i+1)) $((PB+10*i)) $((PB+10*i+1)) $spec & pids+=($!); i=$((i+1)); sleep 60; done
+W=2; [ "${ASR_ONLY:-0}" = 1 ] && W=1
+for spec in "$@"; do lane $((GB+W*i)) $((GB+W*i+1)) $((PB+10*i)) $((PB+10*i+1)) $spec & pids+=($!); i=$((i+1)); sleep 60; done
 rc=0; for x in "${pids[@]}"; do wait $x || rc=1; done; echo "$T evals done rc=$rc $(date -u +%FT%TZ)"; exit $rc

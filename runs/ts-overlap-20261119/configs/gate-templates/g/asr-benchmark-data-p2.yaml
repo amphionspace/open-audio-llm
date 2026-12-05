@@ -1,0 +1,71 @@
+# asr-benchmark-data.yaml restricted to part 2 of 4 (make_pkg_gate_templates.py)
+task: asr
+groups:
+- name: 中文
+  section: 公开测试集
+  description: 常用普通话公开测试集
+  labels:
+  - wenetspeech_test_net
+  - aishell3
+  - common_voice_zh
+  aggregate: macro
+- name: 指令识别
+  section: 警务业务
+  description: 警言警语 V6 指令
+  labels:
+  - police_v6_expanded
+  - police_v6_acceptance_205
+  aggregate: macro
+sampling_rate: 16000
+evaluation:
+- dataset_id: wenetspeech
+  version: icefall-20260908
+  split: test_net
+  task: asr
+  label: wenetspeech_test_net
+  tags:
+  - zh
+  display: WenetSpeech 网络
+  description: 互联网音视频中的普通话
+- dataset_id: aishell3
+  version: icefall-20260908
+  split: test
+  task: asr
+  label: aishell3
+  tags:
+  - zh
+  display: AISHELL-3
+  description: 多说话人普通话朗读
+- dataset_id: common_voice_zh
+  version: icefall-20260908
+  split: test
+  task: asr
+  label: common_voice_zh
+  tags:
+  - zh
+  display: Common Voice 中文
+  description: 众包志愿者录制的普通话
+- dataset_id: police_v6_expanded
+  version: icefall-20260908
+  split: test
+  task: asr
+  label: police_v6_expanded
+  tags:
+  - police
+  - synthetic
+  - zh
+  display: V6 指令改写·小集
+  description: 同上，2,000 条，未参与训练
+- dataset_id: police_v6_acceptance_205
+  version: icefall-20260908
+  split: test
+  task: asr
+  label: police_v6_acceptance_205
+  tags:
+  - police
+  - synthetic
+  - zh
+  display: 205 项指令验收
+  description: 已学过的 205 项指令的新合成音频，用于验收，不等同于未见过的测试
+catalog: /workspace/data/registry/catalog
+roots: /workspace/data/registry/roots.json

@@ -1,0 +1,80 @@
+# asr-benchmark-data.yaml restricted to part 3 of 4 (make_pkg_gate_templates.py)
+task: asr
+groups:
+- name: 中文
+  section: 公开测试集
+  description: 常用普通话公开测试集
+  labels:
+  - wenetspeech_test_meeting
+  - magicdata
+  aggregate: macro
+- name: 英文
+  section: 公开测试集
+  description: 常用英文公开测试集
+  labels:
+  - common_voice_en
+  aggregate: macro
+- name: 中英混合
+  section: 公开测试集
+  description: 一句话里中英文混着说
+  labels:
+  - talcs
+  aggregate: macro
+- name: 四川话
+  section: 方言
+  description: 四川话及西南官话口音
+  labels:
+  - wenetspeech_chuan_test_hard
+  aggregate: macro
+sampling_rate: 16000
+evaluation:
+- dataset_id: wenetspeech
+  version: icefall-20260908
+  split: test_meeting
+  task: asr
+  label: wenetspeech_test_meeting
+  tags:
+  - meeting
+  - zh
+  display: WenetSpeech 会议
+  description: 真实会议场景的普通话录音
+- dataset_id: magicdata
+  version: icefall-20260908
+  split: test
+  task: asr
+  label: magicdata
+  tags:
+  - zh
+  display: MagicData
+  description: 手机录制的普通话对话与朗读
+- dataset_id: common_voice_en
+  version: icefall-20260908
+  split: test
+  task: asr
+  label: common_voice_en
+  tags:
+  - en
+  display: Common Voice 英文
+  description: 众包志愿者录制的英文
+- dataset_id: talcs
+  version: icefall-20260908
+  split: test
+  task: asr
+  label: talcs
+  tags:
+  - code-switch
+  - en
+  - zh
+  display: TAL-CS 中英混说
+  description: 课堂场景中英文混着说
+- dataset_id: wenetspeech_chuan
+  version: eval-20261012
+  split: test_hard
+  task: asr
+  label: wenetspeech_chuan_test_hard
+  tags:
+  - zh
+  display: WSC 四川话·短视频
+  description: WenetSpeech-Chuan 官方测试集 Hard：四川话短视频、娱乐和影视剧
+catalog: /workspace/data/registry/catalog
+roots: /workspace/data/registry/roots.json
