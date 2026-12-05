@@ -157,6 +157,6 @@ open-audio-llm recipe --config <配方>.yaml --dry-run   # 只列出要收集的
 open-audio-llm recipe --config <配方>.yaml             # 收集文件、拍数据声明快照、跑登记前检查，写 recipe.json
 ```
 
-配方 YAML 按阶段写起点模型、代码提交（附本机 checkout，用来确认提交在远端）、环境（解释器或 freeze 文件）、启动命令和要收集的配置文件；`extra_files` 收数据配置读取的排除名单、近邻表等本地文件，大文件同时写 COS 副本的 `uri`。命令不写 Flow、COS 和 git：检查全部通过后，用 Flow 的 `upload_recipe_file` 上传 `files/` 下的文件，再用 `register_training_recipe` 提交 `recipe.json`。
+配方 YAML 放在 `recipes/`（例：`recipes/amphionasr-1.7b-ar-r7-20261205.yaml`），按阶段写起点模型、代码提交（附本机 checkout，用来确认提交在远端）、环境（解释器或 freeze 文件）、启动命令和要收集的配置文件。数据配置按绝对路径读取的排除名单、近邻表等本地文件，用 `collect_local_files: true` 自动收进 `local/`，其他文件或目录写在 `extra_files`。超过 512 KB 的文件放 COS：自己写 `uri`，或由顶层 `cos_prefix` 自动生成，生成结果里的 `upload-plan.json` 列出要上传的本地文件和目标位置。命令不写 Flow、COS 和 git：按上传清单传完 COS、检查全部通过后，用 Flow 的 `upload_recipe_file` 上传 `files/` 下的文件，再用 `register_training_recipe` 提交 `recipe.json`。
 
 登记前检查包括：提交在远端分支上；文件哈希一致；数据版本都能解析，数据配置读取的本地文件都已收进档案；被引用的派生数据写了 `provenance.build`（audio-data-contract `catalog/README.md`）；COS 权重存在且哈希一致；W&B run 存在、执行记录状态为完成。方法说明放在 `docs/methods/`，随配方一起登记。
