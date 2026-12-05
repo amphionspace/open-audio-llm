@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Evaluate one cached model on 11.17's suites, each lane = one ASR + one TS server on two GPUs (pack-mtp/serve.sh, no MTP,
 # the stack of the 11.17 gate runs). Configs are written to configs/eval-TAG/ from the 11.17-era templates.
-# Usage: [PACK=DIR] [TEMPLATES=DIR] [CATALOG=DIR] [ROOTS=FILE] [AE_ENV=DIR] [NO_REUSE=1] eval_lanes.sh CACHE_NAME TAG GPU_BASE PORT_BASE "LANE1 suites" ...
+# LANE_MTP_TOKENS=k turns MTP on (a package self-check); the gates run without it.
+# Usage: [PACK=DIR] [MODEL_DIR=DIR] [LANE_MTP_TOKENS=k] [TEMPLATES=DIR] [CATALOG=DIR] [ROOTS=FILE] [AE_ENV=DIR] [NO_REUSE=1] eval_lanes.sh CACHE_NAME TAG GPU_BASE PORT_BASE "LANE1 suites" ...
 # (suite = <template dir>/<name>; TEMPLATES holds the template dirs, CATALOG is the data catalog, default the registry;
 # AE_ENV = a venv made with --system-site-packages on the shared amphion-eval env plus a pinned amphion-eval, for eval
 # sets and scoring newer than that env, e.g. the Arabic sets. Not PYTHONPATH: after-training drops it when it starts the
@@ -12,7 +13,8 @@ set -u; umask 000
 NAME=$1; T=$2; GB=$3; PB=$4; shift 4
 ENVS=/workspace/workspace/mingdong/miniconda3/envs; PY=$ENVS/vllm-serving/bin/python
 E=/workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119
-M=$(bash /workspace/workspace/mingdong/scratch/acp-dev/ae-models.sh fetch $NAME) || { echo "fetch $NAME failed"; exit 2; }
+# MODEL_DIR serves a model directory as it is (a delivery package's model/) instead of the ae cache entry of NAME.
+M=${MODEL_DIR:-$(bash /workspace/workspace/mingdong/scratch/acp-dev/ae-models.sh fetch $NAME)} || { echo "fetch $NAME failed"; exit 2; }
 # PACK picks the serving runtime; the looped encoder (tasks/11) needs shared/pack-loop, the old runtime skips its weights.
 P=${PACK:-/workspace/workspace/mingdong/repo/oal-joint-mtp/runs/joint-mtp-spec-20261107/shared/pack-mtp}
 G=${TEMPLATES:-/workspace/workspace/mingdong/repo/oal-grpo/runs/amphionasr2-grpo-20261101/configs}
@@ -35,8 +37,8 @@ mk() { local src=$1 s=$2 pa=$3 pt=$4
     | grep -q "sumfull-es116\|v18avg3\|19565" && { echo "stale field in $s"; return 3; }; return 0; }
 export no_proxy=localhost,127.0.0.1 NO_PROXY=localhost,127.0.0.1
 lane() { local ga=$1 gt=$2 pa=$3 pt=$4; shift 4
-  CUDA_VISIBLE_DEVICES=$ga MODEL=$M PYTHON=$PY PORT=$pa NAME=$T-asr-$pa GPU_UTIL=0.5 AMPHION_MTP_TOKENS=0 setsid bash $P/serve.sh asr --max-num-seqs 48 > $L/serve-asr-$pa.log 2>&1 & local a=$!
-  CUDA_VISIBLE_DEVICES=$gt MODEL=$M PYTHON=$PY PORT=$pt NAME=$T-tsasr-$pt GPU_UTIL=0.5 AMPHION_MTP_TOKENS=0 setsid bash $P/serve.sh tsasr --max-num-seqs 48 > $L/serve-tsasr-$pt.log 2>&1 & local b=$!
+  CUDA_VISIBLE_DEVICES=$ga MODEL=$M PYTHON=$PY PORT=$pa NAME=$T-asr-$pa GPU_UTIL=0.5 AMPHION_MTP_TOKENS=${LANE_MTP_TOKENS:-0} setsid bash $P/serve.sh asr --max-num-seqs 48 > $L/serve-asr-$pa.log 2>&1 & local a=$!
+  CUDA_VISIBLE_DEVICES=$gt MODEL=$M PYTHON=$PY PORT=$pt NAME=$T-tsasr-$pt GPU_UTIL=0.5 AMPHION_MTP_TOKENS=${LANE_MTP_TOKENS:-0} setsid bash $P/serve.sh tsasr --max-num-seqs 48 > $L/serve-tsasr-$pt.log 2>&1 & local b=$!
   # each server on its own: `kill -0 $a $b` succeeds while either one lives, so a dead server left the lane waiting
   for p in $pa $pt; do until curl -s -m 5 http://127.0.0.1:$p/v1/models >/dev/null; do kill -0 $a 2>/dev/null && kill -0 $b 2>/dev/null || { echo "server died ($pa/$pt)"; kill -TERM -$a -$b 2>/dev/null; return 1; }; sleep 15; done; done
   echo "servers $pa/$pt ready $(date -u +%FT%TZ)"

@@ -4,6 +4,7 @@
 # SCRIPT / SUB pick another 1-node gate job and its log root (tasks/32: job_t31_gate.sh or job_t32_gate_ar.sh, task32-stage2).
 # Several of these may wait at once: the forwarder restart (read the allow list, restart with one IP more) runs under a
 # lock on local tmpfs, so one admission never drops another's IP.
+# JOB_NAME overrides the ACP display name (it must start with AmphionASR-).
 # usage (dev machine, background): job_t31_gate_submit.sh NAME TAG [SCRIPT SUB]   (e.g. ts-overlap-t31-dialog-s20000
 # dialog-s20000; SCRIPT default job_t31_gate.sh, SUB default task31-stage1)
 set -u
@@ -13,7 +14,7 @@ S=/workspace/workspace/mingdong/.claude/tmp/claude-1001/-workspace-workspace-min
 FWD=$S/tcp_forward.py; SCO=$S/sco.sh; O=$D/$SUB/gate-$T; LOG=$D/task31-stage1/logs/forward17922.log
 mkdir -p $O/logs && chmod 777 $O $O/logs
 timeout 180 bash $SCO acp jobs create --workspace-name=workspace-whai --aec2-name=cluster-whai \
-  --job-name=AmphionASR-ts-overlap-t${SUB#task}-gate-$T-capv6-1node \
+  --job-name=${JOB_NAME:-AmphionASR-ts-overlap-t${SUB#task}-gate-$T-capv6-1node} \
   --container-image-url=registry.cn-sh-01.sensecore.cn/ccr-wh/amphion-base:amphion-base-20260923072955 --training-framework=pytorch \
   --worker-spec=N3lS.Ii.I60.94c944g --worker-nodes=1 --priority=NORMAL --quota-type=reserved \
   --storage-mount=01a0c847-3d8d-7b42-8c75-50cbd189bb56:/workspace --command="bash $E/scripts/$J $NAME $T $SUB" 2>&1 \
