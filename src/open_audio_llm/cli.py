@@ -641,10 +641,6 @@ def main(argv=None):
         dest="operation", required=True
     ).add_parser("run")
     cluster_parser.add_argument("--attempt", type=Path, required=True)
-    # Collects a training-recipe/1 record for Flow; never writes to Flow, COS or git.
-    recipe_parser = sub.add_parser("recipe")
-    recipe_parser.add_argument("--config", type=Path, required=True)
-    recipe_parser.add_argument("--dry-run", action="store_true")
     options = parser.parse_args(argv)
     try:
         if options.action == "cluster":
@@ -655,10 +651,6 @@ def main(argv=None):
             return storage_sync(options.config, options.attempt)
         if options.action == "experiment":
             return experiment(options)
-        if options.action == "recipe":
-            from .recipe import main as build_recipe
-
-            return build_recipe(options.config, options.dry_run)
         if options.action == "deploy":
             from .deployment import deploy
 
