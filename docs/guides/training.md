@@ -147,3 +147,16 @@ Qwen3-ASR（`--model_type amphion_asr_1.7b`）用 `--reward_funcs qwen3_asr_accu
 留出数据要确认整条模型链都没训过；只是从当前轮排除的不算。训过的数据错误率明显低于留出数据和 dev，说明模型背熟了这批数据。这时再加同一批数据续训，或只改它的标签、格式、窗口切法，都不会带来新东西。
 
 详细采样和恢复语义见 [在线训练数据](online-training-data.md)，实验组织见 [实验规范](experiments.md)。
+
+## 登记训练配方
+
+交付的模型要在 Flow「训练配方」登记它是怎么训出来的，供别人按阶段复现（协议见 algo-pipeline 的 `docs/training-recipe.md`）。
+
+```bash
+open-audio-llm recipe --config <配方>.yaml --dry-run   # 只列出要收集的文件
+open-audio-llm recipe --config <配方>.yaml             # 收集文件、拍数据声明快照、跑登记前检查，写 recipe.json
+```
+
+配方 YAML 按阶段写起点模型、代码提交（附本机 checkout，用来确认提交在远端）、环境（解释器或 freeze 文件）、启动命令和要收集的配置文件；`extra_files` 收数据配置读取的排除名单、近邻表等本地文件，大文件同时写 COS 副本的 `uri`。命令不写 Flow、COS 和 git：检查全部通过后，用 Flow 的 `upload_recipe_file` 上传 `files/` 下的文件，再用 `register_training_recipe` 提交 `recipe.json`。
+
+登记前检查包括：提交在远端分支上；文件哈希一致；数据版本都能解析，数据配置读取的本地文件都已收进档案；被引用的派生数据写了 `provenance.build`（audio-data-contract `catalog/README.md`）；COS 权重存在且哈希一致；W&B run 存在、执行记录状态为完成。方法说明放在 `docs/methods/`，随配方一起登记。
