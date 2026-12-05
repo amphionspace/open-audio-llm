@@ -117,6 +117,42 @@ def test_local_files_read_by_data_configs_must_be_collected(tmp_path, adc, monke
     path.write_text(yaml.safe_dump(spec, allow_unicode=True))
     assert Builder(path).build()[1] == []
 
+    # collect_local_files picks the same file up automatically, named after its absolute path.
+    spec["output_dir"] = "build/third"
+    del spec["stages"][0]["extra_files"]
+    spec["stages"][0]["collect_local_files"] = True
+    path.write_text(yaml.safe_dump(spec, allow_unicode=True))
+    recipe, failed = Builder(path).build()
+    assert failed == []
+    local = [f for f in recipe["files"] if f["name"].startswith("local/")]
+    assert len(local) == 1 and local[0]["role"] == "exclude-list" and local[0]["name"].endswith("exclude.txt")
+
+
+def test_large_files_get_a_cos_copy_in_the_upload_plan(tmp_path, adc, monkeypatch):
+    path = write_spec(tmp_path, adc)
+    big = path.parent / "big-list.txt"
+    big.write_bytes(b"x" * (module.MAX_STORED_BYTES + 1))
+    spec = yaml.safe_load(path.read_text())
+    spec["stages"][0]["extra_files"] = {"stage1/lists": {"path": str(path.parent / "attempt"), "role": "other"},
+                                        "stage1/big-list.txt": {"path": str(big), "role": "other"}}
+    path.write_text(yaml.safe_dump(spec, allow_unicode=True))
+    with pytest.raises(ValueError, match="cos_prefix"):
+        Builder(path).build()
+    spec["output_dir"], spec["cos_prefix"] = "build/again", "cos://bucket/recipes/fixture-r1/"
+    path.write_text(yaml.safe_dump(spec, allow_unicode=True))
+    monkeypatch.setattr(Builder, "check_code", lambda self, raws: self.check("code-on-remote", [], "fixture"))
+    monkeypatch.setattr(module, "adc_report", lambda adc_dir, refs: {"unresolved": [], "gaps": []})
+    pulled = []
+    monkeypatch.setattr(Builder, "cos_sha256", lambda self, uri, directory: pulled.append(uri))
+    recipe, failed = Builder(path).build()
+    names = {f["name"]: f for f in recipe["files"]}
+    assert "stage1/lists/status.json" in names
+    assert names["stage1/big-list.txt"]["uri"] == "cos://bucket/recipes/fixture-r1/files/stage1/big-list.txt"
+    plan = json.loads((path.parent / "build" / "again" / "upload-plan.json").read_text())
+    assert plan == [{"source": str(big), "uri": names["stage1/big-list.txt"]["uri"]}]
+    assert failed == ["files-sha256"] and pulled == [plan[0]["uri"]]
+    assert module._ab_path("cos://bucket/a/b.txt") == "bucket:a/b.txt"
+
 
 def test_dirty_catalog_is_refused(tmp_path, adc):
     path = write_spec(tmp_path, adc)

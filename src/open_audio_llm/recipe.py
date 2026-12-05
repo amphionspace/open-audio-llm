@@ -28,6 +28,8 @@ import yaml
 SCHEMA = "training-recipe/1"
 SOURCE_REF = re.compile(r"([a-z0-9_]+)[@:]([A-Za-z0-9._-]+)")
 COS_TOOL = Path.home() / ".local" / "bin" / "ab"
+# Files up to this size are uploaded to Flow; larger ones are read from their COS copy.
+MAX_STORED_BYTES = 512 * 1024
 
 
 def _sha256(path):
@@ -40,6 +42,12 @@ def _sha256(path):
 
 def _run(*args, cwd=None):
     return subprocess.run(args, cwd=cwd, capture_output=True, text=True, check=False)
+
+
+def _ab_path(uri):
+    """cos://bucket/key -> bucket:key, the form the AmphionBucket CLI takes."""
+    bucket, _, key = uri.removeprefix("cos://").partition("/")
+    return f"{bucket}:{key}"
 
 
 def _resolve(base, value):
@@ -140,7 +148,9 @@ class Builder:
         self.out = _resolve(self.base, self.spec["output_dir"])
         self.files = {}  # name -> entry
         self.local = {}  # name -> local copy, for checks
+        self.by_source = {}  # resolved local path -> name, so a file read by two stages is collected once
         self.checks = {}
+        self.cos_prefix = self.spec.get("cos_prefix", "").rstrip("/")
 
     # ---- files -------------------------------------------------------------
     def add_file(self, name, source, role, uri=None, note=None):
@@ -149,13 +159,18 @@ class Builder:
         source = Path(source)
         size = source.stat().st_size
         entry = {"name": name, "role": role, "sha256": _sha256(source), "size_bytes": size}
+        if not uri and size > MAX_STORED_BYTES:
+            if not self.cos_prefix:
+                raise ValueError(f"{name} is over 512 KB; give it a uri or set cos_prefix")
+            uri = f"{self.cos_prefix}/files/{name}"
         if uri:
             entry["uri"] = uri
         if note:
             entry["note"] = note
         self.files[name] = entry
         self.local[name] = source
-        if size <= 512 * 1024:
+        self.by_source[str(source.resolve())] = name
+        if size <= MAX_STORED_BYTES:
             target = self.out / "files" / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, target)
@@ -195,7 +210,21 @@ class Builder:
         configs = self.add_named(raw["data"]["configs"], "data-config")
         stage["data"] = {"configs": configs, "summary": raw["data"]["summary"]}
         for name, item in (raw.get("extra_files") or {}).items():
-            self.add_file(name, _resolve(self.base, item["path"]), item["role"], item.get("uri"), item.get("note"))
+            source = _resolve(self.base, item["path"])
+            if source.is_dir():  # every file below it, named <name>/<relative path>
+                for path in sorted(p for p in source.rglob("*") if p.is_file() and "__pycache__" not in p.parts):
+                    self.add_file(f"{name}/{path.relative_to(source)}", path, item["role"], note=item.get("note"))
+            else:
+                self.add_file(name, source, item["role"], item.get("uri"), item.get("note"))
+        if raw.get("collect_local_files"):
+            # Files the data configs read by absolute path (exclusion lists, look-alike tables, ...), named after
+            # that path so a reproducer can put them back where the configs expect them.
+            for name in configs:
+                for path in sorted(local_files(yaml.safe_load(self.local[name].read_text()))):
+                    if path not in self.by_source:
+                        role = "exclude-list" if "exclu" in Path(path).name else "other"
+                        self.add_file("local/" + path.removeprefix("/workspace/").lstrip("/"), Path(path), role,
+                                      note=f"数据配置按 {path} 读取")
         return stage
 
     # ---- checks ------------------------------------------------------------
@@ -218,7 +247,7 @@ class Builder:
         """sha256 of a COS file, or of a directory's SHA256SUMS."""
         target = uri + "SHA256SUMS" if directory else uri
         with tempfile.TemporaryDirectory() as tmp:
-            result = _run(str(COS_TOOL), "pull", target, tmp)
+            result = _run(str(COS_TOOL), "pull", _ab_path(target), tmp)
             files = [p for p in Path(tmp).rglob("*") if p.is_file()]
             if result.returncode or len(files) != 1:
                 return None
@@ -272,8 +301,8 @@ class Builder:
         report = adc_report(adc, refs)
         unresolved = report["unresolved"] + [f"{d}@{v} 不在 catalog/*.yaml 里" for d, v in sorted(refs)
                                              if (d, v) not in index]
-        collected = {str(Path(p).resolve()) for p in self.local.values()}
-        unresolved += [f"数据配置读取的本地文件 {p} 没有收进档案（extra_files）" for p in sorted(local_refs - collected)]
+        unresolved += [f"数据配置读取的本地文件 {p} 没有收进档案（extra_files 或 collect_local_files）"
+                       for p in sorted(local_refs - set(self.by_source))]
         gaps = report["gaps"]
         self.check("data-resolves", unresolved,
                    f"{len(refs)} 个数据版本都能解析且都在数据声明快照里；数据配置读取的 {len(local_refs)} 个本地文件都已收进档案")
@@ -312,6 +341,8 @@ class Builder:
         self.add_file("data-declarations.json", snapshot, "data-declarations",
                       note=f"被引用 {len(refs)} 个版本，连同上游共 {len(closure)} 份声明")
 
+        plan = [{"source": str(self.local[n]), "uri": e["uri"]} for n, e in self.files.items() if e.get("uri")]
+        (self.out / "upload-plan.json").write_text(json.dumps(plan, ensure_ascii=False, indent=1))
         self.check_code(raws)
         self.check_files()
         self.check_data(adc, refs, index, local_refs)
