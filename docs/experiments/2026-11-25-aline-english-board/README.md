@@ -2321,6 +2321,21 @@ MTP 头沿用 a50b25（榜单路径不用）。和其他候选同一套转换、
 
 **领先的保本线**（实时榜单 12-04 20:20Z 各集数算 9 集：oruk 5.517，KrokoMusci 5.493）：我们公开 7 集按 4.841 + 0.02 保守算，私有 2 集之和不超过 15.62 就领先 oruk、不超过 15.41 就领先 KrokoMusci（估算用的是 15.28）。0.05 的领先目标是刷榜线自己定的，不是负责人定的。
 
+### 12-04 22:30Z 网络核查（用户要求）与对手做法
+
+**网络**：代理 127.0.0.1:7890 本身正常，HuggingFace（接口和大文件下载）、榜单页面、W&B、GitHub、conda、PyPI、NVIDIA、arXiv、Google 经代理都能访问，证书是原始签发方，没有被替换。访问失败来自两处 shell 设置：
+
+1. `~/.bashrc` 里 `no_proxy=*`，所有工具默认绕过代理直连，而直连 HuggingFace、GitHub、Google 都超时（今天 GitHub 推送反复失败就是这个原因）。
+2. 启动器设置了 `REQUESTS_CA_BUNDLE=.clauded/ca.pem`，里面只有一张“clauded local CA”，所以 huggingface_hub、conda 这类用 requests 的 Python 工具会拒绝真实证书（pip 不受影响）。同目录的 `claude-ca-bundle.pem` 包含公共根证书和这张本地证书，用它就都正常。
+
+处理：新增 `scratch/acp-dev/extnet.sh CMD`，只对这一条命令去掉 no_proxy、走代理、换成完整证书包；内部对象存储不走它。`~/.bashrc` 和启动器没有改。
+
+**对手做法**（模型卡，12-04 读取）：
+
+- oruk-fourier-2b：Qwen3-ASR-1.7B 的微调（transformers 原生格式，CC BY-NC 4.0），榜单成绩用 3 束解码。相对底座提升最大的是 VoxPopuli 2.85 → 1.46、GigaSpeech 7.22 → 6.50、SPGISpeech 2.57 → 1.87，正是我们落后它的三集。
+- KrokoMusci：两模型流水线，Kroko（Zipformer RNN-T）出初稿，Musci（Qwen3-ASR 微调）给初稿打分，低置信处接着解码，beam 6；融合参数在开发和训练数据上调。不是单模型。
+- 也就是说，两个最近的对手在榜单上都用束搜索。
+
 ## 工期
 
 约 4 周，数据登记的时间是最大变数。
