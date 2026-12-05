@@ -9,7 +9,8 @@ Writes OUT_DIR/ts_nonspeech_pool-musan-music-exclude.txt (pool record ids, for t
 OUT_DIR/musan-music-exclude-media.txt (the MUSAN files holding such a clip, for musan music in nonspeech_sources, whose
 windows are empty targets in the TS absent-target scenes).
 
-usage: python -I t32_musan_lyrics_exclude.py JUDGE_ANSWERS_DIR OUT_DIR   (answers/music: qwen3.jsonl, firered-*.jsonl)
+usage: python -I t32_musan_lyrics_exclude.py JUDGE_ANSWERS_DIR OUT_DIR [KIND]   (answers/<KIND>: qwen3.jsonl, firered-*.jsonl)
+KIND is music (default) or noise (12-05, task 35: the same rule on the 24,000 MUSAN noise clips of the pool).
 """
 import collections
 import difflib
@@ -37,11 +38,12 @@ def tokens(text):
 
 def main():
     judged, out = Path(sys.argv[1]), Path(sys.argv[2])
+    kind = sys.argv[3] if len(sys.argv) > 3 else "music"
     out.mkdir(parents=True, exist_ok=True)
     records = {}
     for line in gzip.open(POOL / "records_all.jsonl.gz", "rt"):
         r = json.loads(line)
-        if r["metadata"]["source_dataset"] == "musan:music":
+        if r["metadata"]["source_dataset"] == f"musan:{kind}":
             records[r["id"].rsplit(":", 1)[1]] = r
     paths = {}
     for line in gzip.open(POOL / "audio_index_all.jsonl.gz", "rt"):
@@ -73,10 +75,10 @@ def main():
             hit.append(records[key])
             lang[language] += 1
     seen = len(qwen3)
-    (out / "ts_nonspeech_pool-musan-music-exclude.txt").write_text("".join(f"{r['id']}\n" for r in sorted(hit, key=lambda r: r["id"])))
+    (out / f"ts_nonspeech_pool-musan-{kind}-exclude.txt").write_text("".join(f"{r['id']}\n" for r in sorted(hit, key=lambda r: r["id"])))
     files = sorted({paths[r["audio_slots"][0]["ref"]["cut_id"]] for r in hit})
-    (out / "musan-music-exclude-media.txt").write_text("".join(f"{p}\n" for p in files))
-    print(f"{seen} music clips ({dict(how)}): {len(hit)} excluded ({100 * len(hit) / seen:.1f}%), by language"
+    (out / f"musan-{kind}-exclude-media.txt").write_text("".join(f"{p}\n" for p in files))
+    print(f"{seen} {kind} clips ({dict(how)}): {len(hit)} excluded ({100 * len(hit) / seen:.1f}%), by language"
           f" {dict(lang.most_common(6))}; {len(files)} of {len(set(paths[r['audio_slots'][0]['ref']['cut_id']] for r in records.values()))} files")
 
 
