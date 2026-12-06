@@ -2,7 +2,8 @@
 以及这个相似度落在阶段 1 硬负样本（SIM_NEG，HARD_POOL）教模型拒掉的区间的哪里（CPU，只读已有评测输出）。
 
 相似度模型与 ts-asr-benchmark / 阶段 1 硬负样本相同：WeSpeaker ECAPA-TDNN512-LM（ONNX），经 adc voice_check.Embedder；
-注册音、混合音都取整段。参照：
+注册音、混合音都取整段，但先去掉 ≥10 ms 的数字静音（全 0）：这个模型对补零很敏感（一段音频后补 5 s 全 0，和原段
+的余弦从 1.0 掉到 −0.03），ctx-v1 有 23 个注册音含 >0.1 s 的全 0 段（12-06 复核）。参照：
 - 阶段 1 硬负样本（ft_enc_replay.py HARD_POOL 注释）：入选注册人与干扰人余弦 中位 0.56，p10 0.48，p90 0.64；
 - 真实同人：first-other（11.17 run）记录里注册音对目标本人的 speaker_sims。
 usage（k2 env python）：ctxv1_clone_similarity.py OUT_DIR"""
@@ -33,12 +34,22 @@ INDEX = Path("/workspace/data/datasets/context_correction_zh/versions/v1-2026101
 EMBED_PY = "/workspace/workspace/mingdong/miniconda3/envs/k2/bin/python"
 EMBED_MODEL = "/workspace/model/wespeaker-ecapa-tdnn512-LM/voxceleb_ECAPA512_LM.onnx"
 HARD_NEG = {"p10": 0.48, "median": 0.56, "p90": 0.64}  # ft_enc_replay.py, HARD_POOL 注释
+ZERO_RUN = 160  # 10 ms at 16 kHz: shorter runs of exact zeros are ordinary quantized quiet samples
 BINS = [(-1, 0.3), (0.3, 0.4), (0.4, 0.5), (0.5, 0.6), (0.6, 0.7), (0.7, 1.01)]
 
 
 def jl(path):
     with open(path) as f:
         return [json.loads(line) for line in f]
+
+
+def strip_zero_runs(w):
+    z = np.concatenate([[0], (w == 0).astype(np.int8), [0]]); d = np.diff(z)
+    keep = np.ones(len(w), bool)
+    for s, e in zip(np.where(d == 1)[0], np.where(d == -1)[0]):
+        if e - s >= ZERO_RUN:
+            keep[s:e] = False
+    return w[keep]
 
 
 def empty(pred):
@@ -57,7 +68,7 @@ def main(out):
         sib = samples.get(i.replace("synthetic_ts", "synthetic"), {}).get("record", {}).get("metadata", {})
         items[i] = dict(enroll=sl["enrollment"], mix=sl["mixture"], voice=r["metadata"]["voice_id"],
                         corpus=sib.get("voice_corpus") or r["metadata"]["enrollment_utt"].split(":")[0])
-    cache = out / "embeddings.npz"
+    cache = out / "embeddings-zerostrip.npz"
     if cache.exists():
         z = np.load(cache, allow_pickle=True); emb = dict(zip(z["keys"].tolist(), z["vectors"]))
     else:
@@ -68,7 +79,7 @@ def main(out):
         for n, cut in enumerate(need):
             w, sr = sf.read(Path("/workspace/data") / index[cut]["relative_path"], dtype="float32")
             assert sr == 16000, (cut, sr)
-            v = embedder(w if w.ndim == 1 else w.mean(1)); emb[cut] = v / np.linalg.norm(v)
+            v = embedder(strip_zero_runs(w if w.ndim == 1 else w.mean(1))); emb[cut] = v / np.linalg.norm(v)
             if n % 200 == 0:
                 print(f"embedded {n}/{len(need)}", file=sys.stderr, flush=True)
         embedder.close()
