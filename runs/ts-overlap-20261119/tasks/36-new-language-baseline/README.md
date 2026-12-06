@@ -43,6 +43,11 @@
   - 是评测数据的问题：gigaspeech_bench `th-eval-v1-20261203` test 里这一条的结尾比录音长 0.046 秒，ae 只容许 1 个采样点。
   - 按 ae 的容差查了 5 个 asr-test，只有这一条。ja、ru 有几条超出不到 1 个采样点，能过。
   - 评测集不由我改。已发给 amphiondata-8e，请数据侧发新版本、在 amphion-eval 登记，之后我单独补跑 thasr。其余 33 个评测照常在跑。
+- 12-06 10:4x UTC：数据侧修好，发了 `asr/th-asr-test@v2-20261206`。
+  - 数据是 `gigaspeech_bench@th-eval-v1.1-20261206`（adc #405）：只把那一条的 duration 从 2.837 裁到 2.791375，正好到录音结尾；其余 19,425 条和文本都不变。旧版本写了 superseded_by。
+  - 固定的 c9a16e1 环境能从 `/workspace/data/ae-state/eval-sets` 读到 v2，哈希校验通过；新数据按 ae 的容差查过，没有超界的行。
+  - `make_ml_templates.py` 加了 `REPLACED`，thasr 模板改指向 v2。其余 33 个模板不变，在跑的作业不受影响（thasr 在那两个作业里已经结束）。
+  - 补跑：[job_ml_thasr.sh](../../scripts/job_ml_thasr.sh)，一个节点同时跑两个模型的 thasr，每个模型一张卡、只起普通识别服务。ACP `pt-ardg3sis`（`AmphionASR-ml-baseline-thasr-v2-1117-and-1205-asronly-aev7-capstack-1node`），10:51Z 提交，配额满，排队等基线节点释放。
 
 ## 结果
 
