@@ -1,0 +1,190 @@
+# Flow「训练配方」：AmphionASR-1.7B 12.05 版本（algo-pipeline `python -m algo_pipeline.recipe_build build` 的输入）。
+# 路径指向开发机上的执行记录和数据；生成结果写在 output_dir，不进仓库。
+recipe_id: amphionasr-1.7b-ar-r7-20261205
+title: 12.05 版本：11.17 → 阶段 1 训编码器（重叠场景）→ 阶段 2 训 LLM（阿拉伯语 + 空白误输出修正）
+summary: >-
+  12.05 版本（AmphionASR-1.7B ar-r7-confgate-20261205）由 11.17 经两个阶段训成。阶段 1 只训音频塔，改善多人重叠时的目标转写，
+  会议样本按部署规则取注册，并用对话 KL 流守住多人对话；阶段 2 冻结音频塔只训 LLM，加入阿拉伯语（普通识别、热词、目标说话人），
+  按空白音频规范修正训练数据，回放流对阶段 1 做 KL 保住原有能力。交付时沿用 11.17 的 MTP，可选的置信度拒识属于推理端、默认关闭。
+framework: open-audio-llm
+produces: {model: AmphionASR-1.7B, version: ar-r7-confgate-20261205}
+output_dir: /workspace/workspace/mingdong/scratch/training-recipes/ar-r7/build-5
+cos_prefix: cos://anfeiweng-audiollm-resource-1373259071/training-recipes/amphionasr-1.7b-ar-r7-20261205/
+adc:
+  repo: https://github.com/amphionspace/audio-data-contract
+  checkout: /workspace/workspace/mingdong/repo/audio-data-contract
+methods:
+  ts-data: ../docs/methods/ts-data.md
+  empty-audio: /workspace/workspace/mingdong/repo/oal-clean-teacher/docs/guides/empty-audio.md
+
+stages:
+  - id: stage1-encoder
+    title: 阶段 1：在 11.17 上训音频塔（重叠场景、按部署规则取注册、对话 KL）
+    goal: >-
+      多人重叠时目标转写的瓶颈在编码器，所以这一阶段只训音频塔，LLM 冻结。会议样本以 0.8 的概率按部署规则取注册
+      （这个人在录音里最早一句合格的话），避免训练和部署的注册取法不一致导致会议漏识；对话 KL 流（合成对话 + 一半真实对话）
+      对 11.17 做 token KL，守住长对话里第二个说话人不丢；回放流按 11.17 的配比对 11.17 做 KL，防止其他能力退化。
+      预先写定的门槛有 3 项没过，按用户选择作为阶段 2 的起点。
+    methods: [ts-data]
+    init: {model_release: {model: AmphionASR-1.7B, version: v18aes-mtp-20261117}}
+    teachers:
+      - {model_release: {model: AmphionASR-1.7B, version: v18aes-mtp-20261117}, role: KL 老师（11.17 音频塔的冻结副本，LLM 共用）}
+    code:
+      - repo: https://github.com/amphionspace/open-audio-llm
+        commit: 1fb29d4652d6808f79a1170d334927fd9195f7da
+        ref: feat/ts-clean-teacher-kl
+        role: 实验脚本和配置（runs/ts-overlap-20261119：scripts/job_t31_train.sh、ft_enc_replay.py、tse_data.py、make_t31_configs.py）
+        checkout: /workspace/workspace/mingdong/repo/oal-clean-teacher
+      - repo: https://github.com/amphionspace/open-audio-llm
+        commit: 15eacbf6a5f83d0028599c66a76ed321d099e655
+        role: 训练框架 src（代码快照 shared/code-v4/src）
+        checkout: /workspace/workspace/mingdong/repo/oal-clean-teacher
+      - repo: https://github.com/amphionspace/audio-data-contract
+        commit: 4aaa3dfb235a3b74536a2e66f89b3b39025f1fcf
+        role: 数据读取库（shared/code-v4/audio-data-contract-src）
+        checkout: /workspace/workspace/mingdong/repo/audio-data-contract
+      - repo: https://github.com/amphionspace/audio-data-contract
+        commit: 40467f1dc29e8d531cb6a1a770c7a8fc7d159884
+        role: 仿真场景生成器（运行目录 gen/build.py、gen/mixer.py 取自这一版；当前 main 已改动）
+        checkout: /workspace/workspace/mingdong/repo/audio-data-contract
+    environment:
+      python: "3.12"
+      freeze_file: /workspace/data/ts-overlap-20261119/task31-stage1/dialog/wandb/run-20261128_231426-k8rqn7m5/files/requirements.txt
+      image: registry.cn-sh-01.sensecore.cn/ccr-wh/amphion-base:amphion-base-20260923072955
+      note: 依赖清单是 W&B 当时自动保存的 pip freeze（torch 2.10.0、ms-swift 4.5.3、transformers 4.57.6、flash-attn 2.8.3），两个阶段相同；镜像之上用 conda 环境 oal-train。
+    entry:
+      command: >-
+        bash runs/ts-overlap-20261119/scripts/job_t31_train.sh <输出目录> <W&B 标签> dialog
+        （脚本内：torchrun --nnodes 2 --nproc_per_node 8 <运行目录>/probe/ft_enc_replay.py <输出目录>/ckpt 30000 4 4 4.0 <标签> 10000 1.0 6）
+      files:
+        stage1/job_t31_train.sh: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/scripts/job_t31_train.sh
+      note: >-
+        这一阶段没走正式启动器，参数全部在作业脚本的环境变量和位置参数里。脚本里的本机路径要换成自己的：
+        运行目录 = 配方文件 stage1/runtime/，会议计划 = stage1/meeting-plan-first/plan，真实对话 = stage1/dialog-real/dialog-real.jsonl，
+        声纹 = stage1/speaker-embeddings.npz，PYTHONPATH 指向上面两个代码快照。训练完用 export_e2e_ckpt.py 把 ckpt/step30000.pt 的音频塔（398 个张量）替换进 11.17，得到 output。
+    data:
+      configs:
+        stage1/train-data-encreplay-t31.yaml: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/train-data-encreplay-t31.yaml
+        stage1/train-data-asrreplay-t31.yaml: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/train-data-asrreplay-t31.yaml
+      summary:
+        - {label: 仿真流, detail: 运行目录 tse_data.py 的 train_final4 合并池（5 个来源用训练文本终版 v4），在线拼多人重叠场景}
+        - {label: 会议流, detail: "plan-first 计划（AISHELL-4、AliMeeting、RAMC 训练窗口，stage1/meeting-plan-first）；FIRST_SHARE=0.8 按部署规则取注册，其余保留任意位置取法"}
+        - {label: 相近声音负样本, detail: "SIM_NEG=0.15，按 stage1/speaker-embeddings.npz 的声纹相似度加权抽负样本注册"}
+        - {label: 对话 KL 流, detail: "DIALOG_KL=1：从仿真池抽 2 人（0.7）或 3 人（0.3）轮流说 30–60 秒；一半换成真实对话片段（WenetSpeech、Emilia2 说话人日志各 10 万段，stage1/dialog-real）；对 11.17 做 token KL"}
+        - {label: 回放 KL, detail: train-data-encreplay-t31.yaml，125 个来源，11.17 的配比，对 11.17 做 KL}
+        - {label: 普通识别回放, detail: train-data-asrreplay-t31.yaml，31 个来源}
+    extra_files:
+      stage1/runtime:
+        path: /workspace/data/ts-overlap-20261119/task31-stage1/runtime
+        role: script
+        note: 阶段 1 实际执行的运行目录拷贝（probe/ft_enc_replay.py、tse_data.py、gen/、stems_lib.py = scripts/ovr_stems_lib.py 改名；gen/qc_gate.py 为空文件）；阶段 2 的对话 CE 流也加载它
+      stage1/meeting-plan-first:
+        path: /workspace/data/ts-overlap-20261119/task31-meeting-plan-first
+        role: other
+        note: 会议流的 plan-first 计划及生成脚本（amphiondata，按训练文本 v4 构建）
+      stage1/dialog-real:
+        path: /workspace/data/ts-overlap-20261119/task31-dialog-real
+        role: other
+        note: 真实对话片段清单及切片、标点脚本（build_clips.py、repunct.py、finalize.py；repunct.py 用 punc-student-v1 模型）
+      stage1/speaker-embeddings.npz:
+        path: /workspace/data/ts-overlap-20261119/task29-simneg-asranchor/speaker-embeddings.npz
+        role: other
+        note: 相近声音负样本用的说话人声纹（任务 29 生成）
+      stage1/step30000.pt:
+        path: /workspace/data/ts-overlap-20261119/task31-stage1/dialog/ckpt/step30000.pt
+        role: other
+        uri: cos://anfeiweng-audiollm-resource-1373259071/training-recipes/amphionasr-1.7b-ar-r7-20261205/weights/stage1-step30000.pt
+        note: 阶段 1 第 3 万步的原始训练 checkpoint（音频塔和辅助头），output 由它导出
+    params:
+      steps: 30000
+      seed: 0
+      gpus: 2 节点 × 8 张 A800
+      trainable: 音频塔（LLM 冻结）；学习率 2e-5 / 1e-3（写在 ft_enc_replay.py 里）
+      FIRST_SHARE: 0.8
+      SIM_NEG: 0.15
+      DIALOG_KL: 1
+      DIALOG_REAL_SHARE: 0.5
+      HEAD_LAYERS: "5,11"
+      POOLS: train_final4
+    evidence:
+      wandb: [https://wandb.ai/1016097967-amphion/open-audio-llm/runs/k8rqn7m5]
+      doc: https://github.com/amphionspace/open-audio-llm/blob/1fb29d4652d6808f79a1170d334927fd9195f7da/runs/ts-overlap-20261119/tasks/31-stage1-encoder/README.md
+      acp_job: pt-3vgbtyn4
+    output:
+      uri: cos://anfeiweng-audiollm-resource-1373259071/training-recipes/amphionasr-1.7b-ar-r7-20261205/weights/stage1-base-t31-dialog-s30000/
+      sha256: 4b7f2d5a7d017fc7d86913ff62c7a2229827c9644c2ae052945a2f8b3f1c3bfe
+      note: 11.17 的权重换上 step30000.pt 的音频塔；不含 mtp（沿用 11.17 交付包的 MTP）
+    known_gaps:
+      - 这一阶段没走正式启动器，参数在作业脚本的环境变量和位置参数里；档案里的运行目录是实际执行时的拷贝，不是仓库某个提交的原样（stems_lib.py 由 scripts/ovr_stems_lib.py 改名，gen/qc_gate.py 是空文件）。
+      - 仿真流、对话 KL 流是训练时在线随机生成的（seed 0），没有重跑比对过，重训得到的权重不保证逐位相同。
+      - 读到的派生数据版本的构造记录（provenance.build）是 12-05 按登记记录和脚本回填推定的（origin reconstructed），当时没有留存原始命令，也没有重跑比对过。
+
+  - id: stage2-llm
+    title: 阶段 2：冻结音频塔训 LLM（阿拉伯语 + 空白误输出修正，对阶段 1 做 KL）
+    goal: >-
+      冻结音频塔和词嵌入，只训 LLM。CE 流加入阿拉伯语普通识别、热词和目标说话人数据，以及上下文纠偏的 5 个说明列表；
+      按空白音频规范修正训练数据：排除整行笑声、只有事件词的行、清洗时没有引擎核对就放行的短句，背景音乐里听得清唱词的片段不再当空目标，
+      并加"给了热词但没人说话"的样本。回放流按 11.17 的配比只算对阶段 1 的 KL，对话 CE 流沿用阶段 1 的运行目录。一个 CE epoch 就是整个训练。
+    methods: [ts-data, empty-audio]
+    init: {stage: stage1-encoder}
+    teachers:
+      - {stage: stage1-encoder, role: KL 老师（同一目录的第二份冻结加载）}
+    code:
+      - repo: https://github.com/amphionspace/open-audio-llm
+        commit: 40fc3ed8daaf38929eb03cd951413dcea6085b74
+        ref: feat/ts-clean-teacher-kl
+        role: 训练框架 src（代码快照 shared/code-v7/src，含 hotword_negative）
+        checkout: /workspace/workspace/mingdong/repo/oal-clean-teacher
+      - repo: https://github.com/amphionspace/open-audio-llm
+        commit: 1fb29d4652d6808f79a1170d334927fd9195f7da
+        ref: feat/ts-clean-teacher-kl
+        role: 训练器 scripts/ctx_kl_train.py（运行时读取的版本即提交 18cf91d 的内容）、配置生成脚本 make_t32_r7_configs.py 和排除名单脚本
+        checkout: /workspace/workspace/mingdong/repo/oal-clean-teacher
+      - repo: https://github.com/amphionspace/audio-data-contract
+        commit: 4aaa3dfb235a3b74536a2e66f89b3b39025f1fcf
+        role: 数据读取库（shared/code-v7/audio-data-contract-src）
+        checkout: /workspace/workspace/mingdong/repo/audio-data-contract
+    environment:
+      python: "3.12"
+      freeze_file: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/tasks/32-stage2-llm-arabic/attempts-noctx/007/wandb/latest-run/files/requirements.txt
+      image: registry.cn-sh-01.sensecore.cn/ccr-wh/amphion-base:amphion-base-20260923072955
+    entry:
+      command: >-
+        open-audio-llm train --config runs/ts-overlap-20261119/configs/train-t32-stage2-noctx-r7.yaml
+        （生效配置见 stage2/effective.yaml；实际执行 torchrun --nproc_per_node 8 --module ctx_kl_train --config effective.yaml，
+        PYTHONPATH = shared/code-v7/src、shared/code-v7/audio-data-contract-src 和 scripts/）
+      files:
+        stage2/train-t32-stage2-noctx-r7.yaml: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/train-t32-stage2-noctx-r7.yaml
+        stage2/effective.yaml: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/tasks/32-stage2-llm-arabic/attempts-noctx/007/effective.yaml
+      note: >-
+        effective.yaml 里的 init_model / export_base 换成阶段 1 的 output，dialog_ce.tse_runtime 换成配方文件 stage1/runtime/；
+        数据配置读取的排除名单、热词记录名单、近邻表在配方的 local/ 下，按原路径（/workspace/ + local/ 后面的部分）放回即可。
+    data:
+      configs:
+        stage2/t32-ce-data-noctx-r7.yaml: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/t32-ce-data-noctx-r7.yaml
+        stage2/t32-replay-data-r7.yaml: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/t32-replay-data-r7.yaml
+      summary:
+        - {label: CE 流 · 阿语普通识别, detail: "7 个来源（Common Voice、FLEURS、MGB-2、YODAS、MASC、OpenDataLab、Emilia2 伪标签），ar-train-v1 清洗通过版本；按空白音频规范排除短句和整行笑声（exclude-r7-ar-empty-audio）"}
+        - {label: CE 流 · 阿语热词, detail: 6 个来源中带热词的行；每个空目标行复制一份 hotword_negative（给了热词但没人说话）}
+        - {label: CE 流 · 阿语目标说话人, detail: "ts_scene_pool 阿语 near / alt-twins / hard / handover / solo（带标点和热词版）、单人在线混音（常规 / 只有场景内干扰 / 目标缺席），干扰人池、背景人声空目标"}
+        - {label: CE 流 · 上下文纠偏, detail: 5 个说明录音列表（训练文本终版 v4）}
+        - {label: 回放流, detail: "11.17 的配比（含西语、中英目标说话人），只算对阶段 1 的 KL；中文 3 个来源排除整行笑声，MUSAN 音乐去掉 2,191 段听得清唱词的片段"}
+        - {label: 对话 CE 流, detail: "每 2 步一次，沿用阶段 1 运行目录的 train_final4 仿真池（dialog_ce）"}
+    collect_local_files: true
+    known_gaps:
+      - 生效配置 effective.yaml 里的起点、导出基座和对话 CE 运行目录是本机路径，要按 entry.note 手动换成阶段 1 的产出和配方里的 stage1/runtime/。
+      - 读到的派生数据版本的构造记录是 12-05 回填推定的（origin reconstructed），没有重跑比对过。
+    attempt_dir: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/tasks/32-stage2-llm-arabic/attempts-noctx/007
+    params:
+      steps: 19332
+      steps_rule: 一个 CE epoch 就是整个训练（CE 总样本 309,312，按 grad_accum 2 折算）
+      lr: 3.55e-6（warmup 0.1，最低 1e-6）
+      frozen: [thinker.model.embed_tokens, thinker.audio_tower]
+      kl_weight: 1.0
+      seed: 20261129
+      gpus: 1 节点 × 8 张 A800
+    evidence:
+      wandb: [https://wandb.ai/1016097967-amphion/open-audio-llm/runs/AmphionASR-ts-overlap-t32-noctx-from-t31s30k-r7-ardelivery-emptyaudio-hwneg-arshort-zhlaugh-lyricmusic-19332steps-codev7-007]
+      attempt: ts-overlap-20261119/32-stage2-llm-arabic/attempts-noctx/007
+      doc: https://github.com/amphionspace/open-audio-llm/blob/1fb29d4652d6808f79a1170d334927fd9195f7da/runs/ts-overlap-20261119/tasks/32-stage2-llm-arabic/README.md
+      acp_job: pt-lrj4v017

@@ -147,3 +147,17 @@ Qwen3-ASR（`--model_type amphion_asr_1.7b`）用 `--reward_funcs qwen3_asr_accu
 留出数据要确认整条模型链都没训过；只是从当前轮排除的不算。训过的数据错误率明显低于留出数据和 dev，说明模型背熟了这批数据。这时再加同一批数据续训，或只改它的标签、格式、窗口切法，都不会带来新东西。
 
 详细采样和恢复语义见 [在线训练数据](online-training-data.md)，实验组织见 [实验规范](experiments.md)。
+
+## 登记训练配方
+
+交付的模型要在 Flow「训练配方」登记它是怎么训出来的，供别人按阶段复现。生成和登记用 algo-pipeline 的通用命令，各框架通用（步骤见 algo-pipeline `docs/training-recipe-onboarding.md`，协议见 `docs/training-recipe.md`）：
+
+```bash
+cd <algo-pipeline>
+<oal-train 的 python> -m algo_pipeline.recipe_build build --config <本仓库>/recipes/<配方>.yaml
+python3 -m algo_pipeline.recipe_build register <生成目录>
+```
+
+本仓库放两样东西：
+- 配方输入：`recipes/<配方>.yaml`，例如 `recipes/amphionasr-1.7b-ar-r7-20261205.yaml`。本框架的数据选择写在数据配置里，所以用 `data.configs` 加 `collect_local_files: true`；有执行记录的阶段写 `attempt_dir`。
+- 方法说明：`docs/methods/`，随配方一起登记。
