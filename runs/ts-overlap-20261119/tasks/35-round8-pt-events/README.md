@@ -93,3 +93,5 @@
   - fix：`AmphionASR-ts-overlap-t35-fix-from-t31s30k-r7recipe-fsd50kevents-musannoise-19491steps-codev7-001`
   - pt：`AmphionASR-ts-overlap-t35-pt-from-1205r7-ptv3ce-arretain-fsd50kevents-musannoise-19965steps-codev7-001`
   - 预计 17–18 UTC 训完；结束前 800 步启动器自动排守门，结果约 21 UTC。
+- 12-06 16:5x UTC **两个臂训练跑完**：fix 16:38 UTC、19,491 步，pt 16:47 UTC、19,965 步，退出码都是 0（`attempts-<arm>/001/status.json`）。守门 7 个作业已由启动器提交：fix `pt-r02alraz` / `pt-anb5mgsn` / `pt-1isywzzv`（任务 31 门槛 / 阿语 / 交付 27 组，16:40 起跑）；pt `pt-f9v1w6qg` / `pt-n7k2ikme` / `pt-vf244h1p` / `pt-u04g7l6y`（多一个葡语作业，16:5x 启动中）。
+  - 终版报告脚本 [final_r8.sh](../../scripts/final_r8.sh) `fix|pt`：第七轮 `final-r7.sh` 的同一套分析，比较列换成 12.05（第七轮终版那批 run），候选的 run 按"守门分组 + 评测集"对上（[map_gate_runs.py](../../scripts/map_gate_runs.py)，用第六轮→第七轮核对过：按分组对上的都是同一分组的 run）；另跑交付 27 组对 12.05、阿语保留对 12.05（[t34_ar_retention.py](../../scripts/t34_ar_retention.py) 加了起点参数，12.05 对自己自检全 0、7 个评测都在）、pt 臂的葡语报告，最后补传 W&B 并远端核验。输出 `/workspace/data/ts-overlap-20261119/task35-round8/report-<arm>/`。守门作业全部写出 done 后自动运行。
