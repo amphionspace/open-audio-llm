@@ -49,6 +49,11 @@
   - `make_ml_templates.py` 加了 `REPLACED`，thasr 模板改指向 v2。其余 33 个模板不变，在跑的作业不受影响（thasr 在那两个作业里已经结束）。
   - 补跑：[job_ml_thasr.sh](../../scripts/job_ml_thasr.sh)，一个节点同时跑两个模型的 thasr，每个模型一张卡、只起普通识别服务。ACP `pt-ardg3sis`（`AmphionASR-ml-baseline-thasr-v2-1117-and-1205-asronly-aev7-capstack-1node`），10:51Z 提交，配额满，排队等基线节点释放。
 - 12-06 11:09–11:15 UTC：两个基线作业结束，每个模型 33 个评测 exit=0（用时 45–50 分钟）。thasr 补跑 11:09Z 拿到释放的节点，11:24Z 两个模型都 exit=0。
+- 12-06 17:0x UTC：补原版 Qwen3-ASR-1.7B 的 5 个普通识别测试集。这是下一轮新语种门槛要用的参照：现在的门槛只要求"比 11.17 好"，太弱。
+  - 第三方基线，按官方推荐的推理方式：模型卡上的 `vllm serve`，vLLM 0.18.0（`envs/vllm-serving`，数据侧用它服务过这个模型），不用部署包、不开 MTP。打分同上（ml venv，第 7 版），关闭复用。
+  - 作业 [job_qwen3asr_ml.sh](../../scripts/job_qwen3asr_ml.sh)：一个节点，每个语种一张卡、一个服务。ACP `pt-3af3p4xn`（`AmphionASR-ml-baseline-qwen3asr-1.7b-official-vllm0.18-5langs-asrtest-1node`），排队等第八轮守门放出节点。
+  - 开发机冒烟（1 号卡，限 16 GB，俄语每个来源 10 句）：40 句 WER 9.71，全部标成俄语，run 记录后端 `vllm-served`。第一次冒烟失败是没设数据目录环境变量，已按 `eval_lanes.sh` 补上。
+  - 报告脚本 [ml_baseline_report.py](../../scripts/ml_baseline_report.py) 加了第三列，只有普通识别一行。
 
 ## 结果
 
