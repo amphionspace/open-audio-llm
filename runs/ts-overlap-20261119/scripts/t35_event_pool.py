@@ -12,9 +12,19 @@ Selection (pre-registered 12-05):
   - licence CC0 or CC-BY (the delivered model is commercial: no CC-BY-NC, and Sampling+ left out);
   - whole clip, or its first MAX_SECONDS when longer.
 Rule after the two engines (t35_event_judge.py, Qwen3-ASR-1.7B + FireRedASR2-AED raw answers): a clip has intelligible
-words when both engines write 3+ tokens and agree (difflib ratio >= 0.6), the rule of t32_musan_lyrics_exclude.py and the
-GigaSpeech strata; such clips stay out. Every other clip is an empty target, including a lone "haha" from one engine:
-an event is empty whatever one engine writes on it, and those are the clips the model must learn to leave empty.
+words, and stays out, when
+  A. both engines write text that agrees (difflib ratio >= 0.6 with spaces removed: FireRed writes English without
+     spaces at times) and the longer of the two has 2+ tokens (shouted "Hold on.", "No! No!" are words), or
+  B. Qwen tags a language other than Chinese / English and writes 2+ tokens (FireRed only reads zh / en, so agreement
+     cannot be checked; e.g. Spanish "Madre mía, cómo me duele la garganta."), or
+  C. the clip is on amphiondata-8e's 12-06 review list (review-amphiondata-8e-suspect-ids.txt, 59 clips it read).
+  Except: agreeing text made only of laughter syllables (哈 / 呵 / 嘿 / 嘻 / ha / he) stays empty under A -- laughter is
+  empty by the spec, and "哈哈哈" on blank audio is the 12.05 output this pool is for. Fillers (呃 / 嗯 / 哎 / 啊) stay out.
+12-05 the pre-registered rule was A with 3+ tokens and spaces kept; amphiondata-8e's review of the built pool (12-06)
+found 59 empty targets with real words that it let through (42 short agreeing words, 2 long FireRed lines without
+spaces, 17 non-zh/en speech), so A was loosened and B, C added before registration. Every other clip is an empty target,
+including a lone "haha" from one engine: an event is empty whatever one engine writes on it, and those are the clips the
+model must learn to leave empty.
 
     select   WORK/select.jsonl            (fname, labels, license, duration)
     cut      WORK/clips/events/*.wav + list.jsonl   16 kHz PCM_16 copies for the judge
@@ -38,7 +48,9 @@ WORK = DATA / "ts-overlap-20261119/task35-round8/event-pool"
 DATASET, VERSION = "ts_nonspeech_pool", "events-fsd50k-20261205"
 MAX_SECONDS = 26.0  # same upper bound as the env-20261101 spans
 MIN_SECONDS = 0.3
-MIN_TOKENS, AGREE = 3, 0.6  # t32_musan_lyrics_exclude.py
+MIN_TOKENS, AGREE = 2, 0.6  # rule A (12-06: 2 tokens, spaces removed)
+REVIEW = WORK / "review-amphiondata-8e-suspect-ids.txt"  # rule C
+LAUGH = re.compile(r"(?:哈|呵|嘿|嘻|ha|he|hah|heh)+")
 EVENT = {"Laughter", "Giggle", "Chuckle_and_chortle", "Applause", "Clapping", "Cheering", "Crowd", "Chatter",
          "Human_group_actions", "Cough", "Sneeze", "Breathing", "Sigh", "Gasp", "Burping_and_eructation",
          "Crying_and_sobbing", "Screaming", "Shout", "Yell", "Finger_snapping", "Respiratory_sounds"}
@@ -127,9 +139,14 @@ def tokens(text):
 
 
 def intelligible(answer):
+    """The rule letter (A / B) when the clip has intelligible words, else None."""
     q, f = norm(answer["qwen3"]), norm(answer["firered"])
-    return (tokens(q) >= MIN_TOKENS and tokens(f) >= MIN_TOKENS
-            and difflib.SequenceMatcher(None, q, f).ratio() >= AGREE)
+    qs, fs = q.replace(" ", ""), f.replace(" ", "")
+    if qs and fs and max(tokens(q), tokens(f)) >= MIN_TOKENS and difflib.SequenceMatcher(None, qs, fs).ratio() >= AGREE:
+        return None if LAUGH.fullmatch(qs) and LAUGH.fullmatch(fs) else "A"
+    if answer.get("qwen3_language") not in (None, "None", "Chinese", "English") and tokens(q) >= MIN_TOKENS:
+        return "B"
+    return None
 
 
 def build(version_dir):
@@ -139,13 +156,17 @@ def build(version_dir):
     if len(answers) != len(listing):
         sys.exit(f"judge answered {len(answers)} of {len(listing)} clips; finish the judge first")
     records, index, counts, quarantine = [], [], collections.Counter(), []
+    review = {x.strip() for x in open(REVIEW) if x.strip()}
+    assert review <= {c["id"] for c in listing}, "review ids not in the clip list"
     for clip, row in zip(listing, selected):
         answer = answers[clip["id"]]
         relative = f"datasets/noise_open/fsd50k/extracted/FSD50K.dev_audio/{row['fname']}.wav"
         cut_id = f"fsd50k:{relative}"
-        if intelligible(answer):
-            counts["out: both engines write the same words"] += 1
-            quarantine.append({**answer, "fname": row["fname"], "labels": row["labels"]})
+        rule = intelligible(answer) or ("C" if clip["id"] in review else None)
+        if rule:
+            counts[f"out: rule {rule}"] += 1
+            counts["out, on the review list"] += clip["id"] in review
+            quarantine.append({**answer, "fname": row["fname"], "labels": row["labels"], "rule": rule})
             continue
         counts["empty: " + ("both engines empty" if not (answer["qwen3"] or answer["firered"]) else "one engine or disagreeing text")] += 1
         records.append({"schema_version": "audio-record/1.0", "id": clip["id"], "task": "asr", "target": "",
