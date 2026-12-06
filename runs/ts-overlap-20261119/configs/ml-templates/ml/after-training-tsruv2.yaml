@@ -1,0 +1,26 @@
+# 新语种评测模板（make_ml_templates.py 由阿语模板 tsarv2 生成，只改 eval_set）；eval_lanes.sh 填入模型名、端口与服务名。
+suite_id: asr-regression-native@1
+model_name: arbench-smoke-v18aespt-pkg
+evaluator: ts-asr
+eval_set: asr/ts-asr-benchmark-ru@v2-20261204
+tsasr_server_url: http://127.0.0.1:18811
+tsasr_served_model: pkg-tsasr
+worker_timeout: 600
+output_root: /workspace/data/ae-runs/arbench-smoke-v18aespt-pkg
+parameters:
+  split_group: evaluation
+  samples_per_source: 0
+  batch_size: 32
+  max_new_tokens: 512
+  seed: 42
+  enroll_seconds: 5
+wandb:
+  entity: 1016097967-amphion
+  project: open-audio-llm
+publish:
+  enabled: false
+  model_info:
+    origin: ours
+    mode: offline
+    params: 1.7B
+    license: internal
