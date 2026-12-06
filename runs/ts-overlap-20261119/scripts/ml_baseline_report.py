@@ -4,6 +4,8 @@
   other tags;
 - babble, TS v1 / v2, cross-lingual: pooled error rate, false alarms / negatives, misses (as t34_pt_report.py counts);
 - hotword-bench and TS hotwords: per hotword-list mode pooled over subsets: error rate and hotword recall.
+The original Qwen3-ASR-1.7B (job_qwen3asr_ml.sh: official vLLM 0.18.0 serving) has only the five plain ASR sets; its other
+cells read "未跑" and do not count as missing.
 usage: ml_baseline_report.py   (any python; prints markdown, exits 1 if a run is missing or fails a check)"""
 import collections
 import glob
@@ -11,7 +13,9 @@ import json
 import sys
 
 MODELS = {"11.17": ("whitebox-merge-v18a-es116inc", ("ml-1117-", "ml-thasr-0-")),
-          "12.05": ("ts-overlap-t32-noctxr7-s19332", ("ml-1205-", "ml-thasr-1-"))}
+          "12.05": ("ts-overlap-t32-noctxr7-s19332", ("ml-1205-", "ml-thasr-1-")),
+          "原版 Qwen3-ASR": ("qwen3-asr-1.7b", ("q3asr-ml-",))}
+ASR_ONLY = {"原版 Qwen3-ASR"}
 LANGS = {"ru": "Russian", "ja": "Japanese", "ko": "Korean", "id": "Indonesian", "th": "Thai"}
 SUITES = [("asr", "{l}-asr-test@v1-20261204"), ("babble", "asr-babble-bench-{l}@v1-20261204"),
           ("TS v1", "ts-asr-benchmark-{l}@v1-20261204"), ("TS v2", "ts-asr-benchmark-{l}@v2-20261204"),
@@ -22,7 +26,7 @@ REPLACED = {"th-asr-test@v1-20261204": "th-asr-test@v2-20261206"}  # make_ml_tem
 
 def find_runs(name, prefixes):
     runs = {}
-    for path in sorted(glob.glob(f"/workspace/data/ae-runs/{name}/runs/run-20261206T*/run.json")):
+    for path in sorted(glob.glob(f"/workspace/data/ae-runs/{name}/runs/run-2026120[67]T*/run.json")):
         config = json.load(open(path))["config"]
         served = config.get("served_model") or config.get("tsasr_served_model") or ""  # TS templates name only the TS server
         if not served.startswith(prefixes):
@@ -81,7 +85,7 @@ def cell(kind, run, summary, lang):
 def main():
     runs = {label: find_runs(*spec) for label, spec in MODELS.items()}
     failed = False
-    out = ["# 新语种基线：11.17 对 12.05（第 7 版打分，pack-mtp-cap，不开 MTP）", ""]
+    out = ["# 新语种基线：11.17、12.05（pack-mtp-cap，不开 MTP）和原版 Qwen3-ASR（官方 vLLM 0.18.0），第 7 版打分", ""]
     for label, found in runs.items():
         n_ok = 0
         for es, (run, summary) in found.items():
@@ -92,17 +96,19 @@ def main():
                 n_ok += 1
         out.append(f"- {label}：{len(found)} 个 run，{n_ok} 个通过核对（覆盖率 100%、无复用、打分版本 7）")
     for lang in LANGS:
-        out += ["", f"## {lang}", "", "| 评测 | 11.17 | 12.05 |", "|---|---|---|"]
+        out += ["", f"## {lang}", "", "| 评测 | " + " | ".join(MODELS) + " |", "|---|" + "---|" * len(MODELS)]
         for kind, pattern in SUITES:
             es = pattern.format(l=lang); es = REPLACED.get(es, es)
             row = []
             for label in MODELS:
-                if es not in runs[label]:
+                if label in ASR_ONLY and kind != "asr":
+                    row.append("未跑")
+                elif es not in runs[label]:
                     row.append("缺"); failed = failed or not es.startswith("ts-asr-crosslingual-ko")
                 else:
                     row.append(cell(kind, *runs[label][es], lang))
-            if row != ["缺", "缺"] or not es.startswith("ts-asr-crosslingual-ko"):
-                out.append(f"| {kind}（{es.split('@')[0]}） | {row[0]} | {row[1]} |")
+            if set(row) - {"缺", "未跑"} or not es.startswith("ts-asr-crosslingual-ko"):
+                out.append(f"| {kind}（{es.split('@')[0]}） | " + " | ".join(row) + " |")
     out += ["", "run 目录：" + "；".join(f"{label} `/workspace/data/ae-runs/{spec[0]}/runs/`" for label, spec in MODELS.items())]
     print("\n".join(out))
     return 1 if failed else 0
