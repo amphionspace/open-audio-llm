@@ -39,6 +39,10 @@
   - 11.17：`pt-bcl2mzws`，`AmphionASR-ml-baseline-1117-v18aes116inc-ru-ja-ko-id-th-34sets-aev7-capstack-1node`，节点 10.119.16.80
   - 12.05：`pt-y7amspob`，`AmphionASR-ml-baseline-1205-r7s19332-ru-ja-ko-id-th-34sets-aev7-capstack-1node`，节点 10.119.17.35
   - 日志：`/workspace/data/ts-overlap-20261119/ml-baseline/gate-ml-{1117,1205}/logs/`。按阿语基线的吞吐估算，约 70 分钟跑完。
+- 12-06 10:29 UTC：两个模型的 `thasr`（th-asr-test）都 exit=2，ae 报 `Supervision outside audio: THA_6c31b81f09b0_2415.892_2418.729`。
+  - 是评测数据的问题：gigaspeech_bench `th-eval-v1-20261203` test 里这一条的结尾比录音长 0.046 秒，ae 只容许 1 个采样点。
+  - 按 ae 的容差查了 5 个 asr-test，只有这一条。ja、ru 有几条超出不到 1 个采样点，能过。
+  - 评测集不由我改。已发给 amphiondata-8e，请数据侧发新版本、在 amphion-eval 登记，之后我单独补跑 thasr。其余 33 个评测照常在跑。
 
 ## 结果
 
