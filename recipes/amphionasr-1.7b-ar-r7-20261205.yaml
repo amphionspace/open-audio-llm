@@ -8,7 +8,7 @@ summary: >-
   按空白音频规范修正训练数据，回放流对阶段 1 做 KL 保住原有能力。交付时沿用 11.17 的 MTP，可选的置信度拒识属于推理端、默认关闭。
 framework: open-audio-llm
 produces: {model: AmphionASR-1.7B, version: ar-r7-confgate-20261205}
-output_dir: /workspace/workspace/mingdong/scratch/training-recipes/ar-r7/build-3
+output_dir: /workspace/workspace/mingdong/scratch/training-recipes/ar-r7/build-5
 cos_prefix: cos://anfeiweng-audiollm-resource-1373259071/training-recipes/amphionasr-1.7b-ar-r7-20261205/
 adc:
   repo: https://github.com/amphionspace/audio-data-contract
@@ -114,6 +114,10 @@ stages:
       uri: cos://anfeiweng-audiollm-resource-1373259071/training-recipes/amphionasr-1.7b-ar-r7-20261205/weights/stage1-base-t31-dialog-s30000/
       sha256: 4b7f2d5a7d017fc7d86913ff62c7a2229827c9644c2ae052945a2f8b3f1c3bfe
       note: 11.17 的权重换上 step30000.pt 的音频塔；不含 mtp（沿用 11.17 交付包的 MTP）
+    known_gaps:
+      - 这一阶段没走正式启动器，参数在作业脚本的环境变量和位置参数里；档案里的运行目录是实际执行时的拷贝，不是仓库某个提交的原样（stems_lib.py 由 scripts/ovr_stems_lib.py 改名，gen/qc_gate.py 是空文件）。
+      - 仿真流、对话 KL 流是训练时在线随机生成的（seed 0），没有重跑比对过，重训得到的权重不保证逐位相同。
+      - 读到的派生数据版本的构造记录（provenance.build）是 12-05 按登记记录和脚本回填推定的（origin reconstructed），当时没有留存原始命令，也没有重跑比对过。
 
   - id: stage2-llm
     title: 阶段 2：冻结音频塔训 LLM（阿拉伯语 + 空白误输出修正，对阶段 1 做 KL）
@@ -167,6 +171,9 @@ stages:
         - {label: 回放流, detail: "11.17 的配比（含西语、中英目标说话人），只算对阶段 1 的 KL；中文 3 个来源排除整行笑声，MUSAN 音乐去掉 2,191 段听得清唱词的片段"}
         - {label: 对话 CE 流, detail: "每 2 步一次，沿用阶段 1 运行目录的 train_final4 仿真池（dialog_ce）"}
     collect_local_files: true
+    known_gaps:
+      - 生效配置 effective.yaml 里的起点、导出基座和对话 CE 运行目录是本机路径，要按 entry.note 手动换成阶段 1 的产出和配方里的 stage1/runtime/。
+      - 读到的派生数据版本的构造记录是 12-05 回填推定的（origin reconstructed），没有重跑比对过。
     attempt_dir: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/tasks/32-stage2-llm-arabic/attempts-noctx/007
     params:
       steps: 19332
