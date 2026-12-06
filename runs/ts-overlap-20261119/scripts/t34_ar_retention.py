@@ -8,7 +8,8 @@ noctxr6-s18947) on the seven Arabic suites.
 - ar-asr-test: the gate row is CV + FLEURS + MGB-2 (the start's 19.11); the Casablanca dialect suites are printed for
   reference only. Also the share tagged Arabic (gate >= 93%), and how much of the change sits on rows the candidate
   tagged with another language.
-usage: t34_ar_retention.py NAME TAG   (amphion-eval python -I; e.g. ts-overlap-t34-pt-ck4848 pt-ck4848)
+usage: t34_ar_retention.py NAME TAG [START_NAME:START_TAG]   (amphion-eval python -I; e.g. ts-overlap-t34-pt-ck4848
+pt-ck4848; tasks/35 passes the 12.05 start ts-overlap-t32-noctxr7-s19332:noctxr7-s19332)
 """
 import collections
 import glob
@@ -19,7 +20,7 @@ import numpy as np
 from amphion_eval.integrations.open_audio_llm import scoring
 
 NAME, TAG = sys.argv[1:3]
-START = ("ts-overlap-t32-noctxr6-s18947", "noctxr6-s18947")
+START = tuple(sys.argv[3].split(":")) if len(sys.argv) > 3 else ("ts-overlap-t32-noctxr6-s18947", "noctxr6-s18947")
 SUITES = ["asr/ar-asr-test@", "asr/hotword-bench-ar@", "asr/ts-asr-benchmark-ar@v1", "asr/ts-asr-benchmark-ar@v2",
           "asr/ts-asr-crosslingual-ar@", "asr/ts-asr-hotwords-ar@", "asr/asr-babble-bench-ar@"]
 MARGIN = 0.5  # README: significant and > 0.5 point worse fails
