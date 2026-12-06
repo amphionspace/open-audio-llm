@@ -22,6 +22,9 @@ KINDS = {"arasr": ("{l}asr", "{l}-asr-test@v1-20261204"),
          "tsarv1": ("ts{l}v1", "ts-asr-benchmark-{l}@v1-20261204"),
          "tsarv2": ("ts{l}v2", "ts-asr-benchmark-{l}@v2-20261204"),
          "xlar": ("xl{l}", "ts-asr-crosslingual-{l}@v1-20261204")}
+# th-asr-test v1 had one GigaSpeechBench supervision 0.046 s past its recording's end, which ae refuses (12-06 10:29Z);
+# v2 (gigaspeech_bench@th-eval-v1.1-20261206, adc #405) trims that one duration and is otherwise identical.
+REPLACED = {"th-asr-test@v1-20261204": "th-asr-test@v2-20261206"}
 
 
 def main():
@@ -35,7 +38,7 @@ def main():
             name, es = pattern.format(l=lang), eval_set.format(l=lang)
             if es not in sizes:  # ts-asr-crosslingual-ko: not built (too few bilingual Korean speakers)
                 continue
-            body = [f"eval_set: asr/{es}" if line.startswith("eval_set:") else line for line in lines]
+            body = [f"eval_set: asr/{REPLACED.get(es, es)}" if line.startswith("eval_set:") else line for line in lines]
             if body[0].startswith("#"):
                 body[0] = f"# 新语种评测模板（make_ml_templates.py 由阿语模板 {ar_name} 生成，只改 eval_set）；eval_lanes.sh 填入模型名、端口与服务名。"
             (OUT / f"after-training-{name}.yaml").write_text("\n".join(body) + "\n")
