@@ -90,10 +90,14 @@ def pt_arm(entries):
     size = {r: sum(s["weight"] for s in v) for r, v in blocks.items()}
     ar_total = sum(size.values())
     # Portuguese block, role by role at round 7's Arabic sizes (make_t34_pt_configs.main)
+    # the sources db's v3 covers start on v3 (v2 is superseded); apply_definition below sets their lists
+    plain = [(ds, r2.PT3 if ds in r2.TO_V3 else v, u) for ds, v, u in pt.PLAIN]
+    hotwords = [p for p in plain if p[0] != "emilia2"]
+    pt.MAX_DURATION[("mtedx", r2.PT3)] = pt.MAX_DURATION[("mtedx", pt.PT2)]
     lists = {}
-    for ds, v, _ in pt.HOTWORDS:
+    for ds, v, _ in hotwords:
         lists[(ds, v)], _n = pt.hotword_include(pt.current(entries, ds, v))
-    rows = pt.tiered(entries, pt.PLAIN, size["plain"], "asr") + pt.tiered(entries, pt.HOTWORDS, size["hotwords"], "asr_hotwords", lists)
+    rows = pt.tiered(entries, plain, size["plain"], "asr") + pt.tiered(entries, hotwords, size["hotwords"], "asr_hotwords", lists)
     for r in sorted(blocks):
         if r.startswith("scene:") or r == "1spk":
             version = pt.PT_SCENE[r[len("scene:"):]] if r.startswith("scene:") else pt.PT_ONESPK
@@ -112,6 +116,8 @@ def pt_arm(entries):
         src["exclude_records"] = str(x)
     src["weight"] = bs["weight"]
     rows.append(src)
+    for s, w in zip(rows, pt.integer_weights([s["weight"] for s in rows], ar_total)):
+        s["weight"] = w  # the tiered rows are unrounded; Portuguese gets exactly the Arabic block's size
     pt.current(entries, pt.PT_INTERFERENCE["dataset_id"], pt.PT_INTERFERENCE["version"])
     # Arabic CE retention = round 7's Spanish CE rows, Arabic sources, same weights, round 7's Arabic lists
     ar_keep = []
