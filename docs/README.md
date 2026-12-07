@@ -1,6 +1,6 @@
 # 文档
 
-按用途分为五类：**上手**、**指南**（怎么做）、**参考**（是什么 / 为什么）、**模型**（已产出的权重）和 **实验 / 归档**（只读历史记录）。
+按用途分为六类：**上手**、**指南**（怎么做）、**参考**（是什么 / 为什么）、**调研**（外部做法与选型依据）、**模型**（已产出的权重）和 **实验 / 归档**（只读历史记录）。
 
 ## 上手
 
@@ -22,6 +22,12 @@
 | [实验目录与配置规范](guides/experiments.md) | 迭代流程、实验目录、执行记录、W&B 与对象存储 |
 | [训练性能日志](guides/training-performance.md) | 吞吐、阶段耗时与 GPU 采样字段 |
 
+## 方法
+
+| 文档 | 内容 |
+|---|---|
+| [目标说话人训练数据怎么构造](methods/ts-data.md) | 源语料 → 离线素材池 → 在线混音的三层做法、参数含义、新语种步骤和已知的坑；随训练配方登记到 Flow「训练配方」 |
+
 ## 参考
 
 | 文档 | 内容 |
@@ -32,6 +38,15 @@
 | [vLLM Triton Embedding Bypass](reference/vllm-triton-bypass.md) | vLLM 直接消费外部 audio embedding |
 | [Legacy 依赖](reference/legacy-deps.md) | k2 / Zipformer 的处理方式 |
 | [当前限制](reference/limitations.md) | 训练数据链路尚未支持的能力 |
+
+## 调研
+
+记录规则见仓库根目录 `AGENTS.md` 的 Research Records；大文件备份在团队 COS `anfeiweng-audiollm-resource-1373259071:open-audio-llm/research/`。
+
+| 文档 | 内容 |
+| --- | --- |
+| [上下文纠偏相关工作](research/2026-11-20-context-correction-related-work.md) | 说字、上下文偏置、RL 奖励、误改控制与合成到真实迁移；对应上下文纠偏线的下一步（2026-11-20） |
+| [会话级上下文 ASR](research/2026-11-04-context-aware-asr-survey.md) | 会话历史作上下文的方法、数据与评测设计（2026-11-04） |
 
 ## 模型
 
@@ -45,6 +60,7 @@
 | 文档 | 内容 |
 | --- | --- |
 | [2026-11-05 MOSS 拼注册做 TS](experiments/2026-11-05-moss-ts-concat/README.md) | 说话人日志模型拼注册取 S01 能否替代 TS-ASR：不能，v12 全集 CER 54.3 对 13.1，失败在跨录音条件认人 |
+| [2026-10-30 复盘](experiments/2026-10-30-real-meeting-memorization/README.md) | Diarization 主线不涨的原因：真实会议训练数据被反复训练到背熟；新增的训练守则 |
 | [2026-10-10 至 10-15](experiments/2026-10-16/README.md) | 中文会议 Diarization 训练系列总结：7 轮均未超过起点，沉淀的结论与可复用工具 |
 | [2026-10-06 至 10-08](experiments/2026-10-08/README.md) | 8×A800 续训、数据质检、180 秒会议评测集，与 MOSS 同口径对比 |
 | [截至 2026-10-06](experiments/2026-10-06/README.md) | 训练轨迹、评测结果与权重下载 |

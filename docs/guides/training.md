@@ -67,6 +67,11 @@ Qwen3-ASR（`--model_type amphion_asr_1.7b`）用 `--reward_funcs qwen3_asr_accu
 - `grpo` 一节：按 SFT 回放配方的来源比例抽 `prompts` 条 prompt。
   - `mined` 列出挖掘计划，格式为 `{plan, share}`，由 `python -m open_audio_llm.scripts.grpo_mining` 生成，按 `share` 混入。
   - `mined_only` 中的来源只经挖掘计划进入训练。
+  - `context_targets`（可选）是一组 JSONL 文件，每行 `{source, record_id, targets}`，给出这条记录的上下文纠偏目标。每个目标写成 `{start, text, alt}`：`text` 在参考转写第 `start` 个字符处，`alt` 是上下文排除的易混写法，不知道时写 null。
+    - 列出的记录在 `grpo_meta` 里多一项 `context_targets`。
+    - 奖励 `qwen3_asr_context` 只给这些 prompt 计分：先把输出和参考答案按单位对齐，再到每个目标所在的位置读输出。写对记 +1，写成 `alt` 记 −1，其他记 0，最后按目标取平均。
+    - 其余 prompt 返回 None，不计分。
+    - 只在目标所在的位置读，是因为说明原话会重复这个字（“织是纺织的织”）；只查“输出里有没有这个字”，转写说明本身就会被算成改对。
   - 开启 `--log_completions` 时，`completions.jsonl` 和 W&B 表多一列 `grpo_meta`（JSON 字符串），记录每条 prompt 的来历，供事后按计划、来源或混音方式切分 rollout：
     - `origin`：`replay` 或挖掘计划（`<任务目录>/<计划名>`）；
     - `source`、`record_id`、`draw`：来源、记录和抽样三元组，可用 `draw` 复现同一段音频；
@@ -121,4 +126,38 @@ Qwen3-ASR（`--model_type amphion_asr_1.7b`）用 `--reward_funcs qwen3_asr_accu
 
 历史 2026-09-11 GRPO 检查使用 Python 3.11.15、torch 2.10.0+cu128、Transformers 4.57.6、ms-swift 4.1.1、TRL 0.29.1、DeepSpeed 0.18.9、PEFT 0.18.1。单卡 ZeRO-2 LoRA 完成 2 步，loss 为 0.707788 / 0.710823；168 个 adapter 张量发生变化。历史本地生成验证不代表新的 vLLM rollout 已完成端到端验证，也不代表识别能力提升。
 
+## 数据重复与拟合检查
+
+小而重要的真实数据（例如真实会议）最容易被反复训练到背熟。2026-10 的 Diarization 主线就是这样：AliMeeting / AISHELL-4 在起点之前已经被听了 35 / 42 遍，训过的窗口 cpER 6–7，没训过的 18–24，见[复盘](../experiments/2026-10-30-real-meeting-memorization/README.md)。
+
+**每轮重复遍数**：从训练执行的 `artifacts/data-preflight.json` 读出每个来源的 `quota`，再从 catalog 读出该划分的平均窗长（`duration_hours / records`）：
+
+```text
+某份内容每轮被听的遍数 = Σ（步数 × 全局 batch × quota / 全部 quota 之和 × 平均窗长）÷ 这份内容的音频总时长
+```
+
+求和覆盖同一份内容的所有来源条目：不同窗长、声道视角、加噪或远场模拟版本都算同一份内容。逐条记录数不能代替音频时长，因为同一段音频切成几种窗口，记录数会成倍增加。累计遍数沿 `--model` 的起点链逐轮相加。
+
+重复遍数是超参数，不设固定上限，由下面的评测来反映。
+
+**拟合检查**：作为选模面板的一部分，每个候选点都评，评测服务和打分口径都与选模相同。评两组数据：
+- 训过的数据：按固定种子抽样，数量与 dev 同量级，打分后剔除训练时排除的记录；
+- 同构建、整条模型链都没训过的留出数据：用完整集合。
+
+留出数据要确认整条模型链都没训过；只是从当前轮排除的不算。训过的数据错误率明显低于留出数据和 dev，说明模型背熟了这批数据。这时再加同一批数据续训，或只改它的标签、格式、窗口切法，都不会带来新东西。
+
 详细采样和恢复语义见 [在线训练数据](online-training-data.md)，实验组织见 [实验规范](experiments.md)。
+
+## 登记训练配方
+
+交付的模型要在 Flow「训练配方」登记它是怎么训出来的，供别人按阶段复现。生成和登记用 algo-pipeline 的通用命令，各框架通用（步骤见 algo-pipeline `docs/training-recipe-onboarding.md`，协议见 `docs/training-recipe.md`）：
+
+```bash
+cd <algo-pipeline>
+<oal-train 的 python> -m algo_pipeline.recipe_build build --config <本仓库>/recipes/<配方>.yaml
+python3 -m algo_pipeline.recipe_build register <生成目录>
+```
+
+本仓库放两样东西：
+- 配方输入：`recipes/<配方>.yaml`，例如 `recipes/amphionasr-1.7b-ar-r7-20261205.yaml`。本框架的数据选择写在数据配置里，所以用 `data.configs` 加 `collect_local_files: true`；有执行记录的阶段写 `attempt_dir`。
+- 方法说明：`docs/methods/`，随配方一起登记。
