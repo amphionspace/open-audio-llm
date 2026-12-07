@@ -80,6 +80,10 @@ SIM_NEG = float(os.environ.get("SIM_NEG", "0"))
 # generator draws the target's, the answer that speaker's words. Same mixture + other enrollment -> other words is the
 # only sample that rewards following the enrollment rather than the most salient voice (white-box 12-07, tasks/32).
 PAIR_SIM = float(os.environ.get("PAIR_SIM", "0")); PAIR_MIN_S = float(os.environ.get("PAIR_MIN_S", "1.5"))
+# PAIR_MEET = p (tasks/38, MEETING_PLAN = amphiondata-f1's task31-meeting-plan-pair): with probability p a meeting draw
+# whose audio span has other targets (same pair_id) sends that span, uncropped and with one noise draw, to two of its
+# targets, each with its own enrollment (same rules as single draws, no near-field swap), each answer that person's words.
+PAIR_MEET = float(os.environ.get("PAIR_MEET", "0"))
 pair_facts = collections.Counter()  # per data worker: made / none / plan_error / mix_differs (printed by worker 0 of rank 0)
 NEARSHORT = [
     {"group": "nearshort", "name": "short-rand-neg", "kind": "neg", "k": 1, "duration": [1.5, 3.0], "interferer_utts": "single_short", "interferer_start": [0.1, 0.6]},
@@ -329,6 +333,12 @@ class Meetings(torch.utils.data.IterableDataset):
     def __init__(self, plan_dir):
         plan = json.loads((Path(plan_dir) / "plan.json").read_text())
         self.windows = plan["windows"]; self.corpora = [c for c in M_WEIGHTS if self.windows.get(c)]
+        self.pairs = {c: {} for c in self.corpora}  # corpus -> pair_id -> windows (one per target)
+        for c in self.corpora:
+            for w in self.windows[c]:
+                if w.get("pair_id"): self.pairs[c].setdefault(w["pair_id"], []).append(w)
+        if PAIR_MEET and not any(len(v) > 1 for c in self.corpora for v in self.pairs[c].values()):
+            raise ValueError(f"PAIR_MEET {PAIR_MEET}: {plan_dir} has no paired windows")
         self.span = {}  # corpus -> span index -> (start, duration, speaker)
         self.first = {}  # corpus -> first-enrollment row -> [[start, end], ...] (the pieces, in time order)
         for c in self.corpora:
@@ -364,6 +374,13 @@ class Meetings(torch.utils.data.IterableDataset):
         weights = [M_WEIGHTS[c] for c in self.corpora]
         while True:
             c = rng.choices(self.corpora, weights)[0]; w = rng.choice(self.windows[c])
+            if PAIR_MEET and rng.random() < PAIR_MEET:
+                sib = [x for x in self.pairs[c].get(w.get("pair_id"), []) if x["target"] != w["target"]]
+                if sib:
+                    got = self.pair(rng, c, w, rng.choice(sib))
+                    if got:
+                        yield from got
+                    continue
             lo, hi = w["start"], w["start"] + w["duration"]; text = w["text"]
             crop = rng.random() < CROP_PROB
             if crop:  # one utterance of the target, not touching its other utterances
@@ -428,6 +445,39 @@ class Meetings(torch.utils.data.IterableDataset):
             yield enc, (bool(neg), sim, near, noisy, crop, use_first)
 
 
+def _meeting_pair(self, rng, c, w1, w2):
+    """PAIR_MEET: one span, two targets; [(encoding, facts)] x 2, or None."""
+    lo, hi = w1["start"], w1["start"] + w1["duration"]
+    m = read_span(w1["path"], lo, hi - lo); es = []
+    for w in (w1, w2):
+        use_first = FIRST_SHARE > 0 and rng.random() < FIRST_SHARE and w["pos_first"] is not None
+        if use_first:
+            parts, left = [], 5.0
+            for a, b in self.first[c][w["pos_first"]]:
+                if left <= 0: break
+                parts.append((a, min(b - a, left))); left -= b - a
+        else:
+            s0, d, _ = self.span[c][rng.choice(w["pos"])]; parts = [(s0, min(d, 5.0))]
+        es.append((np.concatenate([read_span(w["path"], a, dd) for a, dd in parts]), use_first))
+    noisy = rng.random() < NOISE_PROB
+    if noisy:
+        nm = self.noise(rng, len(m)); g = rms(m) / max(rms(nm), 1e-6) / 10 ** (rng.uniform(*NOISE_SNR) / 20); m = m + g * nm
+        es = [(e + min(g, rms(e) / max(rms(ne := self.noise(rng, len(e))), 1e-6) / 10 ** (ENROLL_SNR_MIN / 20)) * ne, f) for e, f in es]
+    peak = max([np.abs(m).max()] + [np.abs(e).max() for e, _ in es])
+    if peak > 0.99:
+        m = m * (0.99 / peak); es = [(e * (0.99 / peak), f) for e, f in es]
+    m = m.astype(np.float32); out = []
+    for w, (e, use_first) in zip((w1, w2), es):
+        cn = 5 * 16000; e = np.pad(e[:cn], (0, max(0, cn - len(e)))).astype(np.float32)
+        e1, m1 = prepare_ts_clips([e, m], 16000)
+        enc = template.encode({"messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": "<audio>"},
+                                            {"role": "assistant", "content": "language Chinese<asr_text>" + w["text"]}], "audios": [e1], "mix_wav": m1})
+        out.append((enc, (False, float("nan"), False, noisy, False, use_first)))
+    pair_facts["meeting_made"] += 1
+    return out
+
+
+Meetings.pair = _meeting_pair
 replay_set = CatalogSwiftDataset(read_data_config(REPLAY_CONFIG), encode=template.encode, message_format="qwen3_asr")
 replay_sampler = CatalogBatchSampler(replay_set, batch_size=1, rank=rank, world_size=world, shuffle=True)
 asr_set = CatalogSwiftDataset(read_data_config(ASR_REPLAY_CONFIG), encode=template.encode, message_format="qwen3_asr") if ASR_REPLAY_CONFIG else None
@@ -515,7 +565,7 @@ if rank == 0:
                              "train_speakers": n_spk, "pools": POOLS, "neg_prob": 0.15, "replay_config": REPLAY_CONFIG,
                              "replay_loss": "token KL(11.17 || student), no CE", "kl_weight": kl_w,
                              "replay_records": len(replay_set), "trainable_params_M": sum(p.numel() for p in params) / 1e6,
-                             "pair_sim": PAIR_SIM, "pair_min_s": PAIR_MIN_S, **({"sim_neg": SIM_NEG, "sim_neg_families": {f: [s["name"] for s in v] for f, v in neg_splits.items()},
+                             "pair_sim": PAIR_SIM, "pair_meet": PAIR_MEET, "pair_min_s": PAIR_MIN_S, **({"sim_neg": SIM_NEG, "sim_neg_families": {f: [s["name"] for s in v] for f, v in neg_splits.items()},
                                  "sim_present_splits": len(splits), "speaker_embeddings": SPK_EMB} if SIM_NEG else {}),
                              **({"asr_replay_config": ASR_REPLAY_CONFIG, "asr_replay_records": len(asr_set),
                                  "asr_replay_loss": "token KL(11.17 || student), one more batch per step, weight kl_weight"} if asr_set else {}),

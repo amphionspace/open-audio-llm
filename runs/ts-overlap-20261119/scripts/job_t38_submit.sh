@@ -9,8 +9,8 @@ ARM=$1; E=/workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-2
 S=/workspace/workspace/mingdong/.claude/tmp/claude-1001/-workspace-workspace-mingdong-repo-open-audio-llm/318bdda7-689c-4e40-984e-5390ca3a2d12/scratchpad
 FWD=$S/tcp_forward.py; SCO=$S/sco.sh; O=$D/task38-stage1-paired/$ARM; LOG=$D/task31-stage1/logs/forward17922.log
 case $ARM in
-  pair) NAME=AmphionASR-ts-overlap-t38-stage1-pairsim05-dialog-v4text-firstenroll08-30k; NODES=2; ENVS="" ;;
-  smoke) NAME=AmphionASR-ts-overlap-t38-stage1-pairsim05-smoke60-1node; NODES=1; ENVS="STEPS=60 SAVE_EVERY=60" ;;
+  pair) NAME=AmphionASR-ts-overlap-t38-stage1-pairsim05-pairmeet05-dialog-v4text-firstenroll08-30k; NODES=2; ENVS="" ;;
+  smoke) NAME=AmphionASR-ts-overlap-t38-stage1-pairsim05-pairmeet05-smoke60-1node; NODES=1; ENVS="STEPS=60 SAVE_EVERY=60" ;;
   *) echo "unknown ARM $ARM"; exit 2 ;;
 esac
 mkdir -p $O/logs && chmod 777 $O $O/logs

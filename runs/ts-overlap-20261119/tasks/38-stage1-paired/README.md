@@ -17,11 +17,14 @@
    - 答案是这个人在场景里的话。掩码辅助损失的目标也换成这个人的声音。
    - CPU 核对（[t38_pair_check.py](../../scripts/t38_pair_check.py)，train_final4，80 个在场场景）：成对 72 个，8 个没有合格的干扰人，混音不一致 0 个，取注册音失败 0 个。
    - 两条样本连着送进数据流，大多数会落在同一个 batch 里。
-2. **会议流成对**：12-07 已请 amphiondata-f1 在任务 31 的会议计划上，给 ≥ 2 人说话的窗口里每个说话 ≥ 1.5 秒的人各出一条"以他为目标"的样本（终版文本、同一套注册规则、带 pair_id），同时做 first-other 的成对评测版。数据到后接进会议流。
+2. **会议流成对**（`PAIR_MEET`，`Meetings.pair`）：amphiondata-f1 12-07 交付 `task31-meeting-plan-pair/plan`（原窗口逐条不变，新增"以窗口里其他说话 ≥1.5 秒的人为目标"的窗口，共享 pair_id；alimeeting / aishell4 / ramc 原 29,156 / 29,961 / 18,324 + 新增 44,336 / 32,407 / 7,989；新目标的文本是人工标注加书面化标点、按 v4 转数字）。
+   - 以概率 p 抽到有兄弟窗口的样本时，同一段音频（不裁剪、同一次噪声）分别配两个人各自的注册音（规则同单条，不换近讲），各转各的。
+   - 单条抽样也从新计划里抽，所以"以其他人为目标"的普通样本也变多了。
+3. **成对评测集**：`ts_asr_nearfar@firstother-pair-v1-20261207`（adc #413），窗口同 first-other v3，每个在场说话人各一条（crowded alimeeting 956 窗 3,356 条、aishell4 384 / 1,301；control 176 / 459、246 / 641）。已请 amphiondata-f1 发布成 amphion-eval 评测集 `ts-asr-first-other-pair@v1-20261207`。打分 [pair_report.py](../../scripts/pair_report.py)：跟对人 / 跟错人 / 不出字、整窗全对、输出塌缩（同窗换注册输出却几乎相同）。
 
 ## 配方
 
-- 任务 31 dialog 臂（起点 11.17、冻结 LLM、只训音频塔、终版 v4、会议注册按部署规则 0.8、对话 KL）+ `PAIR_SIM 0.5`，2 节点 3 万步（约 22 小时）。作业 [job_t38_train.sh](../../scripts/job_t38_train.sh)，提交 [job_t38_submit.sh](../../scripts/job_t38_submit.sh)。代码拷贝在 `task38-stage1-paired/runtime/`（`SHA256SUMS`）。
+- 任务 31 dialog 臂（起点 11.17、冻结 LLM、只训音频塔、终版 v4、会议注册按部署规则 0.8、对话 KL）+ `PAIR_SIM 0.5` + `PAIR_MEET 0.5`（会议计划换成成对版），2 节点 3 万步（约 22 小时）。作业 [job_t38_train.sh](../../scripts/job_t38_train.sh)，提交 [job_t38_submit.sh](../../scripts/job_t38_submit.sh)。代码拷贝在 `task38-stage1-paired/runtime/`（`SHA256SUMS`）。
 - W&B 最多等 3 分钟（`WANDB_READY_WAIT 18`），连不上就离线记录，不占节点。
 
 ## 完成条件（草案，起训前定稿）
@@ -31,4 +34,5 @@
 
 ## 进展
 
-- 12-07 04:35 UTC：ACP 冒烟（1 节点 60 步）`pt-2of6lv6o` 已提交。
+- 12-07 04:35 UTC：ACP 冒烟（1 节点 60 步）`pt-2of6lv6o` 已提交；启动前已把运行拷贝换成含 `PAIR_MEET` 的版本，所以两种成对样本都在冒烟里。
+- 12-07 05:1x UTC：冒烟在排队（池里空卡分散，凑不出整节点）；第九轮两个臂约 15–18 UTC 训完后会空出节点。

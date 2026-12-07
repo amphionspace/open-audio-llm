@@ -16,8 +16,8 @@ NR=${SENSECORE_PYTORCH_NODE_RANK:-0}; NN=${SENSECORE_PYTORCH_NNODES:-1}; O=$1; T
 E=/workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119
 D=/workspace/data/ts-overlap-20261119; R=$D/task38-stage1-paired/runtime
 echo "node $NR of $NN ip $(hostname -I) master ${MASTER_ADDR:-?}:${MASTER_PORT:-?} $(date -u +%FT%TZ)" > $O/logs/node-$NR.txt
-export POOLS=train_final4 REPLAY_CONFIG=$E/configs/train-data-encreplay-t31.yaml MEETING_PLAN=$D/task31-meeting-plan-first/plan HEAD_LAYERS=5,11
-export PAIR_SIM=${PAIR_SIM:-0.5} SIM_NEG=0.15 SPK_EMB=$D/task29-simneg-asranchor/speaker-embeddings.npz
+export POOLS=train_final4 REPLAY_CONFIG=$E/configs/train-data-encreplay-t31.yaml MEETING_PLAN=$D/task31-meeting-plan-pair/plan HEAD_LAYERS=5,11
+export PAIR_SIM=${PAIR_SIM:-0.5} PAIR_MEET=${PAIR_MEET:-0.5} SIM_NEG=0.15 SPK_EMB=$D/task29-simneg-asranchor/speaker-embeddings.npz
 export ASR_REPLAY_CONFIG=$E/configs/train-data-asrreplay-t31.yaml ASR_REPLAY_WORKERS=4 FIRST_SHARE=0.8
 case $ARM in
   pair|dialog) export DIALOG_KL=1 DIALOG_REAL=$D/task31-dialog-real/dialog-real.jsonl ;;
