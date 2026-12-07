@@ -46,7 +46,8 @@ def load(run):
         d_own = nd(out, ref)
         d_oth = min([nd(out, norm(t)) for t in others.values() if norm(t)] or [1.0])
         state = "empty" if not out else "followed" if d_own < d_oth else "wrong"
-        rows[i] = {"window": lab.get("pair_window"), "stratum": lab.get("stratum"), "sim": lab.get("target_sim"),
+        # a window = (scenario, pair_window): AliMeeting's ef / en / ed enrollments share pair_window
+        rows[i] = {"window": (lab.get("scenario"), lab.get("pair_window")), "stratum": lab.get("stratum"), "sim": lab.get("target_sim"),
                    "out": out, "state": state, "err": Levenshtein.distance(out, ref), "n": len(ref)}
     return rows
 
@@ -61,7 +62,7 @@ def window_stats(rows):
             continue
         full[w] = float(all(r["state"] == "followed" for r in rs))
         pairs = list(itertools.combinations(rs, 2))
-        coll[w] = np.mean([float(a["out"] and b["out"] and 1 - nd(a["out"], b["out"]) >= 0.8) for a, b in pairs])
+        coll[w] = np.mean([float(bool(a["out"] and b["out"]) and 1 - nd(a["out"], b["out"]) >= 0.8) for a, b in pairs])
     return full, coll
 
 
