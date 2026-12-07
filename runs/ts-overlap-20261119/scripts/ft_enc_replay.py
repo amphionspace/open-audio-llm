@@ -30,7 +30,7 @@ usage: [POOLS=train_final2 HEAD_LAYERS=5,11 WANDB_READY_FILE=F MEETING_PLAN=DIR 
         ASR_REPLAY_CONFIG=A.yaml ASR_REPLAY_WORKERS=n FIRST_SHARE=p DIALOG_KL=1 DIALOG_REAL=F.jsonl DIALOG_REAL_SHARE=p]
         REPLAY_CONFIG=Y.yaml torchrun ...
        ft_enc_replay.py OUT_DIR STEPS [MICRO_BATCH WORKERS LAMBDA TAG SAVE_EVERY KL_WEIGHT REPLAY_WORKERS]   (oal-train python)"""
-import copy, gzip, json, math, os, random, sys, time
+import collections, copy, dataclasses, gzip, json, math, os, random, sys, time
 from pathlib import Path
 import numpy as np, torch, torch.distributed as dist, torch.nn as nn, torch.nn.functional as F
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tse"))
@@ -74,6 +74,13 @@ recipe, pools, splits, n_spk = tse_data.setup(POOLS)
 # scripts/ts_benchmark/recipe-nearshort.yaml v3-20261022): the two absent ones go to "short", their target-present
 # counterparts (the enrolled speaker says one short phrase, alone or with another short phrase) to the present splits.
 SIM_NEG = float(os.environ.get("SIM_NEG", "0"))
+# tasks/38 (12-07, user: paired data is required for TS-ASR): PAIR_SIM = p: with probability p a present simulated scene
+# is also sent to one of its interferers (one with >= PAIR_MIN_S s of labelled speech), same mixture sample for sample
+# (the stems split only by track role, so swapping roles keeps the mixture), that speaker's own enrollment drawn as the
+# generator draws the target's, the answer that speaker's words. Same mixture + other enrollment -> other words is the
+# only sample that rewards following the enrollment rather than the most salient voice (white-box 12-07, tasks/32).
+PAIR_SIM = float(os.environ.get("PAIR_SIM", "0")); PAIR_MIN_S = float(os.environ.get("PAIR_MIN_S", "1.5"))
+pair_facts = collections.Counter()  # per data worker: made / none / plan_error / mix_differs (printed by worker 0 of rank 0)
 NEARSHORT = [
     {"group": "nearshort", "name": "short-rand-neg", "kind": "neg", "k": 1, "duration": [1.5, 3.0], "interferer_utts": "single_short", "interferer_start": [0.1, 0.6]},
     {"group": "nearshort", "name": "short-hard-neg", "kind": "neg", "k": 1, "duration": [1.5, 3.0], "interferer_utts": "single_short", "interferer_start": [0.1, 0.6], "hard": True},
@@ -200,6 +207,47 @@ class Scenes(torch.utils.data.IterableDataset):
             pt, pr = mel_power(tt), mel_power(m1 - tt)
             # (128, frames), 0 where the target is absent
             yield enc, ((pt / (pt + pr).clamp_min(1e-10)).float(), "swap" if neg else "present", math.nan)
+            if PAIR_SIM and not neg and rng.random() < PAIR_SIM:
+                got = self.pair(rng, plan, view, m)
+                if got is not None:
+                    yield got
+
+    def pair(self, rng, plan, view, m):
+        """The same scene sent to one of its interferers (PAIR_SIM); None when no interferer qualifies."""
+        params = plan["params"]
+        ipool = view[params.get("interferer_pool", params.get("target_pool", "mixed"))]
+        cands = [k for k, tr in enumerate(plan["tracks"]) if tr.role == "interferer" and tr.speaker in ipool["speakers"]
+                 and sum(u.duration for u, _ in tr.items) >= PAIR_MIN_S and tse_data.build._label_text(tr.items).strip()]
+        if not cands:
+            pair_facts["none"] += 1; return None
+        k = rng.choice(cands); spk = plan["tracks"][k].speaker
+        p2 = {key: v for key, v in plan.items() if not key.startswith("enroll")}
+        p2["tracks"] = [dataclasses.replace(tr, role="target" if j == k else "interferer") for j, tr in enumerate(plan["tracks"])]
+        p2["target_speaker"] = spk
+        try:
+            used = {u.id for tr in p2["tracks"] for u, _ in tr.items}
+            p2["enroll_utt"] = tse_data.mixer._enroll_utt(rng, ipool["speakers"][spk], used)
+            tse_data.mixer._plan_enrollment(rng, params, view, ipool, p2, spk)
+        except (tse_data.mixer.PlanError, IndexError, ValueError, KeyError):
+            pair_facts["plan_error"] += 1; return None
+        t, o, n = tse_data.stems(p2, tse_data.build, tse_data.mixer)
+        if not np.allclose(t + o + n, m, atol=1e-6):
+            pair_facts["mix_differs"] += 1; return None
+        load = lambda utt: tse_data.build.read_audio(utt.path)
+        e = tse_data.mixer.render_enrollment(p2, load, lambda p: tse_data.sf.read(p, dtype="float32")[0],
+                                             lambda kind, path: tse_data.build._cached_noise(path))
+        c = 5 * 16000; e = np.pad(e[:c], (0, max(0, c - len(e)))).astype(np.float32)
+        content = "language Chinese<asr_text>" + tse_data.build._label_text(p2["tracks"][k].items)
+        e1, m1 = prepare_ts_clips([e, m], 16000)
+        enc = template.encode({"messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": "<audio>"},
+                                            {"role": "assistant", "content": content}], "audios": [e1], "mix_wav": m1})
+        tt = np.pad(t[:len(m1)], (0, max(0, len(m1) - len(t)))).astype(np.float32)
+        pt, pr = mel_power(tt), mel_power(m1 - tt)
+        pair_facts["made"] += 1
+        info = torch.utils.data.get_worker_info()
+        if rank == 0 and (info is None or info.id == 0) and sum(pair_facts.values()) % 200 == 0:
+            print("pair attempts (rank 0 worker 0)", dict(pair_facts), flush=True)
+        return enc, ((pt / (pt + pr).clamp_min(1e-10)).float(), "pair", math.nan)
 
 
 class Dialogues(torch.utils.data.IterableDataset):
@@ -455,7 +503,7 @@ if rank == 0:
     import wandb
     ready = os.environ.get("WANDB_READY_FILE")
     if ready:
-        for _ in range(180):
+        for _ in range(int(os.environ.get("WANDB_READY_WAIT", "180"))):  # x 10 s; tasks/38 sets 18 (W&B never holds nodes)
             if os.path.exists(ready): break
             time.sleep(10)
         else:
@@ -467,7 +515,7 @@ if rank == 0:
                              "train_speakers": n_spk, "pools": POOLS, "neg_prob": 0.15, "replay_config": REPLAY_CONFIG,
                              "replay_loss": "token KL(11.17 || student), no CE", "kl_weight": kl_w,
                              "replay_records": len(replay_set), "trainable_params_M": sum(p.numel() for p in params) / 1e6,
-                             **({"sim_neg": SIM_NEG, "sim_neg_families": {f: [s["name"] for s in v] for f, v in neg_splits.items()},
+                             "pair_sim": PAIR_SIM, "pair_min_s": PAIR_MIN_S, **({"sim_neg": SIM_NEG, "sim_neg_families": {f: [s["name"] for s in v] for f, v in neg_splits.items()},
                                  "sim_present_splits": len(splits), "speaker_embeddings": SPK_EMB} if SIM_NEG else {}),
                              **({"asr_replay_config": ASR_REPLAY_CONFIG, "asr_replay_records": len(asr_set),
                                  "asr_replay_loss": "token KL(11.17 || student), one more batch per step, weight kl_weight"} if asr_set else {}),
@@ -489,7 +537,7 @@ ait = replay_batches(asr_set, asr_sampler, int(os.environ.get("ASR_REPLAY_WORKER
 dit = iter(torch.utils.data.DataLoader(Dialogues(), batch_size=DIALOG_BATCH, num_workers=2, collate_fn=collate, prefetch_factor=2,
                                        persistent_workers=True)) if DIALOG_KL else None
 d_facts = []  # (opening seconds, speakers, real) of the dialogues since the last log, this rank
-SIM_FAMS = ("present", "swap") + NEG_FAMILIES
+SIM_FAMS = ("present", "swap") + NEG_FAMILIES + (("pair",) if PAIR_SIM else ())
 s_facts = []  # (family, hard cosine or nan) of the simulated samples since the last log, this rank
 task_sum = torch.zeros(len(TASKS), device=dev); task_n = torch.zeros(len(TASKS), device=dev)
 for step in range(1, steps + 1):
