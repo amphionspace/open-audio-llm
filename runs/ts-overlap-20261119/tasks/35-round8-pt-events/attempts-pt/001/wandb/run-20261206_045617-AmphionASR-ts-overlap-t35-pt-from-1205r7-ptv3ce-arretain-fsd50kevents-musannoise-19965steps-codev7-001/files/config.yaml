@@ -1,0 +1,174 @@
+_wandb:
+    value:
+        cli_version: 0.30.0
+        m:
+            - "1": global_step
+              "6":
+                - 3
+              "7": []
+            - "2": perf/*
+              "5": 1
+              "6":
+                - 1
+              "7": []
+            - "2": train/*
+              "5": 1
+              "6":
+                - 1
+              "7": []
+            - "2": validation/*
+              "5": 1
+              "6":
+                - 1
+              "7": []
+            - "2": eval/*
+              "5": 1
+              "6":
+                - 1
+              "7": []
+        python_version: 3.12.14
+        t:
+            "3":
+                - 2
+                - 7
+                - 13
+                - 14
+                - 16
+                - 62
+            "4": 3.12.14
+            "5": 0.30.0
+            "12": 0.30.0
+            "13": linux-x86_64
+cluster:
+    value:
+        aec2: cluster-whai
+        credentials: /workspace/workspace/mingdong/repo/open-audio-llm/third_party/amphionkeys/sensecore.env
+        environment:
+            NCCL_IB_AR_THRESHOLD: 0
+            NCCL_IB_RETRY_CNT: 13
+            NCCL_IB_TIMEOUT: 22
+        image: registry.cn-sh-01.sensecore.cn/ccr-wh/amphion-base:amphion-base-20260923072955
+        kind: acp
+        mounts:
+            - 01a0c847-3d8d-7b42-8c75-50cbd189bb56:/workspace
+        nodes: 1
+        priority: NORMAL
+        quota_type: reserved
+        sco_home: /workspace/workspace/mingdong/.local-tools/sco
+        wait: true
+        worker_spec: N3lS.Ii.I60.94c944g
+        workspace: workspace-whai
+config_file:
+    value: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/train-t35-pt.yaml
+parameters:
+    value:
+        ce_data: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/t35-ce-data-pt.yaml
+        ce_text_only: false
+        ce_workers: 2
+        checkpoint_root: /workspace/data/ts-overlap-20261119/task35-round8/pt/checkpoints
+        decision_batch: 0
+        decision_kl_weight: 0
+        dialog_ce:
+            every: 2
+            pools: train_final4
+            seed: 20261201
+            tse_runtime: /workspace/data/ts-overlap-20261119/task31-stage1/runtime
+            weight: 1
+            workers: 2
+        export_base: /workspace/data/ts-overlap-20261119/task32-stage2/checkpoints-noctx-r7/checkpoint-19332
+        frozen_prefixes:
+            - thinker.model.embed_tokens
+            - thinker.audio_tower
+        grad_accum: 2
+        init_model: /workspace/data/ts-overlap-20261119/task32-stage2/checkpoints-noctx-r7/checkpoint-19332
+        kl_teacher_text_rules: true
+        kl_weight: 1
+        log_every: 10
+        lr: 3.55e-06
+        max_grad_norm: 1
+        min_lr: 1e-06
+        replay_data: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/t35-replay-data-pt.yaml
+        replay_workers: 6
+        save_fractions:
+            - 0.25
+            - 0.5
+            - 1
+        seed: 20261129
+        steps: 19965
+        warmup_ratio: 0.1
+        weight_decay: 0
+preflight:
+    value:
+        - arguments:
+            --batch-size: 1
+            --data_config: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/t35-ce-data-pt.yaml
+            --preflight-report: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/tasks/35-round8-pt-events/attempts-pt/001/artifacts/data-preflight-ce.json
+            --world-size: 8
+          kind: prepare
+          module: open_audio_llm.data.catalog_cache
+        - arguments:
+            --batch-size: 1
+            --data_config: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/t35-replay-data-pt.yaml
+            --preflight-report: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/tasks/35-round8-pt-events/attempts-pt/001/artifacts/data-preflight-replay.json
+            --world-size: 8
+          kind: prepare
+          module: open_audio_llm.data.catalog_cache
+recording:
+    value:
+        attempts_dir: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/tasks/35-round8-pt-events/attempts-pt
+runtime:
+    value:
+        cwd: /workspace/workspace/mingdong/repo/oal-clean-teacher
+        distributed:
+            master_addr: pt-8eadd06088ce4215b928ad34650a4dd2-worker-0
+            node_rank: 0
+            nodes: 1
+            port: 23456
+            processes: 8
+        environment:
+            HF_HUB_OFFLINE: "1"
+            PATH: /workspace/workspace/mingdong/.local-tools/ffmpeg-7.0.2-static/bin:/workspace/workspace/mingdong/miniconda3/envs/oal-train/bin:/usr/local/nvidia/bin:/usr/local/cuda/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+            PYTHONUNBUFFERED: "1"
+            PYTORCH_ALLOC_CONF: expandable_segments:True
+            TOKENIZERS_PARALLELISM: false
+            WANDB_HTTP_PROXY: http://10.119.18.112:17922
+            WANDB_HTTPS_PROXY: http://10.119.18.112:17922
+        gpus:
+            - 0
+            - 1
+            - 2
+            - 3
+            - 4
+            - 5
+            - 6
+            - 7
+        python: /workspace/workspace/mingdong/miniconda3/envs/oal-train/bin/python
+        pythonpath:
+            - /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/shared/code-v7/src
+            - /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/shared/code-v7/audio-data-contract-src
+            - /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/scripts
+        threads:
+            omp: 2
+            openblas: 1
+task:
+    value:
+        accepts_config: true
+        arguments:
+            --output_dir: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/tasks/35-round8-pt-events/attempts-pt/001/artifacts/training
+        kind: train
+        module: ctx_kl_train
+tracking:
+    value:
+        credentials_file: /workspace/workspace/mingdong/.config/open-audio-llm/wandb-cluster.sh
+        enabled: true
+        entity: 1016097967-amphion
+        finish_timeout: 300
+        interval: 5
+        name: AmphionASR-ts-overlap-t35-pt-from-1205r7-ptv3ce-arretain-fsd50kevents-musannoise-19965steps-codev7
+        project: open-audio-llm
+        python: /workspace/workspace/mingdong/miniconda3/envs/oal-train/bin/python
+        pythonpath:
+            - /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/shared/code-v7/src
+        startup_timeout: 600
+version:
+    value: 1

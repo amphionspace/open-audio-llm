@@ -1,0 +1,84 @@
+"""tasks/34 README "原因核查（续，12-04）": audit of the Portuguese plain-ASR training text, no GPU.
+
+Per source, among rows with a clean pass and not in the source's exclude list (what the CE stream can draw):
+- too_short: the clean pass gave reason too_short, i.e. the row passed without being checked against the engines;
+  "unverified" = too_short and every engine's CER is 100 (no engine agrees with the label). Not applied to
+  common_voice_pt: its rows are validated by CV's own listener votes, and its unverified short rows are rare place
+  names the engines miss ("Bertolínia", "Xambioá"), not wrong labels;
+- tags: the text keeps a laughter / applause annotation inline: "(Risos)", "(Aplausos)", "(Palmas)" in parentheses in
+  any source, plus the bare word "Riso" / "Risos" in coraa_nurc_sp, whose transcripts write the annotation without
+  parentheses ("Riso Escuta, agora ..."). Ordinary uses ("o riso", "dar risada", the city "Palmas") are not tags.
+Prints counts and the most common texts; with --write DIR, writes one exclude list per source of the union of the two
+groups, ids as `<dataset>@<version>:train:<id>` (the format of the versions' own exclude lists).
+
+usage: t34_pt_text_audit.py [--write DIR]
+"""
+import collections
+import glob
+import gzip
+import json
+import os
+import re
+import sys
+
+BASE = "/workspace/data/datasets"
+SOURCES = [  # (dataset, version, the exclude list the task 34 CE config applies)
+    ("emilia2", "pt-train-v2-20261129", "exclude-records-eval-isolation.txt"),
+    ("coraa", "pt-train-v2-20261129", "exclude-records.txt"),
+    ("coraa_mupe", "pt-train-v2-20261129", None),
+    ("coraa_nurc_sp", "pt-train-v2-20261129", None),
+    ("mtedx", "pt-train-v2-20261129", "exclude-records.txt"),
+    ("yodas_granary_es_pt", "pt-train-v2-20261129", None),
+    ("cetuc", "pt-train-v2-20261129", None),
+    ("fleurs_pt", "pt-train-v2-20261129", None),
+    ("common_voice_pt", "pt-train-v1-20261117", None),
+    ("mls_pt", "pt-train-v1-20261117", None),
+]
+TAG = re.compile(r"\((?:risos?|risadas?|aplausos|palmas)\b[^)]*\)", re.I)
+VOTED = {"common_voice_pt"}
+TAG_BARE = {"coraa_nurc_sp": re.compile(r"\b(?:riso|risos)\b", re.I)}
+out_dir = sys.argv[sys.argv.index("--write") + 1] if "--write" in sys.argv else None
+
+
+def norm(text):
+    return re.sub(r"[^\w ]", "", text.lower()).strip()
+
+
+for ds, ver, ex in SOURCES:
+    excluded = set()
+    if ex:
+        excluded = {line.strip().split(":")[-1] for line in open(f"{BASE}/{ds}/versions/{ver}/{ex}") if line.strip()}
+    kept = short = 0
+    unverified, tagged = collections.Counter(), collections.Counter()
+    drop = []
+    for path in sorted(glob.glob(f"{BASE}/{ds}/versions/{ver}/*supervisions_train.jsonl.gz")):
+        for line in gzip.open(path, "rt"):
+            r = json.loads(line)
+            clean = (r.get("custom") or {}).get("clean") or {}
+            if not clean.get("pass") or r["id"] in excluded:
+                continue
+            kept += 1
+            text = r.get("text") or ""
+            bad = False
+            if clean.get("reason") == "too_short":
+                short += 1
+                cer = clean.get("per_engine_cer") or {}
+                if ds not in VOTED and cer and all(v >= 100 for v in cer.values()):
+                    unverified[norm(text)] += 1
+                    bad = True
+            if TAG.search(text) or (ds in TAG_BARE and TAG_BARE[ds].search(text)):
+                tagged[norm(text)[:40]] += 1
+                bad = True
+            if bad:
+                drop.append(f"{ds}@{ver}:train:{r['id']}")
+    n_unv, n_tag = sum(unverified.values()), sum(tagged.values())
+    print(f"== {ds}: kept {kept}, too_short {short} ({100 * short / max(kept, 1):.1f}%), unverified {n_unv} "
+          f"({100 * n_unv / max(kept, 1):.2f}%), tags {n_tag} ({100 * n_tag / max(kept, 1):.2f}%), drop {len(drop)}")
+    if n_unv:
+        print("   unverified top:", unverified.most_common(10))
+    if n_tag:
+        print("   tags top:", tagged.most_common(5))
+    if out_dir and drop:
+        os.makedirs(out_dir, exist_ok=True)
+        with open(f"{out_dir}/{ds}-short-unverified-and-tags.txt", "w") as f:
+            f.write("\n".join(drop) + "\n")

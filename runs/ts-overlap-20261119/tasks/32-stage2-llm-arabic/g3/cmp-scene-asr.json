@@ -1,0 +1,2143 @@
+{
+  "run_a": "/workspace/data/ae-runs/ts-overlap-t32-noctx-s10290/runs/run-20261130T042406Z-0914a705",
+  "run_b": "/workspace/data/ae-runs/ts-overlap-t32-s2-s10290/runs/run-20261130T022839Z-926d74a9",
+  "scoring": {
+    "version": 6,
+    "normalization": "v4: zh varieties and ja by character, others by word (CJK ideographs one each); zh: NFKC, lower, GigaSpeech tags, OpenCC t2s, Arabic numerals read in Chinese (4+ digit runs digit by digit, else cn2an an2cn), punctuation and symbols, SpeechIO fillers 呃啊 and erhua; v3: 幺/两/〇 read as 一/二/零 inside 3+ Chinese digit runs; v4: ja by character on v1 text; v5: zh Chinese numerals written as Arabic digits (zh-num-v1) before the numerals are read; ar: Open Universal Arabic ASR Leaderboard normalizer (no diacritics, tatweel or superscript alef; alef/hamza seats unified; Western digits; lone wa joined) on v1 text; v6: zh-num-v1 decided without spaces, punctuation and 儿, each Arabic number read the way closest to the other side (value, digits, 两, original Chinese), reference units as written; en: Whisper EnglishTextNormalizer; presence on v1 text",
+    "normalizers": {
+      "cn2an": "0.5.24",
+      "opencc": "0.1.7",
+      "whisper-normalizer": "0.1.15"
+    }
+  },
+  "resamples": 2000,
+  "confidence": 0.95,
+  "seed": 20261112,
+  "cluster_by": null,
+  "samples": 4600,
+  "clusters": 4600,
+  "protocol_differences": {},
+  "skipped_sources": [],
+  "overall": {
+    "all/CER": {
+      "error_rate": {
+        "a": 0.05473629362093948,
+        "b": 0.06542159472944133,
+        "diff": 0.010685301108501848,
+        "ci": [
+          0.007647738321433764,
+          0.013778532756323696
+        ],
+        "significant": true
+      },
+      "miss_rate": {
+        "a": 0.0052173913043478265,
+        "b": 0.00826086956521739,
+        "diff": 0.0030434782608695643,
+        "ci": [
+          0.001521739130434783,
+          0.004782608695652175
+        ],
+        "significant": true
+      }
+    }
+  },
+  "sources": {
+    "police_scene_bench@v1-20261028:asr-extreme-emergency/asr/zh": {
+      "error_rate": {
+        "a": 0.09812108559498957,
+        "b": 0.1336116910229645,
+        "diff": 0.03549060542797493,
+        "ci": [
+          0.003719113999407908,
+          0.07582140575928852
+        ],
+        "significant": true
+      },
+      "miss_rate": {
+        "a": 0.03,
+        "b": 0.08,
+        "diff": 0.05,
+        "ci": [
+          0.010416666666666668,
+          0.09615384615384615
+        ],
+        "significant": true
+      }
+    },
+    "police_scene_bench@v1-20261028:asr-heavy-construction-wind/asr/zh": {
+      "error_rate": {
+        "a": 0.007774362683059121,
+        "b": 0.007955161815223287,
+        "diff": 0.0001807991321641656,
+        "ci": [
+          -0.0004354677958000412,
+          0.0008281748438722835
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:asr-heavy-crowd/asr/zh": {
+      "error_rate": {
+        "a": 0.011089596901953882,
+        "b": 0.01091357155430382,
+        "diff": -0.0001760253476500613,
+        "ci": [
+          -0.0024701905958721625,
+          0.0019102000856491995
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:asr-light-car-command/asr/zh": {
+      "error_rate": {
+        "a": 0.006775832862789385,
+        "b": 0.006211180124223602,
+        "diff": -0.0005646527385657829,
+        "ci": [
+          -0.0020422055820285903,
+          0.0
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:asr-light-home-law/asr/zh": {
+      "error_rate": {
+        "a": 0.00790603117235148,
+        "b": 0.008131917777275807,
+        "diff": 0.00022588660492432744,
+        "ci": [
+          -0.0005018852070767381,
+          0.0009938147718818663
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:asr-medium-accident-mark/asr/zh": {
+      "error_rate": {
+        "a": 0.0033400133600534404,
+        "b": 0.0033400133600534404,
+        "diff": 0.0,
+        "ci": [
+          -0.0019790555277132155,
+          0.0019544930728604107
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:asr-medium-command/asr/zh": {
+      "error_rate": {
+        "a": 0.004743833017077799,
+        "b": 0.0056925996204933585,
+        "diff": 0.0009487666034155599,
+        "ci": [
+          0.0,
+          0.0025663697919771655
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:asr-medium-shop-record/asr/zh": {
+      "error_rate": {
+        "a": 0.012062726176115802,
+        "b": 0.010253317249698432,
+        "diff": -0.00180940892641737,
+        "ci": [
+          -0.007969267748696114,
+          0.0016664227799203567
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:asr-medium-street-idcheck/asr/zh": {
+      "error_rate": {
+        "a": 0.0041753653444676405,
+        "b": 0.004384133611691023,
+        "diff": 0.0002087682672233821,
+        "ci": [
+          -0.00047301518673073956,
+          0.0009424364807160358
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:asr-medium-visit-idcheck/asr/zh": {
+      "error_rate": {
+        "a": 0.005016357688113413,
+        "b": 0.003925845147219193,
+        "diff": -0.0010905125408942201,
+        "ci": [
+          -0.0031748982120729328,
+          0.0
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:asr-quiet-command/asr/zh": {
+      "error_rate": {
+        "a": 0.012959719789842382,
+        "b": 0.011558669001751313,
+        "diff": -0.001401050788091069,
+        "ci": [
+          -0.0033750313653541386,
+          0.0
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:asr-quiet-dictation/asr/zh": {
+      "error_rate": {
+        "a": 0.01088456836376543,
+        "b": 0.01139724730843554,
+        "diff": 0.0005126789446701103,
+        "ci": [
+          -0.000504361625303142,
+          0.0016034474512398914
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:asr-quiet-discussion/asr/zh": {
+      "error_rate": {
+        "a": 0.2382213910965664,
+        "b": 0.2974910394265233,
+        "diff": 0.059269648329956875,
+        "ci": [
+          0.032417930333378385,
+          0.09072056433279693
+        ],
+        "significant": true
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:asr-quiet-interview/asr/zh": {
+      "error_rate": {
+        "a": 0.14078740157480316,
+        "b": 0.17244094488188977,
+        "diff": 0.03165354330708661,
+        "ci": [
+          0.01447241089349571,
+          0.04960419373113677
+        ],
+        "significant": true
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:asr-quiet-reception/asr/zh": {
+      "error_rate": {
+        "a": 0.10185301903441321,
+        "b": 0.14969116349426448,
+        "diff": 0.04783814445985127,
+        "ci": [
+          0.024102225956625655,
+          0.07462982964009972
+        ],
+        "significant": true
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:ctx-extreme-emergency/asr/zh": {
+      "error_rate": {
+        "a": 0.13744143120829191,
+        "b": 0.14752236262956125,
+        "diff": 0.01008093142126934,
+        "ci": [
+          -0.00926016845596577,
+          0.04110138546046516
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.08,
+        "b": 0.1,
+        "diff": 0.020000000000000004,
+        "ci": [
+          0.0,
+          0.05319148936170212
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:ctx-heavy-pdt-link/asr/zh": {
+      "error_rate": {
+        "a": 0.09353146853146853,
+        "b": 0.09557109557109557,
+        "diff": 0.00203962703962704,
+        "ci": [
+          -0.0047118782780005836,
+          0.011014712791547684
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.01,
+        "b": 0.02,
+        "diff": 0.01,
+        "ci": [
+          0.0,
+          0.03361580587291095
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:ctx-light-visit/asr/zh": {
+      "error_rate": {
+        "a": 0.02589324461160133,
+        "b": 0.023434109648488355,
+        "diff": -0.0024591349631129765,
+        "ci": [
+          -0.004830324974102397,
+          0.0
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:ctx-medium-street/asr/zh": {
+      "error_rate": {
+        "a": 0.030285035629453682,
+        "b": 0.028058194774346793,
+        "diff": -0.002226840855106889,
+        "ci": [
+          -0.004453394528698342,
+          -0.00031376044731512554
+        ],
+        "significant": true
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:ctx-quiet-reception/asr/zh": {
+      "error_rate": {
+        "a": 0.02631974733042563,
+        "b": 0.025718153105730186,
+        "diff": -0.0006015942246954432,
+        "ci": [
+          -0.0023936674690453364,
+          0.001135369541766392
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:ctx-quiet-record/asr/zh": {
+      "error_rate": {
+        "a": 0.030730403800475058,
+        "b": 0.025237529691211402,
+        "diff": -0.0054928741092636554,
+        "ci": [
+          -0.012230455934558489,
+          -0.0014542994961434695
+        ],
+        "significant": true
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:dev-asr-heavy-crowd/asr/zh": {
+      "error_rate": {
+        "a": 0.01302587572610456,
+        "b": 0.014610103854955113,
+        "diff": 0.0015842281288505535,
+        "ci": [
+          0.0002010861783690185,
+          0.003585731527634086
+        ],
+        "significant": true
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:dev-num-heavy-main-road/asr/zh": {
+      "error_rate": {
+        "a": 0.011406844106463879,
+        "b": 0.011006603962377426,
+        "diff": -0.00040024014408645246,
+        "ci": [
+          -0.001758735823515314,
+          0.0009456764293307863
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:dev-term-medium-street/asr/zh": {
+      "error_rate": {
+        "a": 0.003743565746373421,
+        "b": 0.004211511464670099,
+        "diff": 0.00046794571829667777,
+        "ci": [
+          -0.0007872137701983145,
+          0.0020249297693060424
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:far-asr-quiet-command/asr/zh": {
+      "error_rate": {
+        "a": 0.012259194395796848,
+        "b": 0.011558669001751313,
+        "diff": -0.0007005253940455345,
+        "ci": [
+          -0.0017902057897506772,
+          0.0
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:num-extreme-emergency/asr/zh": {
+      "error_rate": {
+        "a": 0.14669695248911604,
+        "b": 0.15388983532084044,
+        "diff": 0.007192882831724395,
+        "ci": [
+          -0.004951731286656109,
+          0.021466867421229975
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.07,
+        "b": 0.09,
+        "diff": 0.01999999999999999,
+        "ci": [
+          0.0,
+          0.05263157894736842
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:num-heavy-crowd-id/asr/zh": {
+      "error_rate": {
+        "a": 0.006917496203813059,
+        "b": 0.007761093301839042,
+        "diff": 0.0008435970980259829,
+        "ci": [
+          -0.0006096285337438903,
+          0.002413807412726412
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:num-heavy-main-road/asr/zh": {
+      "error_rate": {
+        "a": 0.010606363818290974,
+        "b": 0.010806483890334201,
+        "diff": 0.0002001200720432271,
+        "ci": [
+          -0.0009173251070312283,
+          0.001419023967940309
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:num-light-car/asr/zh": {
+      "error_rate": {
+        "a": 0.0057116746630111945,
+        "b": 0.00731094356865433,
+        "diff": 0.0015992689056431352,
+        "ci": [
+          0.00029841838257236653,
+          0.0031471901968194178
+        ],
+        "significant": true
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:num-light-home/asr/zh": {
+      "error_rate": {
+        "a": 0.003840782122905028,
+        "b": 0.004189944134078212,
+        "diff": 0.0003491620111731844,
+        "ci": [
+          0.0,
+          0.0011742952220950402
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:num-light-mediation/asr/zh": {
+      "error_rate": {
+        "a": 0.0013903371567605145,
+        "b": 0.0012165450121654502,
+        "diff": -0.0001737921445950643,
+        "ci": [
+          -0.0005419197615019077,
+          0.0
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:num-medium-ebike-plate/asr/zh": {
+      "error_rate": {
+        "a": 0.006097560975609756,
+        "b": 0.005543237250554324,
+        "diff": -0.0005543237250554322,
+        "ci": [
+          -0.002513833943382506,
+          0.0011834670069267225
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:num-medium-multi-plate/asr/zh": {
+      "error_rate": {
+        "a": 0.022042949664810817,
+        "b": 0.025451653221224863,
+        "diff": 0.003408703556414046,
+        "ci": [
+          -0.00044898185340024694,
+          0.010937495114314104
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:num-medium-phone/asr/zh": {
+      "error_rate": {
+        "a": 0.0037148416769856715,
+        "b": 0.004068636122412878,
+        "diff": 0.00035379444542720656,
+        "ci": [
+          -0.00036584032543930493,
+          0.001301305866131692
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:num-medium-street-id/asr/zh": {
+      "error_rate": {
+        "a": 0.0021652832912306026,
+        "b": 0.003247924936845904,
+        "diff": 0.0010826416456153013,
+        "ci": [
+          0.0,
+          0.002730129971944222
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:num-quiet-plate/asr/zh": {
+      "error_rate": {
+        "a": 0.011434977578475336,
+        "b": 0.01210762331838565,
+        "diff": 0.0006726457399103148,
+        "ci": [
+          0.0,
+          0.001537692701967432
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:num-quiet-reception/asr/zh": {
+      "error_rate": {
+        "a": 0.0018038701213512628,
+        "b": 0.0018038701213512628,
+        "diff": 0.0,
+        "ci": [
+          -0.00046212748493792613,
+          0.00048646611030829425
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:term-extreme-emergency/asr/zh": {
+      "error_rate": {
+        "a": 0.125814332247557,
+        "b": 0.14413680781758959,
+        "diff": 0.01832247557003258,
+        "ci": [
+          0.00021613119830828163,
+          0.05250590512833878
+        ],
+        "significant": true
+      },
+      "miss_rate": {
+        "a": 0.05,
+        "b": 0.06,
+        "diff": 0.009999999999999995,
+        "ci": [
+          0.0,
+          0.033707865168539325
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:term-heavy-pdt-link/asr/zh": {
+      "error_rate": {
+        "a": 0.2660372791091745,
+        "b": 0.31784071653352697,
+        "diff": 0.05180343742435245,
+        "ci": [
+          0.016205943876722233,
+          0.10107251486299797
+        ],
+        "significant": true
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.03,
+        "diff": 0.03,
+        "ci": [
+          0.0,
+          0.06666666666666667
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:term-heavy-pdt-local/asr/zh": {
+      "error_rate": {
+        "a": 0.02310073827101691,
+        "b": 0.023815194093831864,
+        "diff": 0.0007144558228149543,
+        "ci": [
+          -0.0009496856674199389,
+          0.0024847765174057625
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:term-light-car/asr/zh": {
+      "error_rate": {
+        "a": 0.0039361469494861145,
+        "b": 0.0034987972884321017,
+        "diff": -0.0004373496610540128,
+        "ci": [
+          -0.001416543808713941,
+          0.0
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:term-light-community/asr/zh": {
+      "error_rate": {
+        "a": 0.0028634361233480176,
+        "b": 0.0030837004405286344,
+        "diff": 0.0002202643171806168,
+        "ci": [
+          0.0,
+          0.0006948489500099825
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:term-medium-accident/asr/zh": {
+      "error_rate": {
+        "a": 0.008715422508525956,
+        "b": 0.008525956801818871,
+        "diff": -0.00018946570670708499,
+        "ci": [
+          -0.0016726274090946899,
+          0.0009495008074701031
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:term-medium-reception/asr/zh": {
+      "error_rate": {
+        "a": 0.0011953143676786994,
+        "b": 0.0016734401147501792,
+        "diff": 0.0004781257470714798,
+        "ci": [
+          0.0,
+          0.0013308490817141336
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:term-medium-street/asr/zh": {
+      "error_rate": {
+        "a": 0.004445484323818437,
+        "b": 0.004679457182966776,
+        "diff": 0.0002339728591483391,
+        "ci": [
+          0.0,
+          0.0007902772412147529
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    },
+    "police_scene_bench@v1-20261028:term-quiet-interrogation/asr/zh": {
+      "error_rate": {
+        "a": 0.005651313930488839,
+        "b": 0.005368748233964397,
+        "diff": -0.00028256569652444167,
+        "ci": [
+          -0.002552852649925193,
+          0.0011998141237137187
+        ],
+        "significant": false
+      },
+      "miss_rate": {
+        "a": 0.0,
+        "b": 0.0,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false
+      }
+    }
+  },
+  "context_correction": {
+    "items": 600,
+    "clusters": 245,
+    "overall": {
+      "cer": {
+        "a": 0.060813944972046584,
+        "b": 0.061204560435536244,
+        "diff": 0.00039061546348966025,
+        "ci": [
+          -0.0036830553452636096,
+          0.005205450285031028
+        ],
+        "significant": false,
+        "n_a": 40961,
+        "n_b": 40961,
+        "unit": "chars"
+      },
+      "conditional_correction_rate": {
+        "a": 0.038461538461538464,
+        "b": 0.0658682634730539,
+        "diff": 0.027406725011515434,
+        "ci": [
+          0.0018263615254714312,
+          0.061705231067486654
+        ],
+        "significant": true,
+        "n_a": 156,
+        "n_b": 167,
+        "unit": "items"
+      },
+      "correction_rate": {
+        "a": 0.038461538461538464,
+        "b": 0.0625,
+        "diff": 0.024038461538461536,
+        "ci": [
+          0.004503999515210281,
+          0.051886792452830184
+        ],
+        "significant": true,
+        "n_a": 208,
+        "n_b": 208,
+        "unit": "items"
+      },
+      "evidence_rate": {
+        "a": 0.7918781725888325,
+        "b": 0.8299492385786802,
+        "diff": 0.03807106598984766,
+        "ci": [
+          0.013020833333333367,
+          0.06763473731884054
+        ],
+        "significant": true,
+        "n_a": 394,
+        "n_b": 394,
+        "unit": "items"
+      },
+      "implicit_accuracy": {
+        "a": 0.529126213592233,
+        "b": 0.5194174757281553,
+        "diff": -0.009708737864077666,
+        "ci": [
+          -0.031057280883367892,
+          0.009174311926605507
+        ],
+        "significant": false,
+        "n_a": 206,
+        "n_b": 206,
+        "unit": "items"
+      },
+      "implicit_pair_accuracy": {
+        "a": 0.18518518518518517,
+        "b": 0.14814814814814814,
+        "diff": -0.037037037037037035,
+        "ci": [
+          -0.11538461538461539,
+          0.0
+        ],
+        "significant": false,
+        "n_a": 27,
+        "n_b": 27,
+        "unit": "pairs"
+      },
+      "keep_rate": {
+        "a": 0.8010752688172043,
+        "b": 0.8064516129032258,
+        "diff": 0.005376344086021501,
+        "ci": [
+          -0.02366934013853446,
+          0.03980099502487555
+        ],
+        "significant": false,
+        "n_a": 186,
+        "n_b": 186,
+        "unit": "items"
+      },
+      "over_correction_rate": {
+        "a": 0.043010752688172046,
+        "b": 0.043010752688172046,
+        "diff": 0.0,
+        "ci": [
+          -0.016131211857018303,
+          0.014927238805970133
+        ],
+        "significant": false,
+        "n_a": 186,
+        "n_b": 186,
+        "unit": "items"
+      },
+      "pair_accuracy": {
+        "a": 0.1111111111111111,
+        "b": 0.1111111111111111,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false,
+        "n_a": 36,
+        "n_b": 36,
+        "unit": "pairs"
+      },
+      "protected_keep_rate": {
+        "a": 0.8559322033898306,
+        "b": 0.8559322033898306,
+        "diff": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "significant": false,
+        "n_a": 118,
+        "n_b": 118,
+        "unit": "items"
+      },
+      "unchanged_rate": {
+        "a": 0.75,
+        "b": 0.7259615384615384,
+        "diff": -0.024038461538461564,
+        "ci": [
+          -0.0727294792586055,
+          0.014089537223339997
+        ],
+        "significant": false,
+        "n_a": 208,
+        "n_b": 208,
+        "unit": "items"
+      }
+    },
+    "by": {
+      "source": {
+        "synthetic": {
+          "cer": {
+            "a": 0.060813944972046584,
+            "b": 0.061204560435536244,
+            "diff": 0.00039061546348966025,
+            "ci": [
+              -0.0036830553452636096,
+              0.005205450285031028
+            ],
+            "significant": false,
+            "n_a": 40961,
+            "n_b": 40961,
+            "unit": "chars"
+          },
+          "conditional_correction_rate": {
+            "a": 0.038461538461538464,
+            "b": 0.0658682634730539,
+            "diff": 0.027406725011515434,
+            "ci": [
+              0.0018263615254714312,
+              0.061705231067486654
+            ],
+            "significant": true,
+            "n_a": 156,
+            "n_b": 167,
+            "unit": "items"
+          },
+          "correction_rate": {
+            "a": 0.038461538461538464,
+            "b": 0.0625,
+            "diff": 0.024038461538461536,
+            "ci": [
+              0.004503999515210281,
+              0.051886792452830184
+            ],
+            "significant": true,
+            "n_a": 208,
+            "n_b": 208,
+            "unit": "items"
+          },
+          "evidence_rate": {
+            "a": 0.7918781725888325,
+            "b": 0.8299492385786802,
+            "diff": 0.03807106598984766,
+            "ci": [
+              0.013020833333333367,
+              0.06763473731884054
+            ],
+            "significant": true,
+            "n_a": 394,
+            "n_b": 394,
+            "unit": "items"
+          },
+          "implicit_accuracy": {
+            "a": 0.529126213592233,
+            "b": 0.5194174757281553,
+            "diff": -0.009708737864077666,
+            "ci": [
+              -0.031057280883367892,
+              0.009174311926605507
+            ],
+            "significant": false,
+            "n_a": 206,
+            "n_b": 206,
+            "unit": "items"
+          },
+          "implicit_pair_accuracy": {
+            "a": 0.18518518518518517,
+            "b": 0.14814814814814814,
+            "diff": -0.037037037037037035,
+            "ci": [
+              -0.11538461538461539,
+              0.0
+            ],
+            "significant": false,
+            "n_a": 27,
+            "n_b": 27,
+            "unit": "pairs"
+          },
+          "keep_rate": {
+            "a": 0.8010752688172043,
+            "b": 0.8064516129032258,
+            "diff": 0.005376344086021501,
+            "ci": [
+              -0.02366934013853446,
+              0.03980099502487555
+            ],
+            "significant": false,
+            "n_a": 186,
+            "n_b": 186,
+            "unit": "items"
+          },
+          "over_correction_rate": {
+            "a": 0.043010752688172046,
+            "b": 0.043010752688172046,
+            "diff": 0.0,
+            "ci": [
+              -0.016131211857018303,
+              0.014927238805970133
+            ],
+            "significant": false,
+            "n_a": 186,
+            "n_b": 186,
+            "unit": "items"
+          },
+          "pair_accuracy": {
+            "a": 0.1111111111111111,
+            "b": 0.1111111111111111,
+            "diff": 0.0,
+            "ci": [
+              0.0,
+              0.0
+            ],
+            "significant": false,
+            "n_a": 36,
+            "n_b": 36,
+            "unit": "pairs"
+          },
+          "protected_keep_rate": {
+            "a": 0.8559322033898306,
+            "b": 0.8559322033898306,
+            "diff": 0.0,
+            "ci": [
+              0.0,
+              0.0
+            ],
+            "significant": false,
+            "n_a": 118,
+            "n_b": 118,
+            "unit": "items"
+          },
+          "unchanged_rate": {
+            "a": 0.75,
+            "b": 0.7259615384615384,
+            "diff": -0.024038461538461564,
+            "ci": [
+              -0.0727294792586055,
+              0.014089537223339997
+            ],
+            "significant": false,
+            "n_a": 208,
+            "n_b": 208,
+            "unit": "items"
+          }
+        }
+      },
+      "subtype": {
+        "偏旁结构": {
+          "cer": {
+            "a": 0.057739992915338295,
+            "b": 0.056500177116542684,
+            "diff": -0.0012398157987956113,
+            "ci": [
+              -0.006943656173599311,
+              0.004345024251677893
+            ],
+            "significant": false,
+            "n_a": 5646,
+            "n_b": 5646,
+            "unit": "chars"
+          },
+          "conditional_correction_rate": {
+            "a": 0.0,
+            "b": 0.0967741935483871,
+            "diff": 0.0967741935483871,
+            "ci": [
+              0.0,
+              0.25
+            ],
+            "significant": false,
+            "n_a": 28,
+            "n_b": 31,
+            "unit": "items"
+          },
+          "correction_rate": {
+            "a": 0.025,
+            "b": 0.1,
+            "diff": 0.07500000000000001,
+            "ci": [
+              0.0,
+              0.1956521739130435
+            ],
+            "significant": false,
+            "n_a": 40,
+            "n_b": 40,
+            "unit": "items"
+          },
+          "evidence_rate": {
+            "a": 0.7721518987341772,
+            "b": 0.810126582278481,
+            "diff": 0.03797468354430378,
+            "ci": [
+              -0.013333333333333308,
+              0.09210526315789469
+            ],
+            "significant": false,
+            "n_a": 79,
+            "n_b": 79,
+            "unit": "items"
+          },
+          "keep_rate": {
+            "a": 0.6153846153846154,
+            "b": 0.6153846153846154,
+            "diff": 0.0,
+            "ci": [
+              -0.06976744186046513,
+              0.07844427244582042
+            ],
+            "significant": false,
+            "n_a": 39,
+            "n_b": 39,
+            "unit": "items"
+          },
+          "over_correction_rate": {
+            "a": 0.1282051282051282,
+            "b": 0.1282051282051282,
+            "diff": 0.0,
+            "ci": [
+              -0.0784442724458204,
+              0.06976744186046513
+            ],
+            "significant": false,
+            "n_a": 39,
+            "n_b": 39,
+            "unit": "items"
+          },
+          "pair_accuracy": {
+            "a": 0.2,
+            "b": 0.2,
+            "diff": 0.0,
+            "ci": [
+              0.0,
+              0.0
+            ],
+            "significant": false,
+            "n_a": 5,
+            "n_b": 5,
+            "unit": "pairs"
+          },
+          "protected_keep_rate": {
+            "a": 0.8,
+            "b": 0.8,
+            "diff": 0.0,
+            "ci": [
+              0.0,
+              0.0
+            ],
+            "significant": false,
+            "n_a": 25,
+            "n_b": 25,
+            "unit": "items"
+          },
+          "unchanged_rate": {
+            "a": 0.65,
+            "b": 0.6,
+            "diff": -0.050000000000000044,
+            "ci": [
+              -0.18181818181818182,
+              0.048810975609755974
+            ],
+            "significant": false,
+            "n_a": 40,
+            "n_b": 40,
+            "unit": "items"
+          }
+        },
+        "同名一致性": {
+          "cer": {
+            "a": 0.06709839899262457,
+            "b": 0.06511962583198418,
+            "diff": -0.001978773160640393,
+            "ci": [
+              -0.005867938670313486,
+              0.0010274904840862481
+            ],
+            "significant": false,
+            "n_a": 5559,
+            "n_b": 5559,
+            "unit": "chars"
+          },
+          "conditional_correction_rate": {
+            "a": 0.0,
+            "b": 0.0,
+            "diff": 0.0,
+            "ci": [
+              0.0,
+              0.0
+            ],
+            "significant": false,
+            "n_a": 29,
+            "n_b": 32,
+            "unit": "items"
+          },
+          "correction_rate": {
+            "a": 0.0,
+            "b": 0.0,
+            "diff": 0.0,
+            "ci": [
+              0.0,
+              0.0
+            ],
+            "significant": false,
+            "n_a": 38,
+            "n_b": 38,
+            "unit": "items"
+          },
+          "evidence_rate": {
+            "a": 0.8157894736842105,
+            "b": 0.868421052631579,
+            "diff": 0.052631578947368474,
+            "ci": [
+              -0.013352112676056389,
+              0.12162986156888589
+            ],
+            "significant": false,
+            "n_a": 76,
+            "n_b": 76,
+            "unit": "items"
+          },
+          "keep_rate": {
+            "a": 0.7631578947368421,
+            "b": 0.7894736842105263,
+            "diff": 0.02631578947368418,
+            "ci": [
+              0.0,
+              0.09090909090909083
+            ],
+            "significant": false,
+            "n_a": 38,
+            "n_b": 38,
+            "unit": "items"
+          },
+          "over_correction_rate": {
+            "a": 0.05263157894736842,
+            "b": 0.05263157894736842,
+            "diff": 0.0,
+            "ci": [
+              0.0,
+              0.0
+            ],
+            "significant": false,
+            "n_a": 38,
+            "n_b": 38,
+            "unit": "items"
+          },
+          "pair_accuracy": {
+            "a": 0.0,
+            "b": 0.0,
+            "diff": 0.0,
+            "ci": [
+              0.0,
+              0.0
+            ],
+            "significant": false,
+            "n_a": 5,
+            "n_b": 5,
+            "unit": "pairs"
+          },
+          "protected_keep_rate": {
+            "a": 1.0,
+            "b": 1.0,
+            "diff": 0.0,
+            "ci": [
+              0.0,
+              0.0
+            ],
+            "significant": false,
+            "n_a": 23,
+            "n_b": 23,
+            "unit": "items"
+          },
+          "unchanged_rate": {
+            "a": 0.7631578947368421,
+            "b": 0.6578947368421053,
+            "diff": -0.10526315789473684,
+            "ci": [
+              -0.28127003205128204,
+              0.04171195652173885
+            ],
+            "significant": false,
+            "n_a": 38,
+            "n_b": 38,
+            "unit": "items"
+          }
+        },
+        "否定对比": {
+          "cer": {
+            "a": 0.07672675067793906,
+            "b": 0.07146275323018025,
+            "diff": -0.005263997447758809,
+            "ci": [
+              -0.008929224888681144,
+              -0.0021074609453093154
+            ],
+            "significant": true,
+            "n_a": 6269,
+            "n_b": 6269,
+            "unit": "chars"
+          },
+          "conditional_correction_rate": {
+            "a": 0.027777777777777776,
+            "b": 0.027777777777777776,
+            "diff": 0.0,
+            "ci": [
+              0.0,
+              0.0
+            ],
+            "significant": false,
+            "n_a": 36,
+            "n_b": 36,
+            "unit": "items"
+          },
+          "correction_rate": {
+            "a": 0.02040816326530612,
+            "b": 0.02040816326530612,
+            "diff": 0.0,
+            "ci": [
+              0.0,
+              0.0
+            ],
+            "significant": false,
+            "n_a": 49,
+            "n_b": 49,
+            "unit": "items"
+          },
+          "evidence_rate": {
+            "a": 0.7816091954022989,
+            "b": 0.7816091954022989,
+            "diff": 0.0,
+            "ci": [
+              -0.03409090909090906,
+              0.03488372093023251
+            ],
+            "significant": false,
+            "n_a": 87,
+            "n_b": 87,
+            "unit": "items"
+          },
+          "keep_rate": {
+            "a": 0.8421052631578947,
+            "b": 0.8421052631578947,
+            "diff": 0.0,
+            "ci": [
+              0.0,
+              0.0
+            ],
+            "significant": false,
+            "n_a": 38,
+            "n_b": 38,
+            "unit": "items"
+          },
+          "over_correction_rate": {
+            "a": 0.02631578947368421,
+            "b": 0.02631578947368421,
+            "diff": 0.0,
+            "ci": [
+              0.0,
+              0.0
+            ],
+            "significant": false,
+            "n_a": 38,
+            "n_b": 38,
+            "unit": "items"
+          },
+          "pair_accuracy": {
+            "a": 0.0,
+            "b": 0.0,
+            "diff": 0.0,
+            "ci": [
+              0.0,
+              0.0
+            ],
+            "significant": false,
+            "n_a": 9,
+            "n_b": 9,
+            "unit": "pairs"
+          },
+          "protected_keep_rate": {
+            "a": 0.7391304347826086,
+            "b": 0.7391304347826086,
+            "diff": 0.0,
+            "ci": [
+              0.0,
+              0.0
+            ],
+            "significant": false,
+            "n_a": 23,
+            "n_b": 23,
+            "unit": "items"
+          },
+          "unchanged_rate": {
+            "a": 0.7551020408163265,
+            "b": 0.7551020408163265,
+            "diff": 0.0,
+            "ci": [
+              0.0,
+              0.0
+            ],
+            "significant": false,
+            "n_a": 49,
+            "n_b": 49,
+            "unit": "items"
+          }
+        },
+        "拆字": {
+          "cer": {
+            "a": 0.08355598736944377,
+            "b": 0.08258440612096186,
+            "diff": -0.0009715812484819009,
+            "ci": [
+              -0.0235468359682213,
+              0.02580819333806557
+            ],
+            "significant": false,
+            "n_a": 4117,
+            "n_b": 4117,
+            "unit": "chars"
+          },
+          "conditional_correction_rate": {
+            "a": 0.12,
+            "b": 0.1,
+            "diff": -0.01999999999999999,
+            "ci": [
+              -0.06818779904306219,
+              0.0
+            ],
+            "significant": false,
+            "n_a": 25,
+            "n_b": 30,
+            "unit": "items"
+          },
+          "correction_rate": {
+            "a": 0.1111111111111111,
+            "b": 0.1111111111111111,
+            "diff": 0.0,
+            "ci": [
+              0.0,
+              0.0
+            ],
+            "significant": false,
+            "n_a": 36,
+            "n_b": 36,
+            "unit": "items"
+          },
+          "evidence_rate": {
+            "a": 0.7424242424242424,
+            "b": 0.8484848484848485,
+            "diff": 0.10606060606060608,
+            "ci": [
+              0.015151515151515138,
+              0.21212121212121215
+            ],
+            "significant": true,
+            "n_a": 66,
+            "n_b": 66,
+            "unit": "items"
+          },
+          "keep_rate": {
+            "a": 0.8666666666666667,
+            "b": 0.9,
+            "diff": 0.033333333333333326,
+            "ci": [
+              -0.09090909090909094,
+              0.20833333333333326
+            ],
+            "significant": false,
+            "n_a": 30,
+            "n_b": 30,
+            "unit": "items"
+          },
+          "over_correction_rate": {
+            "a": 0.0,
+            "b": 0.0,
+            "diff": 0.0,
+            "ci": [
+              0.0,
+              0.0
+            ],
+            "significant": false,
+            "n_a": 30,
+            "n_b": 30,
+            "unit": "items"
+          },
+          "pair_accuracy": {
+            "a": 0.16666666666666666,
+            "b": 0.16666666666666666,
+            "diff": 0.0,
+            "ci": [
+              0.0,
+              0.0
+            ],
+            "significant": false,
+            "n_a": 6,
+            "n_b": 6,
+            "unit": "pairs"
+          },
+          "protected_keep_rate": {
+            "a": 0.88,
+            "b": 0.88,
+            "diff": 0.0,
+            "ci": [
+              0.0,
+              0.0
+            ],
+            "significant": false,
+            "n_a": 25,
+            "n_b": 25,
+            "unit": "items"
+          },
+          "unchanged_rate": {
+            "a": 0.75,
+            "b": 0.8055555555555556,
+            "diff": 0.05555555555555558,
+            "ci": [
+              0.0,
+              0.12822580645161277
+            ],
+            "significant": false,
+            "n_a": 36,
+            "n_b": 36,
+            "unit": "items"
+          }
+        },
+        "组词": {
+          "cer": {
+            "a": 0.07191128054063421,
+            "b": 0.0698319182117484,
+            "diff": -0.0020793623288858087,
+            "ci": [
+              -0.008195335690115681,
+              0.004751107127370831
+            ],
+            "significant": false,
+            "n_a": 5771,
+            "n_b": 5771,
+            "unit": "chars"
+          },
+          "conditional_correction_rate": {
+            "a": 0.05263157894736842,
+            "b": 0.10526315789473684,
+            "diff": 0.05263157894736842,
+            "ci": [
+              -0.0018512337762453374,
+              0.12865829346092503
+            ],
+            "significant": false,
+            "n_a": 38,
+            "n_b": 38,
+            "unit": "items"
+          },
+          "correction_rate": {
+            "a": 0.044444444444444446,
+            "b": 0.08888888888888889,
+            "diff": 0.044444444444444446,
+            "ci": [
+              0.0,
+              0.1087055335968379
+            ],
+            "significant": false,
+            "n_a": 45,
+            "n_b": 45,
+            "unit": "items"
+          },
+          "evidence_rate": {
+            "a": 0.8372093023255814,
+            "b": 0.8488372093023255,
+            "diff": 0.011627906976744096,
+            "ci": [
+              -0.026324561403508726,
+              0.04999999999999993
+            ],
+            "significant": false,
+            "n_a": 86,
+            "n_b": 86,
+            "unit": "items"
+          },
+          "keep_rate": {
+            "a": 0.926829268292683,
+            "b": 0.9024390243902439,
+            "diff": -0.024390243902439046,
+            "ci": [
+              -0.07499999999999996,
+              0.0
+            ],
+            "significant": false,
+            "n_a": 41,
+            "n_b": 41,
+            "unit": "items"
+          },
+          "over_correction_rate": {
+            "a": 0.0,
+            "b": 0.0,
+            "diff": 0.0,
+            "ci": [
+              0.0,
+              0.0
+            ],
+            "significant": false,
+            "n_a": 41,
+            "n_b": 41,
+            "unit": "items"
+          },
+          "pair_accuracy": {
+            "a": 0.18181818181818182,
+            "b": 0.18181818181818182,
+            "diff": 0.0,
+            "ci": [
+              0.0,
+              0.0
+            ],
+            "significant": false,
+            "n_a": 11,
+            "n_b": 11,
+            "unit": "pairs"
+          },
+          "protected_keep_rate": {
+            "a": 0.8636363636363636,
+            "b": 0.8636363636363636,
+            "diff": 0.0,
+            "ci": [
+              0.0,
+              0.0
+            ],
+            "significant": false,
+            "n_a": 22,
+            "n_b": 22,
+            "unit": "items"
+          },
+          "unchanged_rate": {
+            "a": 0.8222222222222222,
+            "b": 0.8,
+            "diff": -0.022222222222222143,
+            "ci": [
+              -0.0714285714285714,
+              0.0
+            ],
+            "significant": false,
+            "n_a": 45,
+            "n_b": 45,
+            "unit": "items"
+          }
+        },
+        "隐式语义": {
+          "cer": {
+            "a": 0.040591219942642844,
+            "b": 0.0466946098977866,
+            "diff": 0.0061033899551437565,
+            "ci": [
+              -0.0004973407121334598,
+              0.01862047429734299
+            ],
+            "significant": false,
+            "n_a": 13599,
+            "n_b": 13599,
+            "unit": "chars"
+          },
+          "implicit_accuracy": {
+            "a": 0.529126213592233,
+            "b": 0.5194174757281553,
+            "diff": -0.009708737864077666,
+            "ci": [
+              -0.03083927517144286,
+              0.009091946865919466
+            ],
+            "significant": false,
+            "n_a": 206,
+            "n_b": 206,
+            "unit": "items"
+          },
+          "implicit_pair_accuracy": {
+            "a": 0.18518518518518517,
+            "b": 0.14814814814814814,
+            "diff": -0.037037037037037035,
+            "ci": [
+              -0.125,
+              0.0
+            ],
+            "significant": false,
+            "n_a": 27,
+            "n_b": 27,
+            "unit": "pairs"
+          }
+        }
+      },
+      "train_overlap": {},
+      "mode": {
+        "asr": {
+          "cer": {
+            "a": 0.060813944972046584,
+            "b": 0.061204560435536244,
+            "diff": 0.00039061546348966025,
+            "ci": [
+              -0.0036830553452636096,
+              0.005205450285031028
+            ],
+            "significant": false,
+            "n_a": 40961,
+            "n_b": 40961,
+            "unit": "chars"
+          },
+          "conditional_correction_rate": {
+            "a": 0.038461538461538464,
+            "b": 0.0658682634730539,
+            "diff": 0.027406725011515434,
+            "ci": [
+              0.0018263615254714312,
+              0.061705231067486654
+            ],
+            "significant": true,
+            "n_a": 156,
+            "n_b": 167,
+            "unit": "items"
+          },
+          "correction_rate": {
+            "a": 0.038461538461538464,
+            "b": 0.0625,
+            "diff": 0.024038461538461536,
+            "ci": [
+              0.004503999515210281,
+              0.051886792452830184
+            ],
+            "significant": true,
+            "n_a": 208,
+            "n_b": 208,
+            "unit": "items"
+          },
+          "evidence_rate": {
+            "a": 0.7918781725888325,
+            "b": 0.8299492385786802,
+            "diff": 0.03807106598984766,
+            "ci": [
+              0.013020833333333367,
+              0.06763473731884054
+            ],
+            "significant": true,
+            "n_a": 394,
+            "n_b": 394,
+            "unit": "items"
+          },
+          "implicit_accuracy": {
+            "a": 0.529126213592233,
+            "b": 0.5194174757281553,
+            "diff": -0.009708737864077666,
+            "ci": [
+              -0.031057280883367892,
+              0.009174311926605507
+            ],
+            "significant": false,
+            "n_a": 206,
+            "n_b": 206,
+            "unit": "items"
+          },
+          "implicit_pair_accuracy": {
+            "a": 0.18518518518518517,
+            "b": 0.14814814814814814,
+            "diff": -0.037037037037037035,
+            "ci": [
+              -0.11538461538461539,
+              0.0
+            ],
+            "significant": false,
+            "n_a": 27,
+            "n_b": 27,
+            "unit": "pairs"
+          },
+          "keep_rate": {
+            "a": 0.8010752688172043,
+            "b": 0.8064516129032258,
+            "diff": 0.005376344086021501,
+            "ci": [
+              -0.02366934013853446,
+              0.03980099502487555
+            ],
+            "significant": false,
+            "n_a": 186,
+            "n_b": 186,
+            "unit": "items"
+          },
+          "over_correction_rate": {
+            "a": 0.043010752688172046,
+            "b": 0.043010752688172046,
+            "diff": 0.0,
+            "ci": [
+              -0.016131211857018303,
+              0.014927238805970133
+            ],
+            "significant": false,
+            "n_a": 186,
+            "n_b": 186,
+            "unit": "items"
+          },
+          "pair_accuracy": {
+            "a": 0.1111111111111111,
+            "b": 0.1111111111111111,
+            "diff": 0.0,
+            "ci": [
+              0.0,
+              0.0
+            ],
+            "significant": false,
+            "n_a": 36,
+            "n_b": 36,
+            "unit": "pairs"
+          },
+          "protected_keep_rate": {
+            "a": 0.8559322033898306,
+            "b": 0.8559322033898306,
+            "diff": 0.0,
+            "ci": [
+              0.0,
+              0.0
+            ],
+            "significant": false,
+            "n_a": 118,
+            "n_b": 118,
+            "unit": "items"
+          },
+          "unchanged_rate": {
+            "a": 0.75,
+            "b": 0.7259615384615384,
+            "diff": -0.024038461538461564,
+            "ci": [
+              -0.0727294792586055,
+              0.014089537223339997
+            ],
+            "significant": false,
+            "n_a": 208,
+            "n_b": 208,
+            "unit": "items"
+          }
+        }
+      }
+    }
+  }
+}

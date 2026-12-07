@@ -1,0 +1,26 @@
+# 葡语统一评测模板：葡语背景人声（普通 ASR 服务），对应西语 after-training-esbab。把 <MODEL_NAME>、端口与服务名换成实际值；与 serve-asr.yaml / serve-tsasr.yaml、handoff.json 放在同一目录，
+# 用 scripts/run_eval_one_server.sh <目录> <W&B 代理> <asr|tsasr> <套件...> 运行（同 eval-esbench-*）。
+suite_id: asr-regression-native@1
+model_name: <MODEL_NAME>
+evaluator: ts-asr
+eval_set: asr/asr-babble-bench-pt@v1-20261117
+server_url: http://127.0.0.1:<ASR_PORT>
+served_model: <ASR_SERVED_MODEL>
+worker_timeout: 600
+output_root: /workspace/data/ae-runs/<MODEL_NAME>
+parameters:
+  split_group: evaluation
+  samples_per_source: 0
+  batch_size: 32
+  max_new_tokens: 512
+  seed: 42
+wandb:
+  entity: 1016097967-amphion
+  project: open-audio-llm
+publish:
+  enabled: false
+  model_info:
+    origin: ours
+    mode: offline
+    params: 1.7B
+    license: internal

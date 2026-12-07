@@ -1,0 +1,5703 @@
+{
+  "status": "passed",
+  "check": "data_only_no_model_or_optimizer",
+  "effective_config_sha256": "9d162fd8cdfeebe661932a1922f36ae4bd41d63feadb6bb2edca4f8d82551620",
+  "world_size": 8,
+  "batch_size": 1,
+  "replay": {
+    "epoch_samples": 2000000,
+    "window_samples": 2500
+  },
+  "full_coverage": false,
+  "sources": [
+    {
+      "dataset_id": "aishellmix",
+      "version": "pack3-current-audio-record-20260910-punc-20261102-final-v4-20261127",
+      "split": "train_1spk",
+      "records": 326176,
+      "weight": 8.1818,
+      "quota": 95,
+      "samples_per_epoch": 76000,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "librimix",
+      "version": "960-current-audio-record-20260910-punc-20261102-final-v1-20261120",
+      "split": "train_1spk",
+      "records": 273541,
+      "weight": 3.8182,
+      "quota": 44,
+      "samples_per_epoch": 35200,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_scene_pool",
+      "version": "hard-20261016-punchw-20261102-final-v4-20261127",
+      "split": "zh",
+      "records": 40000,
+      "weight": 1.0,
+      "quota": 12,
+      "samples_per_epoch": 9600,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_scene_pool",
+      "version": "hard-20261016-punchw2-20261102-final-v1-20261120",
+      "split": "en",
+      "records": 25000,
+      "weight": 0.5,
+      "quota": 6,
+      "samples_per_epoch": 4800,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "emilia2_mix",
+      "version": "mix-20261013-utts-final-v4-20261127",
+      "split": "train_2spk",
+      "records": 2206822,
+      "weight": 1.6094,
+      "quota": 19,
+      "samples_per_epoch": 15200,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "emilia2_mix",
+      "version": "mix-20261013-utts-final-v4-20261127",
+      "split": "train_3spk",
+      "records": 2201588,
+      "weight": 1.6062,
+      "quota": 19,
+      "samples_per_epoch": 15200,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "emilia2_dialog",
+      "version": "dialog-turn-taking-20261013-enroll-final-v4-20261127",
+      "split": "train_2spk",
+      "records": 1118820,
+      "weight": 4.6292,
+      "quota": 54,
+      "samples_per_epoch": 43200,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "emilia2_dialog",
+      "version": "dialog-turn-taking-20261013-enroll-final-v4-20261127",
+      "split": "train_3spk",
+      "records": 436478,
+      "weight": 1.8021,
+      "quota": 21,
+      "samples_per_epoch": 16800,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "emilia2_dialog",
+      "version": "dialog-turn-taking-20261013-enroll-final-v4-20261127",
+      "split": "train_neg",
+      "records": 879939,
+      "weight": 0.8889,
+      "quota": 10,
+      "samples_per_epoch": 8000,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "aishellmix",
+      "version": "pack3-current-audio-record-20260910-punc-20261102-final-v4-20261127",
+      "split": "train_2spk",
+      "records": 652200,
+      "weight": 0.8778,
+      "quota": 10,
+      "samples_per_epoch": 8000,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "aishellmix",
+      "version": "pack3-current-audio-record-20260910-punc-20261102-final-v4-20261127",
+      "split": "train_3spk",
+      "records": 978300,
+      "weight": 1.3167,
+      "quota": 15,
+      "samples_per_epoch": 12000,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "librimix",
+      "version": "960-current-audio-record-20260910-punc-20261102-final-v1-20261120",
+      "split": "train_2spk",
+      "records": 543842,
+      "weight": 0.732,
+      "quota": 9,
+      "samples_per_epoch": 7200,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "librimix",
+      "version": "960-current-audio-record-20260910-punc-20261102-final-v1-20261120",
+      "split": "train_3spk",
+      "records": 812217,
+      "weight": 1.0932,
+      "quota": 13,
+      "samples_per_epoch": 10400,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "aishellmix",
+      "version": "pack3-current-audio-record-20260910-punc-20261102-final-v4-20261127",
+      "split": "train_neg",
+      "records": 97830,
+      "weight": 0.2418,
+      "quota": 3,
+      "samples_per_epoch": 2400,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "librimix",
+      "version": "960-current-audio-record-20260910-punc-20261102-final-v1-20261120",
+      "split": "train_neg",
+      "records": 82020,
+      "weight": 0.2027,
+      "quota": 2,
+      "samples_per_epoch": 1600,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "alimeeting_sdm",
+      "version": "turn-taking-20261014-utts-punc-20261102-final-v4-20261127",
+      "split": "train_2spk",
+      "records": 10020,
+      "weight": 0.392,
+      "quota": 5,
+      "samples_per_epoch": 4000,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "alimeeting_sdm",
+      "version": "turn-taking-20261014-utts-punc-20261102-final-v4-20261127",
+      "split": "train_3spk",
+      "records": 47348,
+      "weight": 1.8522,
+      "quota": 22,
+      "samples_per_epoch": 17600,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "aishell4",
+      "version": "turn-taking-20261014-utts-punc-20261102-final-v4-20261127",
+      "split": "train_2spk",
+      "records": 10506,
+      "weight": 0.411,
+      "quota": 5,
+      "samples_per_epoch": 4000,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "aishell4",
+      "version": "turn-taking-20261014-utts-punc-20261102-final-v4-20261127",
+      "split": "train_3spk",
+      "records": 21923,
+      "weight": 0.8577,
+      "quota": 10,
+      "samples_per_epoch": 8000,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "ami_sdm",
+      "version": "turn-taking-20261014-utts-punc-20261102-final-v1-20261120",
+      "split": "train_2spk",
+      "records": 5081,
+      "weight": 0.1987,
+      "quota": 2,
+      "samples_per_epoch": 1600,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "ami_sdm",
+      "version": "turn-taking-20261014-utts-punc-20261102-final-v1-20261120",
+      "split": "train_3spk",
+      "records": 23853,
+      "weight": 0.9331,
+      "quota": 11,
+      "samples_per_epoch": 8800,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "magicdata_ramc",
+      "version": "turn-taking-20261014-utts-punc-20261102-final-v4-20261127",
+      "split": "train_2spk",
+      "records": 29504,
+      "weight": 1.1543,
+      "quota": 13,
+      "samples_per_epoch": 10400,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "chime6",
+      "version": "turn-taking-20261014-final-v1-20261120",
+      "split": "train_2spk",
+      "records": 1181,
+      "weight": 0.0462,
+      "quota": 1,
+      "samples_per_epoch": 800,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "chime6",
+      "version": "turn-taking-20261014-final-v1-20261120",
+      "split": "train_3spk",
+      "records": 25258,
+      "weight": 0.9881,
+      "quota": 11,
+      "samples_per_epoch": 8800,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "alimeeting_sdm",
+      "version": "turn-taking-20261014-utts-punc-20261102-final-v4-20261127",
+      "split": "train_neg",
+      "records": 13096,
+      "weight": 0.2211,
+      "quota": 3,
+      "samples_per_epoch": 2400,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "aishell4",
+      "version": "turn-taking-20261014-utts-punc-20261102-final-v4-20261127",
+      "split": "train_neg",
+      "records": 12018,
+      "weight": 0.1175,
+      "quota": 1,
+      "samples_per_epoch": 800,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "ami_sdm",
+      "version": "turn-taking-20261014-utts-punc-20261102-final-v1-20261120",
+      "split": "train_neg",
+      "records": 8651,
+      "weight": 0.1091,
+      "quota": 1,
+      "samples_per_epoch": 800,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "magicdata_ramc",
+      "version": "turn-taking-20261014-utts-punc-20261102-final-v4-20261127",
+      "split": "train_neg",
+      "records": 15372,
+      "weight": 0.1279,
+      "quota": 1,
+      "samples_per_epoch": 800,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "chime6",
+      "version": "turn-taking-20261014-final-v1-20261120",
+      "split": "train_neg",
+      "records": 10959,
+      "weight": 0.0912,
+      "quota": 1,
+      "samples_per_epoch": 800,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "gigaspeech",
+      "version": "train-punc-v1-20261102-final-v1-20261120",
+      "split": "train",
+      "records": 8282988,
+      "weight": 1.9091,
+      "quota": 22,
+      "samples_per_epoch": 17600,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "wenetspeech_clean",
+      "version": "train-punc-v1-20261102-final-v6-20261201",
+      "split": "train",
+      "records": 14478665,
+      "weight": 6.6818,
+      "quota": 78,
+      "samples_per_epoch": 62400,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "emilia2_short",
+      "version": "short-lance-20261023-final-v4-20261127",
+      "split": "train_zh",
+      "records": 1908804,
+      "weight": 4.7727,
+      "quota": 56,
+      "samples_per_epoch": 44800,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "emilia2_short",
+      "version": "short-lance-20261023-final-v4-20261127",
+      "split": "train_en",
+      "records": 2081082,
+      "weight": 1.9091,
+      "quota": 22,
+      "samples_per_epoch": 17600,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "common_voice_en",
+      "version": "train-punc-v1-20261102-final-v1-20261120",
+      "split": "train",
+      "records": 1143276,
+      "weight": 1.4318,
+      "quota": 17,
+      "samples_per_epoch": 13600,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "kespeech",
+      "version": "train-punc-v1-20261102-final-v4-20261127",
+      "split": "train",
+      "records": 884021,
+      "weight": 1.9091,
+      "quota": 22,
+      "samples_per_epoch": 17600,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "police_asr_unified",
+      "version": "train-punc-v1-20261102-final-v4-20261127",
+      "split": "train",
+      "records": 365341,
+      "weight": 4.7727,
+      "quota": 56,
+      "samples_per_epoch": 44800,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "police_terms_single_train",
+      "version": "train-punc-v1-20261102-final-v4-20261127",
+      "split": "train",
+      "records": 21760,
+      "weight": 0.75,
+      "quota": 9,
+      "samples_per_epoch": 7200,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "police_terms_single_train",
+      "version": "hotwords-confusable-v1-20261102-final-v4-20261127",
+      "split": "train",
+      "records": 21760,
+      "weight": 0.75,
+      "quota": 9,
+      "samples_per_epoch": 7200,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "vitw",
+      "version": "2m-20261013-final-v4-20261127",
+      "split": "train",
+      "records": 556411,
+      "weight": 1.9091,
+      "quota": 22,
+      "samples_per_epoch": 17600,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "aishell2",
+      "version": "train-punc-v1-20261102-final-v4-20261127",
+      "split": "train",
+      "records": 1009219,
+      "weight": 1.9091,
+      "quota": 22,
+      "samples_per_epoch": 17600,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "librispeech",
+      "version": "train-punc-v1-20261102-final-v1-20261120",
+      "split": "train",
+      "records": 281241,
+      "weight": 1.4318,
+      "quota": 17,
+      "samples_per_epoch": 13600,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "alimeeting_sdm",
+      "version": "asr-20261014-punc-20261102-final-v4-20261127",
+      "split": "train",
+      "records": 152368,
+      "weight": 1.7847,
+      "quota": 21,
+      "samples_per_epoch": 16800,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "aishell4",
+      "version": "asr-20261014-punc-20261102-final-v4-20261127",
+      "split": "train",
+      "records": 96998,
+      "weight": 1.1361,
+      "quota": 13,
+      "samples_per_epoch": 10400,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "threed_speaker_zh_far_asr",
+      "version": "train-punc-v1-20261102-final-v4-20261127",
+      "split": "train",
+      "records": 34600,
+      "weight": 1.0,
+      "quota": 12,
+      "samples_per_epoch": 9600,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "ami_sdm",
+      "version": "asr-20261014-punc-20261102-final-v1-20261120",
+      "split": "train",
+      "records": 85414,
+      "weight": 0.3335,
+      "quota": 4,
+      "samples_per_epoch": 3200,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "magicdata_ramc",
+      "version": "train-punc-v1-20261102-final-v4-20261127",
+      "split": "train",
+      "records": 166698,
+      "weight": 0.602,
+      "quota": 7,
+      "samples_per_epoch": 5600,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "magicdata_ramc",
+      "version": "allspk-asr-v1-20261103-final-v4-20261127",
+      "split": "train",
+      "records": 9902,
+      "weight": 1.2,
+      "quota": 14,
+      "samples_per_epoch": 11200,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "aishell4",
+      "version": "allspk-asr-v1-20261103-final-v4-20261127",
+      "split": "train",
+      "records": 4267,
+      "weight": 0.5,
+      "quota": 6,
+      "samples_per_epoch": 4800,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "alimeeting_sdm",
+      "version": "allspk-asr-v1-20261103-final-v4-20261127",
+      "split": "train",
+      "records": 2527,
+      "weight": 0.3,
+      "quota": 3,
+      "samples_per_epoch": 2400,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "magicdata_ramc",
+      "version": "allspk-ts-v1-20261104-final-v4-20261127",
+      "split": "train",
+      "records": 9902,
+      "weight": 1.2,
+      "quota": 14,
+      "samples_per_epoch": 11200,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "magicdata_ramc",
+      "version": "allspk-ts-v1-20261104-final-v4-20261127",
+      "split": "train_neg",
+      "records": 1767,
+      "weight": 0.2,
+      "quota": 2,
+      "samples_per_epoch": 1600,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "aishell4",
+      "version": "allspk-ts-v1-20261104-final-v4-20261127",
+      "split": "train",
+      "records": 4267,
+      "weight": 0.5,
+      "quota": 6,
+      "samples_per_epoch": 4800,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "aishell4",
+      "version": "allspk-ts-v1-20261104-final-v4-20261127",
+      "split": "train_neg",
+      "records": 3511,
+      "weight": 0.4,
+      "quota": 5,
+      "samples_per_epoch": 4000,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "alimeeting_sdm",
+      "version": "allspk-ts-v1-20261104-final-v4-20261127",
+      "split": "train",
+      "records": 2521,
+      "weight": 0.3,
+      "quota": 3,
+      "samples_per_epoch": 2400,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "alimeeting_sdm",
+      "version": "allspk-ts-v1-20261104-final-v4-20261127",
+      "split": "train_neg",
+      "records": 421,
+      "weight": 0.05,
+      "quota": 1,
+      "samples_per_epoch": 800,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "common_voice_zh",
+      "version": "train-punc-v1-20261102-final-v4-20261127",
+      "split": "train",
+      "records": 29560,
+      "weight": 0.4773,
+      "quota": 6,
+      "samples_per_epoch": 4800,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "fleurs_zh",
+      "version": "legacy-20260804-final-v4-20261127",
+      "split": "train",
+      "records": 3246,
+      "weight": 0.2386,
+      "quota": 3,
+      "samples_per_epoch": 2400,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "fleurs_en",
+      "version": "legacy-final-v1-20261120",
+      "split": "train",
+      "records": 2602,
+      "weight": 0.2386,
+      "quota": 3,
+      "samples_per_epoch": 2400,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "ts_nonspeech_pool",
+      "version": "v1-20261016-final-v1-20261120",
+      "split": "all",
+      "records": 48000,
+      "weight": 1.5,
+      "quota": 17,
+      "samples_per_epoch": 13600,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.0,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "ts_nonspeech_pool",
+      "version": "babble-20261024-final-v1-20261120",
+      "split": "all",
+      "records": 24000,
+      "weight": 1.5,
+      "quota": 17,
+      "samples_per_epoch": 13600,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.0,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "asr_babble_speech_pool",
+      "version": "v1-20261024-punc-20261102-final-v4-20261127",
+      "split": "zh",
+      "records": 12000,
+      "weight": 0.75,
+      "quota": 9,
+      "samples_per_epoch": 7200,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "asr_babble_speech_pool",
+      "version": "v1-20261024-punc-20261102-final-v4-20261127",
+      "split": "en",
+      "records": 12000,
+      "weight": 0.75,
+      "quota": 9,
+      "samples_per_epoch": 7200,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "asr_distant_talk_pool",
+      "version": "v1-20261102-punc-20261102-final-v4-20261127",
+      "split": "empty_zh",
+      "records": 8677,
+      "weight": 1.5,
+      "quota": 17,
+      "samples_per_epoch": 13600,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.0,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "asr_distant_talk_pool",
+      "version": "v1-20261102-punc-20261102-final-v4-20261127",
+      "split": "empty_en",
+      "records": 5609,
+      "weight": 0.75,
+      "quota": 9,
+      "samples_per_epoch": 7200,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.0,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "asr_distant_talk_pool",
+      "version": "v1-20261102-punc-20261102-final-v4-20261127",
+      "split": "text_zh",
+      "records": 4449,
+      "weight": 0.75,
+      "quota": 9,
+      "samples_per_epoch": 7200,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "asr_distant_talk_pool",
+      "version": "v1-20261102-final-v4-20261127",
+      "split": "text_en",
+      "records": 554,
+      "weight": 0.1,
+      "quota": 1,
+      "samples_per_epoch": 800,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "hw_sft",
+      "version": "hw-20261014-final-v4-20261127",
+      "split": "train_hotwords",
+      "records": 834336,
+      "weight": 15.0,
+      "quota": 175,
+      "samples_per_epoch": 140000,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "hard_hw_sft",
+      "version": "hard-20261014-final-v4-20261127",
+      "split": "train",
+      "records": 69275,
+      "weight": 2.0,
+      "quota": 23,
+      "samples_per_epoch": 18400,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "ts_scene_pool",
+      "version": "multi-20261017-punchw-20261102-final-v4-20261127",
+      "split": "zh",
+      "records": 120000,
+      "weight": 6.75,
+      "quota": 79,
+      "samples_per_epoch": 63200,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_scene_pool",
+      "version": "multi-20261017-punchw2-20261102-final-v1-20261120",
+      "split": "en",
+      "records": 40000,
+      "weight": 2.25,
+      "quota": 26,
+      "samples_per_epoch": 20800,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "aishellmix",
+      "version": "pack3-current-audio-record-20260910-punc-20261102-final-v4-20261127",
+      "split": "train_1spk",
+      "records": 326176,
+      "weight": 1.6,
+      "quota": 19,
+      "samples_per_epoch": 15200,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "aishellmix",
+      "version": "pack3-current-audio-record-20260910-punc-20261102-final-v4-20261127",
+      "split": "train_1spk",
+      "records": 326176,
+      "weight": 1.17,
+      "quota": 14,
+      "samples_per_epoch": 11200,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "librimix",
+      "version": "960-current-audio-record-20260910-punc-20261102-final-v1-20261120",
+      "split": "train_1spk",
+      "records": 273541,
+      "weight": 0.9,
+      "quota": 10,
+      "samples_per_epoch": 8000,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "librimix",
+      "version": "960-current-audio-record-20260910-punc-20261102-final-v1-20261120",
+      "split": "train_1spk",
+      "records": 273541,
+      "weight": 0.63,
+      "quota": 7,
+      "samples_per_epoch": 5600,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_real_train",
+      "version": "v1-20261017-utts-punc-20261102-final-v4-20261127",
+      "split": "alimeeting",
+      "records": 24728,
+      "weight": 1.5,
+      "quota": 17,
+      "samples_per_epoch": 13600,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_real_train",
+      "version": "v2-20261018-utts-punc-20261102-final-v4-20261127",
+      "split": "alimeeting",
+      "records": 41957,
+      "weight": 2.0,
+      "quota": 23,
+      "samples_per_epoch": 18400,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_real_train",
+      "version": "v1-20261017-utts-punc-20261102-final-v4-20261127",
+      "split": "aishell4",
+      "records": 29991,
+      "weight": 1.8,
+      "quota": 21,
+      "samples_per_epoch": 16800,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_real_train",
+      "version": "v2-20261018-utts-punc-20261102-final-v4-20261127",
+      "split": "aishell4",
+      "records": 29911,
+      "weight": 2.0,
+      "quota": 23,
+      "samples_per_epoch": 18400,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_real_train",
+      "version": "v1-20261017-utts-punc-20261102-final-v4-20261127",
+      "split": "ramc",
+      "records": 36626,
+      "weight": 1.7,
+      "quota": 20,
+      "samples_per_epoch": 16000,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_real_train",
+      "version": "v3-20261020-utts-punc-20261102-final-v4-20261127",
+      "split": "emilia2_1spk",
+      "records": 29550,
+      "weight": 2.0,
+      "quota": 23,
+      "samples_per_epoch": 18400,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_real_train",
+      "version": "v3-20261020-utts-punc-20261102-final-v4-20261127",
+      "split": "alimeeting_en_mn",
+      "records": 24744,
+      "weight": 1.5,
+      "quota": 17,
+      "samples_per_epoch": 13600,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_real_train",
+      "version": "v3-20261020-utts-punc-20261102-final-v4-20261127",
+      "split": "alimeeting_en_mf",
+      "records": 24826,
+      "weight": 1.0,
+      "quota": 12,
+      "samples_per_epoch": 9600,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_real_train",
+      "version": "en-v1-20261101-utts-punc-20261102-final-v1-20261120",
+      "split": "ami",
+      "records": 24054,
+      "weight": 3.0,
+      "quota": 35,
+      "samples_per_epoch": 28000,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_real_train",
+      "version": "en-v1-20261101-utts-final-v1-20261120",
+      "split": "icsi",
+      "records": 3416,
+      "weight": 0.5,
+      "quota": 6,
+      "samples_per_epoch": 4800,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_real_train",
+      "version": "en-v1-20261101-utts-final-v1-20261120",
+      "split": "notsofar",
+      "records": 2372,
+      "weight": 0.35,
+      "quota": 4,
+      "samples_per_epoch": 3200,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_real_train",
+      "version": "en-v1-20261101-utts-punc-20261102-final-v1-20261120",
+      "split": "dipco",
+      "records": 432,
+      "weight": 0.06,
+      "quota": 1,
+      "samples_per_epoch": 800,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_scene_pool",
+      "version": "alt-twins-20261024-punchw-20261102-final-v4-20261127",
+      "split": "zh",
+      "records": 150000,
+      "weight": 3.8571,
+      "quota": 45,
+      "samples_per_epoch": 36000,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_scene_pool",
+      "version": "alt-twins-20261024-punchw2-20261102-final-v1-20261120",
+      "split": "en",
+      "records": 100000,
+      "weight": 1.8571,
+      "quota": 22,
+      "samples_per_epoch": 17600,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_scene_pool",
+      "version": "solo-20261020-punchw-20261102-final-v4-20261127",
+      "split": "zh",
+      "records": 60000,
+      "weight": 2.6,
+      "quota": 30,
+      "samples_per_epoch": 24000,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_scene_pool",
+      "version": "solo-20261020-punchw2-20261102-final-v1-20261120",
+      "split": "en",
+      "records": 20000,
+      "weight": 0.9,
+      "quota": 10,
+      "samples_per_epoch": 8000,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_scene_pool",
+      "version": "handover-20261021-punchw-20261102-final-v4-20261127",
+      "split": "zh",
+      "records": 40000,
+      "weight": 1.5,
+      "quota": 17,
+      "samples_per_epoch": 13600,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_scene_pool",
+      "version": "handover-20261021-punchw2-20261102-final-v1-20261120",
+      "split": "en",
+      "records": 12000,
+      "weight": 0.5,
+      "quota": 6,
+      "samples_per_epoch": 4800,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_scene_pool",
+      "version": "xsession-near-20261023-punchw-20261102-final-v4-20261127",
+      "split": "zh",
+      "records": 77795,
+      "weight": 4.0,
+      "quota": 47,
+      "samples_per_epoch": 37600,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_scene_pool",
+      "version": "xsession-alt-twins-20261024-punchw-20261102-final-v4-20261127",
+      "split": "zh",
+      "records": 60000,
+      "weight": 1.1129,
+      "quota": 13,
+      "samples_per_epoch": 10400,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_scene_pool",
+      "version": "xsession-hard-20261023-punchw-20261102-final-v4-20261127",
+      "split": "zh",
+      "records": 39731,
+      "weight": 0.288,
+      "quota": 3,
+      "samples_per_epoch": 2400,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_scene_pool",
+      "version": "xsession-handover-20261023-punchw-20261102-final-v4-20261127",
+      "split": "zh",
+      "records": 39558,
+      "weight": 0.433,
+      "quota": 5,
+      "samples_per_epoch": 4000,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_scene_pool",
+      "version": "magicdata-near-20261023-punchw-20261102-final-v4-20261127",
+      "split": "zh",
+      "records": 80000,
+      "weight": 4.0,
+      "quota": 47,
+      "samples_per_epoch": 37600,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_scene_pool",
+      "version": "magicdata-alt-twins-20261024-punchw-20261102-final-v4-20261127",
+      "split": "zh",
+      "records": 60000,
+      "weight": 1.1129,
+      "quota": 13,
+      "samples_per_epoch": 10400,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_scene_pool",
+      "version": "magicdata-hard-20261023-punchw-20261102-final-v4-20261127",
+      "split": "zh",
+      "records": 40000,
+      "weight": 0.288,
+      "quota": 3,
+      "samples_per_epoch": 2400,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_scene_pool",
+      "version": "magicdata-handover-20261023-punchw-20261102-final-v4-20261127",
+      "split": "zh",
+      "records": 40000,
+      "weight": 0.433,
+      "quota": 5,
+      "samples_per_epoch": 4000,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_scene_pool",
+      "version": "cvaccent-near-20261101-punchw2-20261102-final-v1-20261120",
+      "split": "en",
+      "records": 60000,
+      "weight": 3.4283,
+      "quota": 40,
+      "samples_per_epoch": 32000,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_scene_pool",
+      "version": "cvaccent-alt-twins-20261101-punchw2-20261102-final-v1-20261120",
+      "split": "en",
+      "records": 40000,
+      "weight": 0.9538,
+      "quota": 11,
+      "samples_per_epoch": 8800,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_scene_pool",
+      "version": "cvaccent-hard-20261101-punchw2-20261102-final-v1-20261120",
+      "split": "en",
+      "records": 25000,
+      "weight": 0.2468,
+      "quota": 3,
+      "samples_per_epoch": 2400,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_scene_pool",
+      "version": "cvaccent-handover-20261101-punchw2-20261102-final-v1-20261120",
+      "split": "en",
+      "records": 20000,
+      "weight": 0.3711,
+      "quota": 4,
+      "samples_per_epoch": 3200,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_scene_pool",
+      "version": "cvaccent-solo-20261101-punchw2-20261102-final-v1-20261120",
+      "split": "en",
+      "records": 30000,
+      "weight": 1.0,
+      "quota": 12,
+      "samples_per_epoch": 9600,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_scene_pool",
+      "version": "csd-near-20261101-punchw2-20261102-final-v1-20261120",
+      "split": "en",
+      "records": 12000,
+      "weight": 0.3428,
+      "quota": 4,
+      "samples_per_epoch": 3200,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_scene_pool",
+      "version": "csd-alt-twins-20261101-punchw2-20261102-final-v1-20261120",
+      "split": "en",
+      "records": 8000,
+      "weight": 0.0954,
+      "quota": 1,
+      "samples_per_epoch": 800,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_scene_pool",
+      "version": "csd-hard-20261101-punchw2-20261102-final-v1-20261120",
+      "split": "en",
+      "records": 5000,
+      "weight": 0.08,
+      "quota": 1,
+      "samples_per_epoch": 800,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_scene_pool",
+      "version": "csd-handover-20261101-punchw2-20261102-final-v1-20261120",
+      "split": "en",
+      "records": 5000,
+      "weight": 0.08,
+      "quota": 1,
+      "samples_per_epoch": 800,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_scene_pool",
+      "version": "csd-solo-20261101-punchw2-20261102-final-v1-20261120",
+      "split": "en",
+      "records": 6000,
+      "weight": 0.1,
+      "quota": 1,
+      "samples_per_epoch": 800,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "common_voice_es",
+      "version": "es-train-v1-20261108-final-v1-20261120",
+      "split": "train",
+      "records": 356254,
+      "weight": 2.0,
+      "quota": 23,
+      "samples_per_epoch": 18400,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "common_voice_es",
+      "version": "cv27-train-v1-20261111-final-v1-20261120",
+      "split": "train",
+      "records": 980210,
+      "weight": 1.0,
+      "quota": 12,
+      "samples_per_epoch": 9600,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "mls_es",
+      "version": "es-train-v1-20261108-final-v1-20261120",
+      "split": "train",
+      "records": 208356,
+      "weight": 2.0,
+      "quota": 23,
+      "samples_per_epoch": 18400,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "common_voice_es",
+      "version": "es-train-hwconf-v1-20261111-final-v1-20261120",
+      "split": "train",
+      "records": 165693,
+      "weight": 3.0,
+      "quota": 35,
+      "samples_per_epoch": 28000,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "mls_es",
+      "version": "es-train-hwconf-v1-20261111-final-v1-20261120",
+      "split": "train",
+      "records": 110501,
+      "weight": 3.0,
+      "quota": 35,
+      "samples_per_epoch": 28000,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "ts_scene_pool",
+      "version": "es-near-20261109-punchw-20261109-final-v1-20261120",
+      "split": "es",
+      "records": 60000,
+      "weight": 4.5,
+      "quota": 52,
+      "samples_per_epoch": 41600,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_scene_pool",
+      "version": "es-alt-twins-20261109-punchw-20261109-final-v1-20261120",
+      "split": "es",
+      "records": 40000,
+      "weight": 1.25,
+      "quota": 15,
+      "samples_per_epoch": 12000,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_scene_pool",
+      "version": "es-hard-20261109-punchw-20261109-final-v1-20261120",
+      "split": "es",
+      "records": 25000,
+      "weight": 0.35,
+      "quota": 4,
+      "samples_per_epoch": 3200,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_scene_pool",
+      "version": "es-handover-20261109-punchw-20261109-final-v1-20261120",
+      "split": "es",
+      "records": 20000,
+      "weight": 0.5,
+      "quota": 6,
+      "samples_per_epoch": 4800,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_scene_pool",
+      "version": "es-solo-20261109-punchw-20261109-final-v1-20261120",
+      "split": "es",
+      "records": 30000,
+      "weight": 1.3,
+      "quota": 15,
+      "samples_per_epoch": 12000,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_scene_pool",
+      "version": "es-1spk-v2-20261110-final-v1-20261120",
+      "split": "es",
+      "records": 262978,
+      "weight": 3.8182,
+      "quota": 44,
+      "samples_per_epoch": 35200,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_scene_pool",
+      "version": "es-1spk-v2-20261110-final-v1-20261120",
+      "split": "es",
+      "records": 262978,
+      "weight": 0.9,
+      "quota": 10,
+      "samples_per_epoch": 8000,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_scene_pool",
+      "version": "es-1spk-v2-20261110-final-v1-20261120",
+      "split": "es",
+      "records": 262978,
+      "weight": 0.63,
+      "quota": 7,
+      "samples_per_epoch": 5600,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_nonspeech_pool",
+      "version": "es-babble-20261110",
+      "split": "all",
+      "records": 12000,
+      "weight": 0.75,
+      "quota": 9,
+      "samples_per_epoch": 7200,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.0,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "asr_babble_speech_pool",
+      "version": "es-v1-20261110-final-v1-20261120",
+      "split": "es",
+      "records": 12000,
+      "weight": 0.75,
+      "quota": 9,
+      "samples_per_epoch": 7200,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "talcs",
+      "version": "clean-dual-qwen-moss-v1-20261009",
+      "split": "train",
+      "records": 347533,
+      "weight": 1.9091,
+      "quota": 22,
+      "samples_per_epoch": 17600,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "common_voice_ar",
+      "version": "ar-train-v1-20261128",
+      "split": "train",
+      "records": 32350,
+      "weight": 2.0,
+      "quota": 23,
+      "samples_per_epoch": 18400,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "mgb2",
+      "version": "ar-train-v1-20261128",
+      "split": "train",
+      "records": 352068,
+      "weight": 1.5,
+      "quota": 17,
+      "samples_per_epoch": 13600,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "masc",
+      "version": "ar-train-lid-20261130",
+      "split": "train",
+      "records": 763243,
+      "weight": 1.5,
+      "quota": 17,
+      "samples_per_epoch": 13600,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "common_voice_ar",
+      "version": "ar-train-v1-20261128",
+      "split": "train",
+      "records": 5614,
+      "weight": 2.4,
+      "quota": 28,
+      "samples_per_epoch": 22400,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "mgb2",
+      "version": "ar-train-v1-20261128",
+      "split": "train",
+      "records": 195343,
+      "weight": 1.8,
+      "quota": 21,
+      "samples_per_epoch": 16800,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "masc",
+      "version": "ar-train-lid-20261130",
+      "split": "train",
+      "records": 114216,
+      "weight": 1.8,
+      "quota": 21,
+      "samples_per_epoch": 16800,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "ts_scene_pool",
+      "version": "ar-1spk-v1-20261129",
+      "split": "ar",
+      "records": 47991,
+      "weight": 3.8182,
+      "quota": 44,
+      "samples_per_epoch": 35200,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_scene_pool",
+      "version": "ar-1spk-v1-20261129",
+      "split": "ar",
+      "records": 47991,
+      "weight": 0.9,
+      "quota": 10,
+      "samples_per_epoch": 8000,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_scene_pool",
+      "version": "ar-1spk-v1-20261129",
+      "split": "ar",
+      "records": 47991,
+      "weight": 0.63,
+      "quota": 7,
+      "samples_per_epoch": 5600,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_scene_pool",
+      "version": "ar-alt-twins-20261129-punchw-20261129",
+      "split": "ar",
+      "records": 39645,
+      "weight": 1.25,
+      "quota": 15,
+      "samples_per_epoch": 12000,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_scene_pool",
+      "version": "ar-handover-20261129-punchw-20261129",
+      "split": "ar",
+      "records": 19835,
+      "weight": 0.5,
+      "quota": 6,
+      "samples_per_epoch": 4800,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_scene_pool",
+      "version": "ar-hard-20261129-punchw-20261129",
+      "split": "ar",
+      "records": 24875,
+      "weight": 0.35,
+      "quota": 4,
+      "samples_per_epoch": 3200,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_scene_pool",
+      "version": "ar-near-20261129-punchw-20261129",
+      "split": "ar",
+      "records": 59990,
+      "weight": 4.5,
+      "quota": 52,
+      "samples_per_epoch": 41600,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_scene_pool",
+      "version": "ar-solo-20261129-punchw-20261129",
+      "split": "ar",
+      "records": 29689,
+      "weight": 1.3,
+      "quota": 15,
+      "samples_per_epoch": 12000,
+      "augmentation": {
+        "online_mix": true
+      }
+    },
+    {
+      "dataset_id": "ts_nonspeech_pool",
+      "version": "ar-babble-20261129",
+      "split": "all",
+      "records": 12000,
+      "weight": 0.75,
+      "quota": 9,
+      "samples_per_epoch": 7200,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.0,
+        "spec_aug_prob": 0.0
+      }
+    },
+    {
+      "dataset_id": "asr_babble_speech_pool",
+      "version": "ar-v1-20261129",
+      "split": "ar",
+      "records": 11998,
+      "weight": 0.75,
+      "quota": 9,
+      "samples_per_epoch": 7200,
+      "augmentation": {
+        "speed_prob": 0.0,
+        "noise_prob": 0.5,
+        "rir_prob": 0.25,
+        "far_rir_prob": 0.25,
+        "level_prob": 0.8,
+        "spec_aug_prob": 0.0
+      }
+    }
+  ],
+  "holdouts": {
+    "sources": [
+      "ts_asr_real@v2-20261013:emilia2-holdout-recordings"
+    ],
+    "keys": 258,
+    "checked_sources": [
+      "emilia2_dialog@dialog-turn-taking-20261013-enroll-final-v4-20261127:train_2spk",
+      "emilia2_dialog@dialog-turn-taking-20261013-enroll-final-v4-20261127:train_3spk",
+      "emilia2_dialog@dialog-turn-taking-20261013-enroll-final-v4-20261127:train_neg",
+      "emilia2_short@short-lance-20261023-final-v4-20261127:train_zh",
+      "emilia2_short@short-lance-20261023-final-v4-20261127:train_en"
+    ]
+  },
+  "quotas_by_dataset": {
+    "aishellmix": 156,
+    "librimix": 85,
+    "ts_scene_pool": 773,
+    "emilia2_mix": 38,
+    "emilia2_dialog": 85,
+    "alimeeting_sdm": 58,
+    "aishell4": 46,
+    "ami_sdm": 18,
+    "magicdata_ramc": 51,
+    "chime6": 13,
+    "gigaspeech": 22,
+    "wenetspeech_clean": 78,
+    "emilia2_short": 78,
+    "common_voice_en": 17,
+    "kespeech": 22,
+    "police_asr_unified": 56,
+    "police_terms_single_train": 18,
+    "vitw": 22,
+    "aishell2": 22,
+    "librispeech": 17,
+    "threed_speaker_zh_far_asr": 12,
+    "common_voice_zh": 6,
+    "fleurs_zh": 3,
+    "fleurs_en": 3,
+    "ts_nonspeech_pool": 52,
+    "asr_babble_speech_pool": 36,
+    "asr_distant_talk_pool": 36,
+    "hw_sft": 175,
+    "hard_hw_sft": 23,
+    "ts_real_train": 202,
+    "common_voice_es": 70,
+    "mls_es": 58,
+    "talcs": 22,
+    "common_voice_ar": 51,
+    "mgb2": 38,
+    "masc": 38
+  },
+  "decoded_examples": [
+    {
+      "selection": "train",
+      "dataset_id": "aishellmix",
+      "split": "train_1spk",
+      "id": "train_1spk:C0723_0040",
+      "duration": 27.05
+    },
+    {
+      "selection": "train",
+      "dataset_id": "aishellmix",
+      "split": "train_1spk",
+      "id": "train_1spk:D0176_0011",
+      "duration": 12.620000000000001
+    },
+    {
+      "selection": "train",
+      "dataset_id": "librimix",
+      "split": "train_1spk",
+      "id": "train_1spk:3021-121438-0001",
+      "duration": 7.79
+    },
+    {
+      "selection": "train",
+      "dataset_id": "librimix",
+      "split": "train_1spk",
+      "id": "train_1spk:7357-94126-0045",
+      "duration": 29.0
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "zh",
+      "id": "ts_scene_pool:zh:present-short:0018645",
+      "duration": 4.27
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "zh",
+      "id": "ts_scene_pool:zh:absent-alternate:0033493",
+      "duration": 35.95
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "en",
+      "id": "ts_scene_pool:en:present-short:0001003",
+      "duration": 3.37
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "en",
+      "id": "ts_scene_pool:en:present-alternate:0023454",
+      "duration": 34.85
+    },
+    {
+      "selection": "train",
+      "dataset_id": "emilia2_mix",
+      "split": "train_2spk",
+      "id": "train_2spk:d82a9e6d84cf8113_L0000#2|d82a9e6d84cf8113",
+      "duration": 60.0
+    },
+    {
+      "selection": "train",
+      "dataset_id": "emilia2_mix",
+      "split": "train_2spk",
+      "id": "train_2spk:7a218aa3b26caa65_L0000#1|7a218aa3b26caa65",
+      "duration": 3.25
+    },
+    {
+      "selection": "train",
+      "dataset_id": "emilia2_mix",
+      "split": "train_3spk",
+      "id": "train_3spk:f1c01738600fd935_L0001#1|f1c01738600fd935",
+      "duration": 3.76
+    },
+    {
+      "selection": "train",
+      "dataset_id": "emilia2_mix",
+      "split": "train_3spk",
+      "id": "train_3spk:83fc883f18e9c116_L0000#3|83fc883f18e9c116",
+      "duration": 60.0
+    },
+    {
+      "selection": "train",
+      "dataset_id": "emilia2_dialog",
+      "split": "train_2spk",
+      "id": "train_2spk:ad6b95c05fd4deb3_D0002-0040440-0070440|ad6b95c05fd4deb3_D0002#S3",
+      "duration": 60.0
+    },
+    {
+      "selection": "train",
+      "dataset_id": "emilia2_dialog",
+      "split": "train_2spk",
+      "id": "train_2spk:a28730db61f59a1c_D0016-0268240-0276290|a28730db61f59a1c_D0016#S4",
+      "duration": 2.09
+    },
+    {
+      "selection": "train",
+      "dataset_id": "emilia2_dialog",
+      "split": "train_3spk",
+      "id": "train_3spk:36cd8d9a3d7efa8f_D0004-0670740-0700740|36cd8d9a3d7efa8f_D0004#S1",
+      "duration": 60.0
+    },
+    {
+      "selection": "train",
+      "dataset_id": "emilia2_dialog",
+      "split": "train_3spk",
+      "id": "train_3spk:45aec39a97413794_D0000-0114650-0129060|45aec39a97413794_D0000#S4",
+      "duration": 2.2800000000000002
+    },
+    {
+      "selection": "train",
+      "dataset_id": "emilia2_dialog",
+      "split": "train_neg",
+      "id": "train_neg:neg|8b66bee1de01ae89_D0002-1511830-1520800|8b66bee1de01ae89_D0002-115",
+      "duration": 2.05
+    },
+    {
+      "selection": "train",
+      "dataset_id": "emilia2_dialog",
+      "split": "train_neg",
+      "id": "train_neg:neg|b72063c9266c1e12_D0035_p1-0005980-0035980|b417833c6cc84f6f_D0000-28",
+      "duration": 59.989999999999995
+    },
+    {
+      "selection": "train",
+      "dataset_id": "aishellmix",
+      "split": "train_2spk",
+      "id": "train_2spk:C0094_0033_C0253_0158|C0094_0033",
+      "duration": 35.96
+    },
+    {
+      "selection": "train",
+      "dataset_id": "aishellmix",
+      "split": "train_2spk",
+      "id": "train_2spk:D0324_0039_C0841_0032|D0324_0039",
+      "duration": 12.16
+    },
+    {
+      "selection": "train",
+      "dataset_id": "aishellmix",
+      "split": "train_3spk",
+      "id": "train_3spk:C0528_0104_C0570_0118_C0049_0102|C0528_0104",
+      "duration": 36.07
+    },
+    {
+      "selection": "train",
+      "dataset_id": "aishellmix",
+      "split": "train_3spk",
+      "id": "train_3spk:C9174_0144_D1226_0022_C9228_0164|C9228_0164",
+      "duration": 12.45
+    },
+    {
+      "selection": "train",
+      "dataset_id": "librimix",
+      "split": "train_2spk",
+      "id": "train_2spk:8273-283130-0014_608-123193-0026|608-123193-0026",
+      "duration": 4.99
+    },
+    {
+      "selection": "train",
+      "dataset_id": "librimix",
+      "split": "train_2spk",
+      "id": "train_2spk:826-131108-0014_8291-282929-0002|8291-282929-0002",
+      "duration": 46.07
+    },
+    {
+      "selection": "train",
+      "dataset_id": "librimix",
+      "split": "train_3spk",
+      "id": "train_3spk:2496-156083-0015_5983-39669-0022_7585-96245-0061|2496-156083-0015",
+      "duration": 6.859999999999999
+    },
+    {
+      "selection": "train",
+      "dataset_id": "librimix",
+      "split": "train_3spk",
+      "id": "train_3spk:7299-88365-0033_1772-135621-0121_7255-291500-0006|7255-291500-0006",
+      "duration": 46.28
+    },
+    {
+      "selection": "train",
+      "dataset_id": "aishellmix",
+      "split": "train_neg",
+      "id": "train_neg:neg|D0412_0010_D1040_0000|D0363_0027",
+      "duration": 12.11
+    },
+    {
+      "selection": "train",
+      "dataset_id": "aishellmix",
+      "split": "train_neg",
+      "id": "train_neg:neg|C0066_0053_C0406_0150_C0145_0166|C0042_0130",
+      "duration": 35.82
+    },
+    {
+      "selection": "train",
+      "dataset_id": "librimix",
+      "split": "train_neg",
+      "id": "train_neg:neg|7189-75356-0012_3691-178109-0026|4189-274546-0010",
+      "duration": 7.359999999999999
+    },
+    {
+      "selection": "train",
+      "dataset_id": "librimix",
+      "split": "train_neg",
+      "id": "train_neg:neg|3630-11612-0058_2411-132532-0036_1401-14358-0017|7255-291500-0003",
+      "duration": 41.9
+    },
+    {
+      "selection": "train",
+      "dataset_id": "alimeeting_sdm",
+      "split": "train_2spk",
+      "id": "train_2spk:R0015_M0151-1085910-1086940|0301",
+      "duration": 2.09
+    },
+    {
+      "selection": "train",
+      "dataset_id": "alimeeting_sdm",
+      "split": "train_2spk",
+      "id": "train_2spk:R2105_M3164-1052700-1082070|3298",
+      "duration": 43.24
+    },
+    {
+      "selection": "train",
+      "dataset_id": "alimeeting_sdm",
+      "split": "train_3spk",
+      "id": "train_3spk:R0008_M0053-1780030-1781480|0106",
+      "duration": 2.5999999999999996
+    },
+    {
+      "selection": "train",
+      "dataset_id": "alimeeting_sdm",
+      "split": "train_3spk",
+      "id": "train_3spk:R0008_M0051-0642800-0672600|0101",
+      "duration": 44.6
+    },
+    {
+      "selection": "train",
+      "dataset_id": "aishell4",
+      "split": "train_2spk",
+      "id": "train_2spk:20200714_M_R002S03C01-2094084-2121244|SPK0321",
+      "duration": 54.489999999999995
+    },
+    {
+      "selection": "train",
+      "dataset_id": "aishell4",
+      "split": "train_2spk",
+      "id": "train_2spk:20200710_M_R002S08C01-1128855-1130043|SPK0630",
+      "duration": 3.08
+    },
+    {
+      "selection": "train",
+      "dataset_id": "aishell4",
+      "split": "train_3spk",
+      "id": "train_3spk:20200707_L_R001S02C01-0269775-0298447|SPK0157",
+      "duration": 58.05
+    },
+    {
+      "selection": "train",
+      "dataset_id": "aishell4",
+      "split": "train_3spk",
+      "id": "train_3spk:20200630_S_R001S03C01-2094845-2096481|SPK0854",
+      "duration": 3.26
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ami_sdm",
+      "split": "train_2spk",
+      "id": "train_2spk:ES2006c-0741810-0771410|FEO023",
+      "duration": 53.900000000000006
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ami_sdm",
+      "split": "train_2spk",
+      "id": "train_2spk:TS3004d-2281240-2282300|MTD015UID",
+      "duration": 2.34
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ami_sdm",
+      "split": "train_3spk",
+      "id": "train_3spk:IN1016-3247690-3275390|MIO104",
+      "duration": 50.61
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ami_sdm",
+      "split": "train_3spk",
+      "id": "train_3spk:TS3004d-2687400-2688690|MTD013PM",
+      "duration": 2.48
+    },
+    {
+      "selection": "train",
+      "dataset_id": "magicdata_ramc",
+      "split": "train_2spk",
+      "id": "train_2spk:magicdata_ramc_CTS-CN-F2F-2019-11-15-514-1063424-1093389|G00000048",
+      "duration": 42.35
+    },
+    {
+      "selection": "train",
+      "dataset_id": "magicdata_ramc",
+      "split": "train_2spk",
+      "id": "train_2spk:magicdata_ramc_CTS-CN-F2F-2019-11-15-433-0030440-0031936|G00000374",
+      "duration": 2.77
+    },
+    {
+      "selection": "train",
+      "dataset_id": "chime6",
+      "split": "train_2spk",
+      "id": "train_2spk:S18-3692570-3718940|P41",
+      "duration": 40.06
+    },
+    {
+      "selection": "train",
+      "dataset_id": "chime6",
+      "split": "train_2spk",
+      "id": "train_2spk:S23-8655000-8656120|P53",
+      "duration": 2.22
+    },
+    {
+      "selection": "train",
+      "dataset_id": "chime6",
+      "split": "train_3spk",
+      "id": "train_3spk:S07-5135740-5165460|P20",
+      "duration": 45.72
+    },
+    {
+      "selection": "train",
+      "dataset_id": "chime6",
+      "split": "train_3spk",
+      "id": "train_3spk:S08-8690250-8691400|P23",
+      "duration": 2.26
+    },
+    {
+      "selection": "train",
+      "dataset_id": "alimeeting_sdm",
+      "split": "train_neg",
+      "id": "train_neg:neg|R0015_M0115-0484250-0485300|R0015_M0115-0235-251",
+      "duration": 2.1799999999999997
+    },
+    {
+      "selection": "train",
+      "dataset_id": "alimeeting_sdm",
+      "split": "train_neg",
+      "id": "train_neg:neg|R1021_M1942-0686490-0715720|R0004_M0028-0060-36",
+      "duration": 44.120000000000005
+    },
+    {
+      "selection": "train",
+      "dataset_id": "aishell4",
+      "split": "train_neg",
+      "id": "train_neg:neg|20200620_M_R002S08C01-2231847-2233564|20200620_M_R002S08C01-SPK0341-13",
+      "duration": 2.76
+    },
+    {
+      "selection": "train",
+      "dataset_id": "aishell4",
+      "split": "train_neg",
+      "id": "train_neg:neg|20200807_S_R001S08C01-0781301-0811205|20200807_S_R001S08C01-SPK0744-39",
+      "duration": 55.61
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ami_sdm",
+      "split": "train_neg",
+      "id": "train_neg:neg|ES2003b-0995080-1024830|ES2003b-468",
+      "duration": 49.43
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ami_sdm",
+      "split": "train_neg",
+      "id": "train_neg:neg|ES2016d-0705360-0706710|ES2016d-89",
+      "duration": 2.42
+    },
+    {
+      "selection": "train",
+      "dataset_id": "magicdata_ramc",
+      "split": "train_neg",
+      "id": "train_neg:neg|magicdata_ramc_CTS-CN-F2F-2019-11-15-942-1532576-1560640|magicdata_ramc_CTS-CN-F2F-2019-11-15-1017_000511",
+      "duration": 42.99
+    },
+    {
+      "selection": "train",
+      "dataset_id": "magicdata_ramc",
+      "split": "train_neg",
+      "id": "train_neg:neg|magicdata_ramc_CTS-CN-F2F-2019-11-15-205-1809800-1812168|magicdata_ramc_CTS-CN-F2F-2019-11-15-528_000241",
+      "duration": 3.5300000000000002
+    },
+    {
+      "selection": "train",
+      "dataset_id": "chime6",
+      "split": "train_neg",
+      "id": "train_neg:neg|S03-1258990-1260130|S03-P10-03754",
+      "duration": 2.16
+    },
+    {
+      "selection": "train",
+      "dataset_id": "chime6",
+      "split": "train_neg",
+      "id": "train_neg:neg|S07-7360220-7389520|S07-P20-02122",
+      "duration": 38.78
+    },
+    {
+      "selection": "train",
+      "dataset_id": "gigaspeech",
+      "split": "train",
+      "id": "gigaspeech@train-punc-v1-20261102-final-v1-20261120:train:POD0000000043_S0000133",
+      "duration": 0.5
+    },
+    {
+      "selection": "train",
+      "dataset_id": "gigaspeech",
+      "split": "train",
+      "id": "gigaspeech@train-punc-v1-20261102-final-v1-20261120:train:POD0000000190_S0000205",
+      "duration": 20.0
+    },
+    {
+      "selection": "train",
+      "dataset_id": "wenetspeech_clean",
+      "split": "train",
+      "id": "wenetspeech_clean@train-punc-v1-20261102-final-v6-20261201:train:Y0000014924_bwvdKMGSG0s_S01827",
+      "duration": 96.44
+    },
+    {
+      "selection": "train",
+      "dataset_id": "wenetspeech_clean",
+      "split": "train",
+      "id": "wenetspeech_clean@train-punc-v1-20261102-final-v6-20261201:train:Y0000019331_nphA0S9FC3I_S00447",
+      "duration": 0.26
+    },
+    {
+      "selection": "train",
+      "dataset_id": "emilia2_short",
+      "split": "train_zh",
+      "id": "train_zh:3e5080208653050d_3420_000",
+      "duration": 0.5
+    },
+    {
+      "selection": "train",
+      "dataset_id": "emilia2_short",
+      "split": "train_zh",
+      "id": "train_zh:5e55ddbdab978a54_009_001",
+      "duration": 30.0
+    },
+    {
+      "selection": "train",
+      "dataset_id": "emilia2_short",
+      "split": "train_en",
+      "id": "train_en:6a121f0097217e84_445_000",
+      "duration": 0.5
+    },
+    {
+      "selection": "train",
+      "dataset_id": "emilia2_short",
+      "split": "train_en",
+      "id": "train_en:3aa17ca9ce1088e5_047_000",
+      "duration": 30.0
+    },
+    {
+      "selection": "train",
+      "dataset_id": "common_voice_en",
+      "split": "train",
+      "id": "common_voice_en@train-punc-v1-20261102-final-v1-20261120:train:common_voice_en_38487307",
+      "duration": 0.2756875
+    },
+    {
+      "selection": "train",
+      "dataset_id": "common_voice_en",
+      "split": "train",
+      "id": "common_voice_en@train-punc-v1-20261102-final-v1-20261120:train:common_voice_en_27233710",
+      "duration": 49.9395
+    },
+    {
+      "selection": "train",
+      "dataset_id": "kespeech",
+      "split": "train",
+      "id": "kespeech@train-punc-v1-20261102-final-v4-20261127:train:1002705_43002514",
+      "duration": 0.938625
+    },
+    {
+      "selection": "train",
+      "dataset_id": "kespeech",
+      "split": "train",
+      "id": "kespeech@train-punc-v1-20261102-final-v4-20261127:train:1011310_p2_c6d89410",
+      "duration": 66.411125
+    },
+    {
+      "selection": "train",
+      "dataset_id": "police_asr_unified",
+      "split": "train",
+      "id": "police_asr_unified@train-punc-v1-20261102-final-v4-20261127:train:audio-317aec694497e87b",
+      "duration": 56.72
+    },
+    {
+      "selection": "train",
+      "dataset_id": "police_asr_unified",
+      "split": "train",
+      "id": "police_asr_unified@train-punc-v1-20261102-final-v4-20261127:train:audio-4a2fb9181b74aad9",
+      "duration": 0.4
+    },
+    {
+      "selection": "train",
+      "dataset_id": "police_terms_single_train",
+      "split": "train",
+      "id": "police_terms_single_train@train-punc-v1-20261102-final-v4-20261127:train:term-95c997fadd95dd06",
+      "duration": 6.64
+    },
+    {
+      "selection": "train",
+      "dataset_id": "police_terms_single_train",
+      "split": "train",
+      "id": "police_terms_single_train@train-punc-v1-20261102-final-v4-20261127:train:term-6b72be42223bc98a",
+      "duration": 0.4
+    },
+    {
+      "selection": "train",
+      "dataset_id": "police_terms_single_train",
+      "split": "train",
+      "id": "term-95c997fadd95dd06",
+      "duration": 6.64
+    },
+    {
+      "selection": "train",
+      "dataset_id": "police_terms_single_train",
+      "split": "train",
+      "id": "term-6b72be42223bc98a",
+      "duration": 0.4
+    },
+    {
+      "selection": "train",
+      "dataset_id": "vitw",
+      "split": "train",
+      "id": "vitw@2m-20261013-final-v4-20261127:train:distortion__shard0000__sample_040997",
+      "duration": 0.5
+    },
+    {
+      "selection": "train",
+      "dataset_id": "vitw",
+      "split": "train",
+      "id": "vitw@2m-20261013-final-v4-20261127:train:recording__shard0045__sample_307693",
+      "duration": 24.672
+    },
+    {
+      "selection": "train",
+      "dataset_id": "aishell2",
+      "split": "train",
+      "id": "aishell2@train-punc-v1-20261102-final-v4-20261127:train:ID1197W0497",
+      "duration": 19.322
+    },
+    {
+      "selection": "train",
+      "dataset_id": "aishell2",
+      "split": "train",
+      "id": "aishell2@train-punc-v1-20261102-final-v4-20261127:train:IC9059W0470",
+      "duration": 0.3415625
+    },
+    {
+      "selection": "train",
+      "dataset_id": "librispeech",
+      "split": "train",
+      "id": "librispeech@train-punc-v1-20261102-final-v1-20261120:train:2929-85685-0079",
+      "duration": 29.735
+    },
+    {
+      "selection": "train",
+      "dataset_id": "librispeech",
+      "split": "train",
+      "id": "librispeech@train-punc-v1-20261102-final-v1-20261120:train:3033-130750-0096",
+      "duration": 0.83
+    },
+    {
+      "selection": "train",
+      "dataset_id": "alimeeting_sdm",
+      "split": "train",
+      "id": "train:R2108_M2692-3218-7",
+      "duration": 0.5
+    },
+    {
+      "selection": "train",
+      "dataset_id": "alimeeting_sdm",
+      "split": "train",
+      "id": "train:R1021_M1942-1928-0",
+      "duration": 26.81
+    },
+    {
+      "selection": "train",
+      "dataset_id": "aishell4",
+      "split": "train",
+      "id": "train:20200616_M_R001S03C01-SPK0244-19",
+      "duration": 0.5
+    },
+    {
+      "selection": "train",
+      "dataset_id": "aishell4",
+      "split": "train",
+      "id": "train:20200713_M_R002S08C01-SPK0664-157",
+      "duration": 29.660125
+    },
+    {
+      "selection": "train",
+      "dataset_id": "threed_speaker_zh_far_asr",
+      "split": "train",
+      "id": "threed_speaker_zh_far_asr@train-punc-v1-20261102-final-v4-20261127:train:3D_SPK_06894_008_Device01_Distance05_Dialect00",
+      "duration": 8.0
+    },
+    {
+      "selection": "train",
+      "dataset_id": "threed_speaker_zh_far_asr",
+      "split": "train",
+      "id": "threed_speaker_zh_far_asr@train-punc-v1-20261102-final-v4-20261127:train:3D_SPK_06958_002_Device01_Distance05_Dialect00",
+      "duration": 2.52
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ami_sdm",
+      "split": "train",
+      "id": "train:TS3006c-1091",
+      "duration": 0.5
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ami_sdm",
+      "split": "train",
+      "id": "train:ES2005a-34",
+      "duration": 27.81
+    },
+    {
+      "selection": "train",
+      "dataset_id": "magicdata_ramc",
+      "split": "train",
+      "id": "magicdata_ramc@train-punc-v1-20261102-final-v4-20261127:train:magicdata_ramc_CTS-CN-F2F-2019-11-15-1017_000511",
+      "duration": 14.912
+    },
+    {
+      "selection": "train",
+      "dataset_id": "magicdata_ramc",
+      "split": "train",
+      "id": "magicdata_ramc@train-punc-v1-20261102-final-v4-20261127:train:magicdata_ramc_CTS-CN-F2F-2019-11-15-165_000239",
+      "duration": 0.092
+    },
+    {
+      "selection": "train",
+      "dataset_id": "magicdata_ramc",
+      "split": "train",
+      "id": "magicdata_ramc:allspk:magicdata_ramc_CTS-CN-F2F-2019-11-15-333:0010",
+      "duration": 89.896
+    },
+    {
+      "selection": "train",
+      "dataset_id": "magicdata_ramc",
+      "split": "train",
+      "id": "magicdata_ramc:allspk:magicdata_ramc_CTS-CN-F2F-2019-11-15-808:0005",
+      "duration": 5.039
+    },
+    {
+      "selection": "train",
+      "dataset_id": "aishell4",
+      "split": "train",
+      "id": "aishell4:allspk:20200621_M_R002S05C01:0016",
+      "duration": 90.163
+    },
+    {
+      "selection": "train",
+      "dataset_id": "aishell4",
+      "split": "train",
+      "id": "aishell4:allspk:20200622_M_R002S05C01:0016",
+      "duration": 5.0
+    },
+    {
+      "selection": "train",
+      "dataset_id": "alimeeting_sdm",
+      "split": "train",
+      "id": "alimeeting_sdm:allspk:R0014_M0102:0000",
+      "duration": 5.02
+    },
+    {
+      "selection": "train",
+      "dataset_id": "alimeeting_sdm",
+      "split": "train",
+      "id": "alimeeting_sdm:allspk:R1019_M4039:0011",
+      "duration": 90.17
+    },
+    {
+      "selection": "train",
+      "dataset_id": "magicdata_ramc",
+      "split": "train",
+      "id": "magicdata_ramc:allspk-ts:magicdata_ramc_CTS-CN-F2F-2019-11-15-394:0000:pos",
+      "duration": 8.34
+    },
+    {
+      "selection": "train",
+      "dataset_id": "magicdata_ramc",
+      "split": "train",
+      "id": "magicdata_ramc:allspk-ts:magicdata_ramc_CTS-CN-F2F-2019-11-15-933:0023:pos",
+      "duration": 97.52
+    },
+    {
+      "selection": "train",
+      "dataset_id": "magicdata_ramc",
+      "split": "train_neg",
+      "id": "magicdata_ramc:allspk-ts:magicdata_ramc_CTS-CN-F2F-2019-11-15-188:0002:neg",
+      "duration": 97.53
+    },
+    {
+      "selection": "train",
+      "dataset_id": "magicdata_ramc",
+      "split": "train_neg",
+      "id": "magicdata_ramc:allspk-ts:magicdata_ramc_CTS-CN-F2F-2019-11-15-747:0022:neg",
+      "duration": 8.49
+    },
+    {
+      "selection": "train",
+      "dataset_id": "aishell4",
+      "split": "train",
+      "id": "aishell4:allspk-ts:20200624_S_R001S01C01:0004:pos",
+      "duration": 8.68
+    },
+    {
+      "selection": "train",
+      "dataset_id": "aishell4",
+      "split": "train",
+      "id": "aishell4:allspk-ts:20200703_M_R002S08C01:0008:pos",
+      "duration": 97.66
+    },
+    {
+      "selection": "train",
+      "dataset_id": "aishell4",
+      "split": "train_neg",
+      "id": "aishell4:allspk-ts:20200622_M_R002S05C01:0016:neg",
+      "duration": 8.49
+    },
+    {
+      "selection": "train",
+      "dataset_id": "aishell4",
+      "split": "train_neg",
+      "id": "aishell4:allspk-ts:20200807_S_R001S08C01:0002:neg",
+      "duration": 97.96
+    },
+    {
+      "selection": "train",
+      "dataset_id": "alimeeting_sdm",
+      "split": "train",
+      "id": "alimeeting_sdm:allspk-ts:R0014_M0106:0001:pos",
+      "duration": 7.55
+    },
+    {
+      "selection": "train",
+      "dataset_id": "alimeeting_sdm",
+      "split": "train",
+      "id": "alimeeting_sdm:allspk-ts:R1019_M1987:0013:pos",
+      "duration": 94.88000000000001
+    },
+    {
+      "selection": "train",
+      "dataset_id": "alimeeting_sdm",
+      "split": "train_neg",
+      "id": "alimeeting_sdm:allspk-ts:R0014_M0080:0021:neg",
+      "duration": 7.48
+    },
+    {
+      "selection": "train",
+      "dataset_id": "alimeeting_sdm",
+      "split": "train_neg",
+      "id": "alimeeting_sdm:allspk-ts:R1019_M1963:0025:neg",
+      "duration": 84.75
+    },
+    {
+      "selection": "train",
+      "dataset_id": "common_voice_zh",
+      "split": "train",
+      "id": "common_voice_zh@train-punc-v1-20261102-final-v4-20261127:train:common_voice_zh-CN_32738401",
+      "duration": 0.4556875
+    },
+    {
+      "selection": "train",
+      "dataset_id": "common_voice_zh",
+      "split": "train",
+      "id": "common_voice_zh@train-punc-v1-20261102-final-v4-20261127:train:common_voice_zh-CN_18682393",
+      "duration": 19.589625
+    },
+    {
+      "selection": "train",
+      "dataset_id": "fleurs_zh",
+      "split": "train",
+      "id": "fleurs_zh@legacy-20260804-final-v4-20261127:train:fleurs_zh_430",
+      "duration": 34.68
+    },
+    {
+      "selection": "train",
+      "dataset_id": "fleurs_zh",
+      "split": "train",
+      "id": "fleurs_zh@legacy-20260804-final-v4-20261127:train:fleurs_zh_308",
+      "duration": 2.04
+    },
+    {
+      "selection": "train",
+      "dataset_id": "fleurs_en",
+      "split": "train",
+      "id": "fleurs_en@legacy-final-v1-20261120:train:fleurs_en_1391",
+      "duration": 42.36
+    },
+    {
+      "selection": "train",
+      "dataset_id": "fleurs_en",
+      "split": "train",
+      "id": "fleurs_en@legacy-final-v1-20261120:train:fleurs_en_341",
+      "duration": 3.42
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_nonspeech_pool",
+      "split": "all",
+      "id": "ts_nonspeech_pool:musan-music:001614",
+      "duration": 0.3
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_nonspeech_pool",
+      "split": "all",
+      "id": "ts_nonspeech_pool:musan-music:013937",
+      "duration": 25.997
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_nonspeech_pool",
+      "split": "all",
+      "id": "ts_nonspeech_pool:babble_noise_train-en:003942",
+      "duration": 25.997
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_nonspeech_pool",
+      "split": "all",
+      "id": "ts_nonspeech_pool:babble_noise_train-en:008356",
+      "duration": 0.3
+    },
+    {
+      "selection": "train",
+      "dataset_id": "asr_babble_speech_pool",
+      "split": "zh",
+      "id": "asr_babble_speech_pool:zh:005957",
+      "duration": 1.923
+    },
+    {
+      "selection": "train",
+      "dataset_id": "asr_babble_speech_pool",
+      "split": "zh",
+      "id": "asr_babble_speech_pool:zh:010520",
+      "duration": 19.681625
+    },
+    {
+      "selection": "train",
+      "dataset_id": "asr_babble_speech_pool",
+      "split": "en",
+      "id": "asr_babble_speech_pool:en:001120",
+      "duration": 24.756
+    },
+    {
+      "selection": "train",
+      "dataset_id": "asr_babble_speech_pool",
+      "split": "en",
+      "id": "asr_babble_speech_pool:en:002549",
+      "duration": 2.626
+    },
+    {
+      "selection": "train",
+      "dataset_id": "asr_distant_talk_pool",
+      "split": "empty_zh",
+      "id": "asr_distant_talk_pool:zh:004755",
+      "duration": 3.0
+    },
+    {
+      "selection": "train",
+      "dataset_id": "asr_distant_talk_pool",
+      "split": "empty_zh",
+      "id": "asr_distant_talk_pool:zh:005944",
+      "duration": 19.952
+    },
+    {
+      "selection": "train",
+      "dataset_id": "asr_distant_talk_pool",
+      "split": "empty_en",
+      "id": "asr_distant_talk_pool:en:001833",
+      "duration": 3.0
+    },
+    {
+      "selection": "train",
+      "dataset_id": "asr_distant_talk_pool",
+      "split": "empty_en",
+      "id": "asr_distant_talk_pool:en:007037",
+      "duration": 19.869
+    },
+    {
+      "selection": "train",
+      "dataset_id": "asr_distant_talk_pool",
+      "split": "text_zh",
+      "id": "asr_distant_talk_pool:zh:010039",
+      "duration": 19.85
+    },
+    {
+      "selection": "train",
+      "dataset_id": "asr_distant_talk_pool",
+      "split": "text_zh",
+      "id": "asr_distant_talk_pool:zh:015599",
+      "duration": 3.005
+    },
+    {
+      "selection": "train",
+      "dataset_id": "asr_distant_talk_pool",
+      "split": "text_en",
+      "id": "asr_distant_talk_pool:en:000364",
+      "duration": 3.047
+    },
+    {
+      "selection": "train",
+      "dataset_id": "asr_distant_talk_pool",
+      "split": "text_en",
+      "id": "asr_distant_talk_pool:en:002361",
+      "duration": 19.704
+    },
+    {
+      "selection": "train",
+      "dataset_id": "hw_sft",
+      "split": "train_hotwords",
+      "id": "train:0502686",
+      "duration": 79.104
+    },
+    {
+      "selection": "train",
+      "dataset_id": "hw_sft",
+      "split": "train_hotwords",
+      "id": "train:0645472",
+      "duration": 0.726875
+    },
+    {
+      "selection": "train",
+      "dataset_id": "hard_hw_sft",
+      "split": "train",
+      "id": "train:0000496",
+      "duration": 25.856
+    },
+    {
+      "selection": "train",
+      "dataset_id": "hard_hw_sft",
+      "split": "train",
+      "id": "train:0006061",
+      "duration": 1.5490625
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "zh",
+      "id": "ts_scene_pool:zh:twin-full:0053509",
+      "duration": 6.640000000000001
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "zh",
+      "id": "ts_scene_pool:zh:full:0077676",
+      "duration": 39.05
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "en",
+      "id": "ts_scene_pool:en:full:0013220",
+      "duration": 7.86
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "en",
+      "id": "ts_scene_pool:en:full:0035284",
+      "duration": 32.68
+    },
+    {
+      "selection": "train",
+      "dataset_id": "aishellmix",
+      "split": "train_1spk",
+      "id": "train_1spk:C0723_0040",
+      "duration": 35.31
+    },
+    {
+      "selection": "train",
+      "dataset_id": "aishellmix",
+      "split": "train_1spk",
+      "id": "train_1spk:D0176_0011",
+      "duration": 12.02
+    },
+    {
+      "selection": "train",
+      "dataset_id": "aishellmix",
+      "split": "train_1spk",
+      "id": "train_1spk:C0723_0040",
+      "duration": 34.769999999999996
+    },
+    {
+      "selection": "train",
+      "dataset_id": "aishellmix",
+      "split": "train_1spk",
+      "id": "train_1spk:D0176_0011",
+      "duration": 10.49
+    },
+    {
+      "selection": "train",
+      "dataset_id": "librimix",
+      "split": "train_1spk",
+      "id": "train_1spk:3021-121438-0001",
+      "duration": 8.709999999999999
+    },
+    {
+      "selection": "train",
+      "dataset_id": "librimix",
+      "split": "train_1spk",
+      "id": "train_1spk:7357-94126-0045",
+      "duration": 23.88
+    },
+    {
+      "selection": "train",
+      "dataset_id": "librimix",
+      "split": "train_1spk",
+      "id": "train_1spk:3021-121438-0001",
+      "duration": 10.18
+    },
+    {
+      "selection": "train",
+      "dataset_id": "librimix",
+      "split": "train_1spk",
+      "id": "train_1spk:7357-94126-0045",
+      "duration": 40.94
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_real_train",
+      "split": "alimeeting",
+      "id": "ts_real_train:alimeeting:pos:0000832",
+      "duration": 11.18
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_real_train",
+      "split": "alimeeting",
+      "id": "ts_real_train:alimeeting:neg:0001771",
+      "duration": 29.32
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_real_train",
+      "split": "alimeeting",
+      "id": "ts_real_train:alimeeting:neg:0011283",
+      "duration": 11.11
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_real_train",
+      "split": "alimeeting",
+      "id": "ts_real_train:alimeeting:pos:0013476",
+      "duration": 32.59
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_real_train",
+      "split": "aishell4",
+      "id": "ts_real_train:aishell4:pos:0003194",
+      "duration": 32.0
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_real_train",
+      "split": "aishell4",
+      "id": "ts_real_train:aishell4:neg:0005928",
+      "duration": 11.15
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_real_train",
+      "split": "aishell4",
+      "id": "ts_real_train:aishell4:neg:0000436",
+      "duration": 11.44
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_real_train",
+      "split": "aishell4",
+      "id": "ts_real_train:aishell4:pos:0001015",
+      "duration": 32.0
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_real_train",
+      "split": "ramc",
+      "id": "ts_real_train:ramc:pos:0000975",
+      "duration": 31.96
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_real_train",
+      "split": "ramc",
+      "id": "ts_real_train:ramc:neg:0007249",
+      "duration": 11.03
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_real_train",
+      "split": "emilia2_1spk",
+      "id": "ts_real_train:emilia2_1spk:pos:0000748",
+      "duration": 29.85
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_real_train",
+      "split": "emilia2_1spk",
+      "id": "ts_real_train:emilia2_1spk:neg:0014012",
+      "duration": 11.059999999999999
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_real_train",
+      "split": "alimeeting_en_mn",
+      "id": "ts_real_train:alimeeting_en_mn:neg:0000499",
+      "duration": 11.190000000000001
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_real_train",
+      "split": "alimeeting_en_mn",
+      "id": "ts_real_train:alimeeting_en_mn:neg:0005190",
+      "duration": 32.0
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_real_train",
+      "split": "alimeeting_en_mf",
+      "id": "ts_real_train:alimeeting_en_mf:neg:0007633",
+      "duration": 31.99
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_real_train",
+      "split": "alimeeting_en_mf",
+      "id": "ts_real_train:alimeeting_en_mf:neg:0011427",
+      "duration": 11.219999999999999
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_real_train",
+      "split": "ami",
+      "id": "ts_real_train:ami:neg:0007428",
+      "duration": 11.100000000000001
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_real_train",
+      "split": "ami",
+      "id": "ts_real_train:ami:neg:0009439",
+      "duration": 32.0
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_real_train",
+      "split": "icsi",
+      "id": "ts_real_train:icsi:pos:0000308",
+      "duration": 11.049999999999999
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_real_train",
+      "split": "icsi",
+      "id": "ts_real_train:icsi:pos:0001101",
+      "duration": 31.87
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_real_train",
+      "split": "notsofar",
+      "id": "ts_real_train:notsofar:pos:0000068",
+      "duration": 11.67
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_real_train",
+      "split": "notsofar",
+      "id": "ts_real_train:notsofar:pos:0000925",
+      "duration": 31.98
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_real_train",
+      "split": "dipco",
+      "id": "ts_real_train:dipco:pos:0000002",
+      "duration": 12.57
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_real_train",
+      "split": "dipco",
+      "id": "ts_real_train:dipco:pos:0000077",
+      "duration": 31.99
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "zh",
+      "id": "ts_scene_pool:zh:short:0104403",
+      "duration": 4.65
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "zh",
+      "id": "ts_scene_pool:zh:alternate:0115112",
+      "duration": 30.22
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "en",
+      "id": "ts_scene_pool:en:short:0014487",
+      "duration": 4.800000000000001
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "en",
+      "id": "ts_scene_pool:en:twin-alternate:0092697",
+      "duration": 37.39
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "zh",
+      "id": "ts_scene_pool:zh:full:0002398",
+      "duration": 3.62
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "zh",
+      "id": "ts_scene_pool:zh:full:0009908",
+      "duration": 11.49
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "en",
+      "id": "ts_scene_pool:en:twin-full:0010682",
+      "duration": 8.49
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "en",
+      "id": "ts_scene_pool:en:full:0012524",
+      "duration": 3.7800000000000002
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "zh",
+      "id": "ts_scene_pool:zh:alternate:0032913",
+      "duration": 20.68
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "zh",
+      "id": "ts_scene_pool:zh:twin-alternate:0039608",
+      "duration": 5.91
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "en",
+      "id": "ts_scene_pool:en:twin-alternate:0004819",
+      "duration": 6.59
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "en",
+      "id": "ts_scene_pool:en:alternate:0011442",
+      "duration": 20.71
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "zh",
+      "id": "ts_scene_pool:zh:twin-full:0002580",
+      "duration": 38.49
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "zh",
+      "id": "ts_scene_pool:zh:full:0034399",
+      "duration": 9.62
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "zh",
+      "id": "ts_scene_pool:zh:short:0035848",
+      "duration": 4.42
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "zh",
+      "id": "ts_scene_pool:zh:alternate:0042324",
+      "duration": 37.629999999999995
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "zh",
+      "id": "ts_scene_pool:zh:present-alternate:0031511",
+      "duration": 36.84
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "zh",
+      "id": "ts_scene_pool:zh:present-short:0035696",
+      "duration": 5.08
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "zh",
+      "id": "ts_scene_pool:zh:alternate:0004410",
+      "duration": 6.470000000000001
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "zh",
+      "id": "ts_scene_pool:zh:handover-alternate:0007535",
+      "duration": 20.18
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "zh",
+      "id": "ts_scene_pool:zh:full:0002284",
+      "duration": 7.93
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "zh",
+      "id": "ts_scene_pool:zh:full:0006161",
+      "duration": 39.39
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "zh",
+      "id": "ts_scene_pool:zh:alternate:0008361",
+      "duration": 37.44
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "zh",
+      "id": "ts_scene_pool:zh:twin-short:0034629",
+      "duration": 4.54
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "zh",
+      "id": "ts_scene_pool:zh:present-short:0005392",
+      "duration": 4.84
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "zh",
+      "id": "ts_scene_pool:zh:present-alternate:0006242",
+      "duration": 32.36
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "zh",
+      "id": "ts_scene_pool:zh:alternate:0028413",
+      "duration": 19.72
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "zh",
+      "id": "ts_scene_pool:zh:handover-alternate:0036958",
+      "duration": 8.03
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "en",
+      "id": "ts_scene_pool:en:full:0041451",
+      "duration": 9.870000000000001
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "en",
+      "id": "ts_scene_pool:en:full:0054923",
+      "duration": 36.879999999999995
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "en",
+      "id": "ts_scene_pool:en:short:0033420",
+      "duration": 6.13
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "en",
+      "id": "ts_scene_pool:en:twin-alternate:0037555",
+      "duration": 36.800000000000004
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "en",
+      "id": "ts_scene_pool:en:present-short:0006435",
+      "duration": 5.95
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "en",
+      "id": "ts_scene_pool:en:present-alternate:0013441",
+      "duration": 32.230000000000004
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "en",
+      "id": "ts_scene_pool:en:alternate:0016376",
+      "duration": 7.73
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "en",
+      "id": "ts_scene_pool:en:handover-alternate:0019400",
+      "duration": 20.68
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "en",
+      "id": "ts_scene_pool:en:twin-full:0018156",
+      "duration": 12.930000000000001
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "en",
+      "id": "ts_scene_pool:en:full:0019204",
+      "duration": 4.42
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "en",
+      "id": "ts_scene_pool:en:full:0002735",
+      "duration": 36.910000000000004
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "en",
+      "id": "ts_scene_pool:en:full:0008630",
+      "duration": 8.850000000000001
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "en",
+      "id": "ts_scene_pool:en:short:0004776",
+      "duration": 4.75
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "en",
+      "id": "ts_scene_pool:en:alternate:0006301",
+      "duration": 36.0
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "en",
+      "id": "ts_scene_pool:en:present-short:0002056",
+      "duration": 4.97
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "en",
+      "id": "ts_scene_pool:en:present-alternate:0003586",
+      "duration": 36.81
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "en",
+      "id": "ts_scene_pool:en:twin-alternate:0001087",
+      "duration": 18.68
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "en",
+      "id": "ts_scene_pool:en:alternate:0002341",
+      "duration": 6.51
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "en",
+      "id": "ts_scene_pool:en:full:0002697",
+      "duration": 3.55
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "en",
+      "id": "ts_scene_pool:en:twin-full:0005484",
+      "duration": 5.4
+    },
+    {
+      "selection": "train",
+      "dataset_id": "common_voice_es",
+      "split": "train",
+      "id": "common_voice_es@es-train-v1-20261108-final-v1-20261120:train:common_voice_es_22731865",
+      "duration": 22.589625
+    },
+    {
+      "selection": "train",
+      "dataset_id": "common_voice_es",
+      "split": "train",
+      "id": "common_voice_es@es-train-v1-20261108-final-v1-20261120:train:common_voice_es_28646025",
+      "duration": 1.1235
+    },
+    {
+      "selection": "train",
+      "dataset_id": "common_voice_es",
+      "split": "train",
+      "id": "common_voice_es@cv27-train-v1-20261111-final-v1-20261120:train:common_voice_es_34642870",
+      "duration": 27.0435
+    },
+    {
+      "selection": "train",
+      "dataset_id": "common_voice_es",
+      "split": "train",
+      "id": "common_voice_es@cv27-train-v1-20261111-final-v1-20261120:train:common_voice_es_34725548",
+      "duration": 0.2756875
+    },
+    {
+      "selection": "train",
+      "dataset_id": "mls_es",
+      "split": "train",
+      "id": "mls_es@es-train-v1-20261108-final-v1-20261120:train:11048_11486_000149",
+      "duration": 20.0
+    },
+    {
+      "selection": "train",
+      "dataset_id": "mls_es",
+      "split": "train",
+      "id": "mls_es@es-train-v1-20261108-final-v1-20261120:train:11048_11486_000234",
+      "duration": 10.0
+    },
+    {
+      "selection": "train",
+      "dataset_id": "common_voice_es",
+      "split": "train",
+      "id": "common_voice_es_25219164",
+      "duration": 1.2166875
+    },
+    {
+      "selection": "train",
+      "dataset_id": "common_voice_es",
+      "split": "train",
+      "id": "common_voice_es_34215625",
+      "duration": 13.2555
+    },
+    {
+      "selection": "train",
+      "dataset_id": "mls_es",
+      "split": "train",
+      "id": "8882_10139_000027",
+      "duration": 20.0
+    },
+    {
+      "selection": "train",
+      "dataset_id": "mls_es",
+      "split": "train",
+      "id": "3946_10158_003560",
+      "duration": 10.0
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "es",
+      "id": "ts_scene_pool:es:full:0013832",
+      "duration": 8.95
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "es",
+      "id": "ts_scene_pool:es:twin-full:0058586",
+      "duration": 35.86
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "es",
+      "id": "ts_scene_pool:es:short:0002599",
+      "duration": 5.45
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "es",
+      "id": "ts_scene_pool:es:twin-alternate:0010395",
+      "duration": 32.77
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "es",
+      "id": "ts_scene_pool:es:present-short:0008351",
+      "duration": 6.11
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "es",
+      "id": "ts_scene_pool:es:present-alternate:0009236",
+      "duration": 36.09
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "es",
+      "id": "ts_scene_pool:es:handover-alternate:0007991",
+      "duration": 21.93
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "es",
+      "id": "ts_scene_pool:es:handover-alternate:0016032",
+      "duration": 8.46
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "es",
+      "id": "ts_scene_pool:es:twin-full:0006890",
+      "duration": 11.49
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "es",
+      "id": "ts_scene_pool:es:full:0014744",
+      "duration": 4.38
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "es",
+      "id": "ts_scene_pool:es:1spk:common_voice_es_34425864",
+      "duration": 3.37
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "es",
+      "id": "ts_scene_pool:es:1spk:common_voice_es_22731865",
+      "duration": 21.01
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "es",
+      "id": "ts_scene_pool:es:1spk:common_voice_es_34425864",
+      "duration": 3.37
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "es",
+      "id": "ts_scene_pool:es:1spk:common_voice_es_22731865",
+      "duration": 29.32
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "es",
+      "id": "ts_scene_pool:es:1spk:common_voice_es_34425864",
+      "duration": 3.02
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "es",
+      "id": "ts_scene_pool:es:1spk:common_voice_es_22731865",
+      "duration": 29.32
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_nonspeech_pool",
+      "split": "all",
+      "id": "ts_nonspeech_pool:babble_noise_train-es:003873",
+      "duration": 25.997
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_nonspeech_pool",
+      "split": "all",
+      "id": "ts_nonspeech_pool:babble_noise_train-es:003999",
+      "duration": 0.3
+    },
+    {
+      "selection": "train",
+      "dataset_id": "asr_babble_speech_pool",
+      "split": "es",
+      "id": "asr_babble_speech_pool:es:009310",
+      "duration": 2.159
+    },
+    {
+      "selection": "train",
+      "dataset_id": "asr_babble_speech_pool",
+      "split": "es",
+      "id": "asr_babble_speech_pool:es:009699",
+      "duration": 19.754
+    },
+    {
+      "selection": "train",
+      "dataset_id": "talcs",
+      "split": "train",
+      "id": "talcs@clean-dual-qwen-moss-v1-20261009:train:_14208_210_9659_1_1530752449812_7365219_795_train",
+      "duration": 0.37
+    },
+    {
+      "selection": "train",
+      "dataset_id": "talcs",
+      "split": "train",
+      "id": "talcs@clean-dual-qwen-moss-v1-20261009:train:_6570_210_4557_1_1527850889148_7204330_608_train",
+      "duration": 32.83
+    },
+    {
+      "selection": "train",
+      "dataset_id": "common_voice_ar",
+      "split": "train",
+      "id": "common_voice_ar@ar-train-v1-20261128:train:common_voice_ar_24054086",
+      "duration": 1.4475
+    },
+    {
+      "selection": "train",
+      "dataset_id": "common_voice_ar",
+      "split": "train",
+      "id": "common_voice_ar@ar-train-v1-20261128:train:common_voice_ar_24173747",
+      "duration": 20.0235
+    },
+    {
+      "selection": "train",
+      "dataset_id": "mgb2",
+      "split": "train",
+      "id": "mgb2@ar-train-v1-20261128:train:E95CBEE7_4FF7_49D6_BD52_562EE6E2F6B7_utt_204_align_2289.01:2319.0",
+      "duration": 29.99
+    },
+    {
+      "selection": "train",
+      "dataset_id": "mgb2",
+      "split": "train",
+      "id": "mgb2@ar-train-v1-20261128:train:14620F32_A7A0_475E_B921_8210873224D7_utt_142_align_1561.79:1562.11",
+      "duration": 0.32
+    },
+    {
+      "selection": "train",
+      "dataset_id": "masc",
+      "split": "train",
+      "id": "masc@ar-train-lid-20261130:train:masc_00056_000880",
+      "duration": 0.318
+    },
+    {
+      "selection": "train",
+      "dataset_id": "masc",
+      "split": "train",
+      "id": "masc@ar-train-lid-20261130:train:masc_00172_001325",
+      "duration": 19.999875
+    },
+    {
+      "selection": "train",
+      "dataset_id": "common_voice_ar",
+      "split": "train",
+      "id": "common_voice_ar@ar-train-v1-20261128:train:common_voice_ar_24037131",
+      "duration": 10.5555
+    },
+    {
+      "selection": "train",
+      "dataset_id": "common_voice_ar",
+      "split": "train",
+      "id": "common_voice_ar@ar-train-v1-20261128:train:common_voice_ar_24159977",
+      "duration": 2.0235
+    },
+    {
+      "selection": "train",
+      "dataset_id": "mgb2",
+      "split": "train",
+      "id": "mgb2@ar-train-v1-20261128:train:E95CBEE7_4FF7_49D6_BD52_562EE6E2F6B7_utt_204_align_2289.01:2319.0",
+      "duration": 29.99
+    },
+    {
+      "selection": "train",
+      "dataset_id": "mgb2",
+      "split": "train",
+      "id": "mgb2@ar-train-v1-20261128:train:DB4A7256_C4F2_44F1_BE80_3DA790089A17_utt_67_align_1047.06:1047.56",
+      "duration": 0.5
+    },
+    {
+      "selection": "train",
+      "dataset_id": "masc",
+      "split": "train",
+      "id": "masc@ar-train-lid-20261130:train:masc_00001_000505",
+      "duration": 0.443
+    },
+    {
+      "selection": "train",
+      "dataset_id": "masc",
+      "split": "train",
+      "id": "masc@ar-train-lid-20261130:train:masc_00078_000765",
+      "duration": 19.72
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "ar",
+      "id": "ts_scene_pool:ar:1spk:common_voice_ar_24027179",
+      "duration": 19.71
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "ar",
+      "id": "ts_scene_pool:ar:1spk:79321a5b9c24bc42a35fc88cad3a6cd3a1c039c96d35a5f40cf621346eef4e49",
+      "duration": 2.46
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "ar",
+      "id": "ts_scene_pool:ar:1spk:common_voice_ar_24027179",
+      "duration": 18.92
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "ar",
+      "id": "ts_scene_pool:ar:1spk:79321a5b9c24bc42a35fc88cad3a6cd3a1c039c96d35a5f40cf621346eef4e49",
+      "duration": 2.5
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "ar",
+      "id": "ts_scene_pool:ar:1spk:common_voice_ar_24027179",
+      "duration": 12.600000000000001
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "ar",
+      "id": "ts_scene_pool:ar:1spk:79321a5b9c24bc42a35fc88cad3a6cd3a1c039c96d35a5f40cf621346eef4e49",
+      "duration": 6.85
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "ar",
+      "id": "ts_scene_pool:ar:twin-short:0001772",
+      "duration": 2.5999999999999996
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "ar",
+      "id": "ts_scene_pool:ar:alternate:0004797",
+      "duration": 37.2
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "ar",
+      "id": "ts_scene_pool:ar:alternate:0004787",
+      "duration": 5.41
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "ar",
+      "id": "ts_scene_pool:ar:handover-alternate:0005530",
+      "duration": 19.950000000000003
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "ar",
+      "id": "ts_scene_pool:ar:present-short:0009222",
+      "duration": 3.77
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "ar",
+      "id": "ts_scene_pool:ar:present-alternate:0017881",
+      "duration": 36.86
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "ar",
+      "id": "ts_scene_pool:ar:full:0022985",
+      "duration": 8.629999999999999
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "ar",
+      "id": "ts_scene_pool:ar:full:0052210",
+      "duration": 38.99
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "ar",
+      "id": "ts_scene_pool:ar:twin-full:0000948",
+      "duration": 3.52
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_scene_pool",
+      "split": "ar",
+      "id": "ts_scene_pool:ar:full:0014759",
+      "duration": 6.03
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_nonspeech_pool",
+      "split": "all",
+      "id": "ts_nonspeech_pool:babble_noise_train-ar:003735",
+      "duration": 0.3
+    },
+    {
+      "selection": "train",
+      "dataset_id": "ts_nonspeech_pool",
+      "split": "all",
+      "id": "ts_nonspeech_pool:babble_noise_train-ar:010037",
+      "duration": 25.994
+    },
+    {
+      "selection": "train",
+      "dataset_id": "asr_babble_speech_pool",
+      "split": "ar",
+      "id": "asr_babble_speech_pool:ar:005786",
+      "duration": 18.446
+    },
+    {
+      "selection": "train",
+      "dataset_id": "asr_babble_speech_pool",
+      "split": "ar",
+      "id": "asr_babble_speech_pool:ar:008942",
+      "duration": 2.419
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "emilia2_dialog",
+      "split": "eval_2spk",
+      "id": "eval_2spk:8c9d15a96c53d1f3_D0005-0079030-0082390|8c9d15a96c53d1f3_D0005#S1",
+      "duration": 2.3899999999999997
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "emilia2_dialog",
+      "split": "eval_2spk",
+      "id": "eval_2spk:0fb8f27234b99890_D0008-0815760-0845560|0fb8f27234b99890_D0008#S2",
+      "duration": 58.78
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "emilia2_dialog",
+      "split": "eval_3spk",
+      "id": "eval_3spk:dfd1bb349162cc8b_D0001-1767860-1797320|dfd1bb349162cc8b_D0001#S2",
+      "duration": 58.28
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "emilia2_dialog",
+      "split": "eval_3spk",
+      "id": "eval_3spk:4a9932da266592ce_D0007-0438250-0442080|4a9932da266592ce_D0007#S3",
+      "duration": 4.85
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "emilia2_dialog",
+      "split": "eval_neg",
+      "id": "eval_neg:neg|9d492f138951bf13_D0002-0126510-0155940|dd51908b9e541d40_D0001-93..dd51908b9e541d40_D0001-94",
+      "duration": 59.33
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "emilia2_dialog",
+      "split": "eval_neg",
+      "id": "eval_neg:neg|51ebfb16990df33e_D0001-0866700-0875640|51ebfb16990df33e_D0001-70",
+      "duration": 2.25
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "emilia2_mix",
+      "split": "eval_2spk",
+      "id": "eval_2spk:3d089097a22e85f2_L0008#4|3d089097a22e85f2",
+      "duration": 59.849999999999994
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "emilia2_mix",
+      "split": "eval_2spk",
+      "id": "eval_2spk:60c38af8fa634479_L0000#3|60c38af8fa634479",
+      "duration": 3.9699999999999998
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "emilia2_mix",
+      "split": "eval_3spk",
+      "id": "eval_3spk:4c69ce5cf1045970_L0000#2|4c69ce5cf1045970",
+      "duration": 7.02
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "emilia2_mix",
+      "split": "eval_3spk",
+      "id": "eval_3spk:a356aeba10815851_L0000#16|a356aeba10815851",
+      "duration": 59.95
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "emilia2_mix",
+      "split": "eval_neg",
+      "id": "eval_neg:neg|fdb1429ddc212101_L0000_p0#33|4ccf700d24604d4f_L0015-1",
+      "duration": 4.78
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "emilia2_mix",
+      "split": "eval_neg",
+      "id": "eval_neg:neg|5f4c36eee6db402a_L0000#30|eda82faa13af83ce_L0010-2..eda82faa13af83ce_L0010-7",
+      "duration": 59.93
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "alimeeting_sdm",
+      "split": "eval_2spk",
+      "id": "eval_2spk:R8007_M8010-0324590-0328010|8054",
+      "duration": 5.27
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "alimeeting_sdm",
+      "split": "eval_2spk",
+      "id": "eval_2spk:R8009_M8020-0144600-0174470|8026",
+      "duration": 35.1
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "alimeeting_sdm",
+      "split": "eval_3spk",
+      "id": "eval_3spk:R8008_M8013-2205630-2235490|8048",
+      "duration": 42.91
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "alimeeting_sdm",
+      "split": "eval_3spk",
+      "id": "eval_3spk:R8007_M8010-1798760-1800490|8054",
+      "duration": 3.58
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "alimeeting_sdm",
+      "split": "eval_neg",
+      "id": "eval_neg:neg|R8007_M8011-1538260-1539460|R8007_M8011-8067-86",
+      "duration": 3.11
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "alimeeting_sdm",
+      "split": "eval_neg",
+      "id": "eval_neg:neg|R8003_M8001-1766770-1796740|R8003_M8001-8002-24",
+      "duration": 42.44
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "ami_sdm",
+      "split": "eval_2spk",
+      "id": "eval_2spk:ES2014d-1324920-1327520|MEE056",
+      "duration": 4.470000000000001
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "ami_sdm",
+      "split": "eval_2spk",
+      "id": "eval_2spk:ES2014a-0242210-0268040|MEE053",
+      "duration": 39.3
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "ami_sdm",
+      "split": "eval_3spk",
+      "id": "eval_3spk:TS3007c-2226210-2254560|MTD025PM",
+      "duration": 40.04
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "ami_sdm",
+      "split": "eval_3spk",
+      "id": "eval_3spk:ES2014d-1684450-1689070|MEE054",
+      "duration": 5.67
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "ami_sdm",
+      "split": "eval_neg",
+      "id": "eval_neg:neg|TS3007b-1400420-1429760|TS3007b-580",
+      "duration": 40.08
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "ami_sdm",
+      "split": "eval_neg",
+      "id": "eval_neg:neg|TS3007d-0785550-0787660|TS3007d-64",
+      "duration": 3.5
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "magicdata_ramc",
+      "split": "eval_2spk",
+      "id": "eval_2spk:magicdata_ramc_CTS-CN-F2F-2019-11-15-1475-0299179-0301545|G00000295",
+      "duration": 3.5
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "magicdata_ramc",
+      "split": "eval_2spk",
+      "id": "eval_2spk:magicdata_ramc_CTS-CN-F2F-2019-11-15-1458-0372432-0402305|G00000702",
+      "duration": 37.82
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "magicdata_ramc",
+      "split": "eval_neg",
+      "id": "eval_neg:neg|magicdata_ramc_CTS-CN-F2F-2019-11-15-1477-0604000-0607217|magicdata_ramc_CTS-CN-F2F-2019-11-15-1473_000585",
+      "duration": 4.9
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "magicdata_ramc",
+      "split": "eval_neg",
+      "id": "eval_neg:neg|magicdata_ramc_CTS-CN-F2F-2019-11-15-1469-0186792-0216648|magicdata_ramc_CTS-CN-F2F-2019-11-15-1470_000522",
+      "duration": 39.46
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "chime6",
+      "split": "eval_2spk",
+      "id": "eval_2spk:S02-2200870-2227900|P08",
+      "duration": 28.73
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "chime6",
+      "split": "eval_2spk",
+      "id": "eval_2spk:S09-3454500-3456760|P28",
+      "duration": 3.28
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "chime6",
+      "split": "eval_3spk",
+      "id": "eval_3spk:S09-3439620-3441620|P26",
+      "duration": 3.04
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "chime6",
+      "split": "eval_3spk",
+      "id": "eval_3spk:S09-3711380-3735940|P26",
+      "duration": 39.22
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "chime6",
+      "split": "eval_neg",
+      "id": "eval_neg:neg|S02-0507060-0535650|S02-P06-03808",
+      "duration": 34.73
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "chime6",
+      "split": "eval_neg",
+      "id": "eval_neg:neg|S09-2724970-2726750|S09-P28-00337",
+      "duration": 4.56
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "alimeeting_sdm",
+      "split": "eval",
+      "id": "eval:R8007_M8010-8056-237",
+      "duration": 0.5
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "alimeeting_sdm",
+      "split": "eval",
+      "id": "eval:R8007_M8011-8068-48",
+      "duration": 14.73
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "ami_sdm",
+      "split": "eval",
+      "id": "eval:TS3007b-48",
+      "duration": 0.5
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "ami_sdm",
+      "split": "eval",
+      "id": "eval:TS3007d-383",
+      "duration": 18.21
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "magicdata_ramc",
+      "split": "eval",
+      "id": "eval:magicdata_ramc_CTS-CN-F2F-2019-11-15-1426_000167",
+      "duration": 9.56
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "magicdata_ramc",
+      "split": "eval",
+      "id": "eval:magicdata_ramc_CTS-CN-F2F-2019-11-15-1448_000338",
+      "duration": 0.504
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "police_asr_unified",
+      "split": "dev",
+      "id": "police_asr_unified@v1-20261009:dev:audio-504df69efab3d989",
+      "duration": 32.56
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "police_asr_unified",
+      "split": "dev",
+      "id": "police_asr_unified@v1-20261009:dev:audio-8a6b9a77dc454824",
+      "duration": 0.96
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "gigaspeech",
+      "split": "dev",
+      "id": "gigaspeech@legacy-20260804:dev:YOU1000000029_S0000118",
+      "duration": 0.14
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "gigaspeech",
+      "split": "dev",
+      "id": "gigaspeech@legacy-20260804:dev:YOU1000000040_S0000073",
+      "duration": 24.624
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "common_voice_en",
+      "split": "dev",
+      "id": "common_voice_en@legacy-20260804:dev:common_voice_en_680644",
+      "duration": 17.956125
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "common_voice_en",
+      "split": "dev",
+      "id": "common_voice_en@legacy-20260804:dev:common_voice_en_637981",
+      "duration": 1.532125
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "common_voice_zh",
+      "split": "dev",
+      "id": "common_voice_zh@legacy-20260804:dev:common_voice_zh-CN_22192758",
+      "duration": 10.493625
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "common_voice_zh",
+      "split": "dev",
+      "id": "common_voice_zh@legacy-20260804:dev:common_voice_zh-CN_32955719",
+      "duration": 1.6275
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "kespeech",
+      "split": "dev",
+      "id": "kespeech@legacy-20260804:dev:1016691_3f253878",
+      "duration": 2.458625
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "kespeech",
+      "split": "dev",
+      "id": "kespeech@legacy-20260804:dev:1012076_p2_31091bfd",
+      "duration": 10.047625
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "librispeech",
+      "split": "dev",
+      "id": "librispeech@legacy-20260804:dev:1701-141759-0020",
+      "duration": 1.395
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "librispeech",
+      "split": "dev",
+      "id": "librispeech@legacy-20260804:dev:4570-24733-0001",
+      "duration": 32.3100625
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "fleurs_zh",
+      "split": "dev",
+      "id": "fleurs_zh@legacy-20260804:dev:fleurs_zh_1538_dup1",
+      "duration": 27.62
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "fleurs_zh",
+      "split": "dev",
+      "id": "fleurs_zh@legacy-20260804:dev:fleurs_zh_1607_dup2",
+      "duration": 5.1
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "fleurs_en",
+      "split": "validation",
+      "id": "fleurs_en@legacy:validation:fleurs_en_1527",
+      "duration": 23.66
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "fleurs_en",
+      "split": "validation",
+      "id": "fleurs_en@legacy:validation:fleurs_en_1622",
+      "duration": 3.6
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "fleurs_es",
+      "split": "validation",
+      "id": "fleurs_es@legacy:validation:fleurs_es_1604_dup1",
+      "duration": 30.6
+    },
+    {
+      "selection": "validation",
+      "dataset_id": "fleurs_es",
+      "split": "validation",
+      "id": "fleurs_es@legacy:validation:fleurs_es_1515_dup2",
+      "duration": 5.28
+    }
+  ],
+  "levels": {
+    "samples": 1000,
+    "frame_seconds": 0.025,
+    "frame_percentile": 95,
+    "by_task": {
+      "asr": {
+        "text": {
+          "rms_dbfs": {
+            "n": 249,
+            "p10": -49.9,
+            "p25": -42.7,
+            "p50": -36.0,
+            "p75": -26.2,
+            "p90": -21.8
+          },
+          "loud_dbfs": {
+            "n": 249,
+            "p10": -44.3,
+            "p25": -37.3,
+            "p50": -29.7,
+            "p75": -20.6,
+            "p90": -16.2
+          }
+        },
+        "empty": {
+          "rms_dbfs": {
+            "n": 33,
+            "p10": -52.0,
+            "p25": -44.6,
+            "p50": -37.4,
+            "p75": -28.6,
+            "p90": -24.0
+          },
+          "loud_dbfs": {
+            "n": 33,
+            "p10": -49.0,
+            "p25": -41.0,
+            "p50": -34.3,
+            "p75": -25.9,
+            "p90": -20.7
+          }
+        },
+        "empty_below_text_p10": 0.182
+      },
+      "asr_hotwords": {
+        "text": {
+          "rms_dbfs": {
+            "n": 138,
+            "p10": -47.9,
+            "p25": -43.4,
+            "p50": -32.7,
+            "p75": -26.1,
+            "p90": -21.1
+          },
+          "loud_dbfs": {
+            "n": 138,
+            "p10": -41.3,
+            "p25": -37.2,
+            "p50": -26.5,
+            "p75": -19.4,
+            "p90": -14.8
+          }
+        },
+        "empty": {
+          "rms_dbfs": {
+            "n": 0
+          },
+          "loud_dbfs": {
+            "n": 0
+          }
+        }
+      },
+      "ts_asr": {
+        "text": {
+          "rms_dbfs": {
+            "n": 424,
+            "p10": -47.5,
+            "p25": -42.6,
+            "p50": -33.5,
+            "p75": -25.3,
+            "p90": -20.4
+          },
+          "loud_dbfs": {
+            "n": 424,
+            "p10": -41.6,
+            "p25": -36.6,
+            "p50": -27.7,
+            "p75": -19.5,
+            "p90": -14.4
+          }
+        },
+        "empty": {
+          "rms_dbfs": {
+            "n": 157,
+            "p10": -46.2,
+            "p25": -41.3,
+            "p50": -32.7,
+            "p75": -23.7,
+            "p90": -19.7
+          },
+          "loud_dbfs": {
+            "n": 157,
+            "p10": -40.4,
+            "p25": -35.3,
+            "p50": -27.0,
+            "p75": -17.5,
+            "p90": -14.1
+          }
+        },
+        "empty_below_text_p10": 0.07
+      }
+    },
+    "by_source": [
+      {
+        "dataset_id": "aishellmix",
+        "version": "pack3-current-audio-record-20260910-punc-20261102-final-v4-20261127",
+        "split": "train_1spk",
+        "samples": 38,
+        "text_loud_p50": -20.3,
+        "empty_loud_p50": -37.9
+      },
+      {
+        "dataset_id": "librimix",
+        "version": "960-current-audio-record-20260910-punc-20261102-final-v1-20261120",
+        "split": "train_1spk",
+        "samples": 18,
+        "text_loud_p50": -28.7
+      },
+      {
+        "dataset_id": "ts_scene_pool",
+        "version": "hard-20261016-punchw-20261102-final-v4-20261127",
+        "split": "zh",
+        "samples": 5,
+        "text_loud_p50": -37.5,
+        "empty_loud_p50": -16.7
+      },
+      {
+        "dataset_id": "ts_scene_pool",
+        "version": "hard-20261016-punchw2-20261102-final-v1-20261120",
+        "split": "en",
+        "samples": 2,
+        "empty_loud_p50": -31.4
+      },
+      {
+        "dataset_id": "emilia2_mix",
+        "version": "mix-20261013-utts-final-v4-20261127",
+        "split": "train_2spk",
+        "samples": 8,
+        "text_loud_p50": -37.3
+      },
+      {
+        "dataset_id": "emilia2_mix",
+        "version": "mix-20261013-utts-final-v4-20261127",
+        "split": "train_3spk",
+        "samples": 8,
+        "text_loud_p50": -28.7
+      },
+      {
+        "dataset_id": "emilia2_dialog",
+        "version": "dialog-turn-taking-20261013-enroll-final-v4-20261127",
+        "split": "train_2spk",
+        "samples": 22,
+        "text_loud_p50": -25.7
+      },
+      {
+        "dataset_id": "emilia2_dialog",
+        "version": "dialog-turn-taking-20261013-enroll-final-v4-20261127",
+        "split": "train_3spk",
+        "samples": 8,
+        "text_loud_p50": -29.5
+      },
+      {
+        "dataset_id": "emilia2_dialog",
+        "version": "dialog-turn-taking-20261013-enroll-final-v4-20261127",
+        "split": "train_neg",
+        "samples": 4,
+        "empty_loud_p50": -26.4
+      },
+      {
+        "dataset_id": "aishellmix",
+        "version": "pack3-current-audio-record-20260910-punc-20261102-final-v4-20261127",
+        "split": "train_2spk",
+        "samples": 4,
+        "text_loud_p50": -24.7
+      },
+      {
+        "dataset_id": "aishellmix",
+        "version": "pack3-current-audio-record-20260910-punc-20261102-final-v4-20261127",
+        "split": "train_3spk",
+        "samples": 6,
+        "text_loud_p50": -35.8
+      },
+      {
+        "dataset_id": "librimix",
+        "version": "960-current-audio-record-20260910-punc-20261102-final-v1-20261120",
+        "split": "train_2spk",
+        "samples": 4,
+        "text_loud_p50": -30.4
+      },
+      {
+        "dataset_id": "librimix",
+        "version": "960-current-audio-record-20260910-punc-20261102-final-v1-20261120",
+        "split": "train_3spk",
+        "samples": 5,
+        "text_loud_p50": -32.3
+      },
+      {
+        "dataset_id": "aishellmix",
+        "version": "pack3-current-audio-record-20260910-punc-20261102-final-v4-20261127",
+        "split": "train_neg",
+        "samples": 1,
+        "empty_loud_p50": -46.2
+      },
+      {
+        "dataset_id": "librimix",
+        "version": "960-current-audio-record-20260910-punc-20261102-final-v1-20261120",
+        "split": "train_neg",
+        "samples": 1,
+        "empty_loud_p50": -27.6
+      },
+      {
+        "dataset_id": "alimeeting_sdm",
+        "version": "turn-taking-20261014-utts-punc-20261102-final-v4-20261127",
+        "split": "train_2spk",
+        "samples": 2,
+        "text_loud_p50": -37.6
+      },
+      {
+        "dataset_id": "alimeeting_sdm",
+        "version": "turn-taking-20261014-utts-punc-20261102-final-v4-20261127",
+        "split": "train_3spk",
+        "samples": 9,
+        "text_loud_p50": -42.5
+      },
+      {
+        "dataset_id": "aishell4",
+        "version": "turn-taking-20261014-utts-punc-20261102-final-v4-20261127",
+        "split": "train_2spk",
+        "samples": 2,
+        "text_loud_p50": -22.5
+      },
+      {
+        "dataset_id": "aishell4",
+        "version": "turn-taking-20261014-utts-punc-20261102-final-v4-20261127",
+        "split": "train_3spk",
+        "samples": 4,
+        "text_loud_p50": -34.4
+      },
+      {
+        "dataset_id": "ami_sdm",
+        "version": "turn-taking-20261014-utts-punc-20261102-final-v1-20261120",
+        "split": "train_2spk",
+        "samples": 1,
+        "text_loud_p50": -35.4
+      },
+      {
+        "dataset_id": "ami_sdm",
+        "version": "turn-taking-20261014-utts-punc-20261102-final-v1-20261120",
+        "split": "train_3spk",
+        "samples": 4,
+        "text_loud_p50": -28.1
+      },
+      {
+        "dataset_id": "magicdata_ramc",
+        "version": "turn-taking-20261014-utts-punc-20261102-final-v4-20261127",
+        "split": "train_2spk",
+        "samples": 5,
+        "text_loud_p50": -29.8
+      },
+      {
+        "dataset_id": "chime6",
+        "version": "turn-taking-20261014-final-v1-20261120",
+        "split": "train_2spk",
+        "samples": 0
+      },
+      {
+        "dataset_id": "chime6",
+        "version": "turn-taking-20261014-final-v1-20261120",
+        "split": "train_3spk",
+        "samples": 4,
+        "text_loud_p50": -35.0
+      },
+      {
+        "dataset_id": "alimeeting_sdm",
+        "version": "turn-taking-20261014-utts-punc-20261102-final-v4-20261127",
+        "split": "train_neg",
+        "samples": 1,
+        "empty_loud_p50": -39.6
+      },
+      {
+        "dataset_id": "aishell4",
+        "version": "turn-taking-20261014-utts-punc-20261102-final-v4-20261127",
+        "split": "train_neg",
+        "samples": 0
+      },
+      {
+        "dataset_id": "ami_sdm",
+        "version": "turn-taking-20261014-utts-punc-20261102-final-v1-20261120",
+        "split": "train_neg",
+        "samples": 0
+      },
+      {
+        "dataset_id": "magicdata_ramc",
+        "version": "turn-taking-20261014-utts-punc-20261102-final-v4-20261127",
+        "split": "train_neg",
+        "samples": 0
+      },
+      {
+        "dataset_id": "chime6",
+        "version": "turn-taking-20261014-final-v1-20261120",
+        "split": "train_neg",
+        "samples": 0
+      },
+      {
+        "dataset_id": "gigaspeech",
+        "version": "train-punc-v1-20261102-final-v1-20261120",
+        "split": "train",
+        "samples": 9,
+        "text_loud_p50": -34.7
+      },
+      {
+        "dataset_id": "wenetspeech_clean",
+        "version": "train-punc-v1-20261102-final-v6-20261201",
+        "split": "train",
+        "samples": 31,
+        "text_loud_p50": -29.2
+      },
+      {
+        "dataset_id": "emilia2_short",
+        "version": "short-lance-20261023-final-v4-20261127",
+        "split": "train_zh",
+        "samples": 22,
+        "text_loud_p50": -34.4
+      },
+      {
+        "dataset_id": "emilia2_short",
+        "version": "short-lance-20261023-final-v4-20261127",
+        "split": "train_en",
+        "samples": 9,
+        "text_loud_p50": -29.7
+      },
+      {
+        "dataset_id": "common_voice_en",
+        "version": "train-punc-v1-20261102-final-v1-20261120",
+        "split": "train",
+        "samples": 7,
+        "text_loud_p50": -30.7
+      },
+      {
+        "dataset_id": "kespeech",
+        "version": "train-punc-v1-20261102-final-v4-20261127",
+        "split": "train",
+        "samples": 9,
+        "text_loud_p50": -31.5
+      },
+      {
+        "dataset_id": "police_asr_unified",
+        "version": "train-punc-v1-20261102-final-v4-20261127",
+        "split": "train",
+        "samples": 22,
+        "text_loud_p50": -31.0
+      },
+      {
+        "dataset_id": "police_terms_single_train",
+        "version": "train-punc-v1-20261102-final-v4-20261127",
+        "split": "train",
+        "samples": 4,
+        "text_loud_p50": -28.0
+      },
+      {
+        "dataset_id": "police_terms_single_train",
+        "version": "hotwords-confusable-v1-20261102-final-v4-20261127",
+        "split": "train",
+        "samples": 4,
+        "text_loud_p50": -22.9
+      },
+      {
+        "dataset_id": "vitw",
+        "version": "2m-20261013-final-v4-20261127",
+        "split": "train",
+        "samples": 9,
+        "text_loud_p50": -22.3
+      },
+      {
+        "dataset_id": "aishell2",
+        "version": "train-punc-v1-20261102-final-v4-20261127",
+        "split": "train",
+        "samples": 9,
+        "text_loud_p50": -22.6
+      },
+      {
+        "dataset_id": "librispeech",
+        "version": "train-punc-v1-20261102-final-v1-20261120",
+        "split": "train",
+        "samples": 7,
+        "text_loud_p50": -26.4
+      },
+      {
+        "dataset_id": "alimeeting_sdm",
+        "version": "asr-20261014-punc-20261102-final-v4-20261127",
+        "split": "train",
+        "samples": 8,
+        "text_loud_p50": -35.6
+      },
+      {
+        "dataset_id": "aishell4",
+        "version": "asr-20261014-punc-20261102-final-v4-20261127",
+        "split": "train",
+        "samples": 5,
+        "text_loud_p50": -32.0
+      },
+      {
+        "dataset_id": "threed_speaker_zh_far_asr",
+        "version": "train-punc-v1-20261102-final-v4-20261127",
+        "split": "train",
+        "samples": 5,
+        "text_loud_p50": -37.3
+      },
+      {
+        "dataset_id": "ami_sdm",
+        "version": "asr-20261014-punc-20261102-final-v1-20261120",
+        "split": "train",
+        "samples": 2,
+        "text_loud_p50": -39.6
+      },
+      {
+        "dataset_id": "magicdata_ramc",
+        "version": "train-punc-v1-20261102-final-v4-20261127",
+        "split": "train",
+        "samples": 3,
+        "text_loud_p50": -25.4
+      },
+      {
+        "dataset_id": "magicdata_ramc",
+        "version": "allspk-asr-v1-20261103-final-v4-20261127",
+        "split": "train",
+        "samples": 6,
+        "text_loud_p50": -38.7
+      },
+      {
+        "dataset_id": "aishell4",
+        "version": "allspk-asr-v1-20261103-final-v4-20261127",
+        "split": "train",
+        "samples": 2,
+        "text_loud_p50": -38.3
+      },
+      {
+        "dataset_id": "alimeeting_sdm",
+        "version": "allspk-asr-v1-20261103-final-v4-20261127",
+        "split": "train",
+        "samples": 1,
+        "text_loud_p50": -44.5
+      },
+      {
+        "dataset_id": "magicdata_ramc",
+        "version": "allspk-ts-v1-20261104-final-v4-20261127",
+        "split": "train",
+        "samples": 6,
+        "text_loud_p50": -31.4
+      },
+      {
+        "dataset_id": "magicdata_ramc",
+        "version": "allspk-ts-v1-20261104-final-v4-20261127",
+        "split": "train_neg",
+        "samples": 1,
+        "empty_loud_p50": -24.7
+      },
+      {
+        "dataset_id": "aishell4",
+        "version": "allspk-ts-v1-20261104-final-v4-20261127",
+        "split": "train",
+        "samples": 2,
+        "text_loud_p50": -32.2
+      },
+      {
+        "dataset_id": "aishell4",
+        "version": "allspk-ts-v1-20261104-final-v4-20261127",
+        "split": "train_neg",
+        "samples": 2,
+        "empty_loud_p50": -37.0
+      },
+      {
+        "dataset_id": "alimeeting_sdm",
+        "version": "allspk-ts-v1-20261104-final-v4-20261127",
+        "split": "train",
+        "samples": 1,
+        "text_loud_p50": -37.7
+      },
+      {
+        "dataset_id": "alimeeting_sdm",
+        "version": "allspk-ts-v1-20261104-final-v4-20261127",
+        "split": "train_neg",
+        "samples": 0
+      },
+      {
+        "dataset_id": "common_voice_zh",
+        "version": "train-punc-v1-20261102-final-v4-20261127",
+        "split": "train",
+        "samples": 2,
+        "text_loud_p50": -30.4
+      },
+      {
+        "dataset_id": "fleurs_zh",
+        "version": "legacy-20260804-final-v4-20261127",
+        "split": "train",
+        "samples": 1,
+        "text_loud_p50": -34.5
+      },
+      {
+        "dataset_id": "fleurs_en",
+        "version": "legacy-final-v1-20261120",
+        "split": "train",
+        "samples": 1,
+        "text_loud_p50": -37.3
+      },
+      {
+        "dataset_id": "ts_nonspeech_pool",
+        "version": "v1-20261016-final-v1-20261120",
+        "split": "all",
+        "samples": 7,
+        "empty_loud_p50": -25.9
+      },
+      {
+        "dataset_id": "ts_nonspeech_pool",
+        "version": "babble-20261024-final-v1-20261120",
+        "split": "all",
+        "samples": 7,
+        "empty_loud_p50": -38.5
+      },
+      {
+        "dataset_id": "asr_babble_speech_pool",
+        "version": "v1-20261024-punc-20261102-final-v4-20261127",
+        "split": "zh",
+        "samples": 4,
+        "text_loud_p50": -31.4
+      },
+      {
+        "dataset_id": "asr_babble_speech_pool",
+        "version": "v1-20261024-punc-20261102-final-v4-20261127",
+        "split": "en",
+        "samples": 4,
+        "text_loud_p50": -18.9
+      },
+      {
+        "dataset_id": "asr_distant_talk_pool",
+        "version": "v1-20261102-punc-20261102-final-v4-20261127",
+        "split": "empty_zh",
+        "samples": 7,
+        "empty_loud_p50": -35.8
+      },
+      {
+        "dataset_id": "asr_distant_talk_pool",
+        "version": "v1-20261102-punc-20261102-final-v4-20261127",
+        "split": "empty_en",
+        "samples": 4,
+        "empty_loud_p50": -28.7
+      },
+      {
+        "dataset_id": "asr_distant_talk_pool",
+        "version": "v1-20261102-punc-20261102-final-v4-20261127",
+        "split": "text_zh",
+        "samples": 4,
+        "text_loud_p50": -43.6
+      },
+      {
+        "dataset_id": "asr_distant_talk_pool",
+        "version": "v1-20261102-final-v4-20261127",
+        "split": "text_en",
+        "samples": 0
+      },
+      {
+        "dataset_id": "hw_sft",
+        "version": "hw-20261014-final-v4-20261127",
+        "split": "train_hotwords",
+        "samples": 70,
+        "text_loud_p50": -26.1
+      },
+      {
+        "dataset_id": "hard_hw_sft",
+        "version": "hard-20261014-final-v4-20261127",
+        "split": "train",
+        "samples": 9,
+        "text_loud_p50": -29.5
+      },
+      {
+        "dataset_id": "ts_scene_pool",
+        "version": "multi-20261017-punchw-20261102-final-v4-20261127",
+        "split": "zh",
+        "samples": 32,
+        "text_loud_p50": -28.4,
+        "empty_loud_p50": -16.2
+      },
+      {
+        "dataset_id": "ts_scene_pool",
+        "version": "multi-20261017-punchw2-20261102-final-v1-20261120",
+        "split": "en",
+        "samples": 10,
+        "text_loud_p50": -22.9,
+        "empty_loud_p50": -24.2
+      },
+      {
+        "dataset_id": "aishellmix",
+        "version": "pack3-current-audio-record-20260910-punc-20261102-final-v4-20261127",
+        "split": "train_1spk",
+        "samples": 8,
+        "text_loud_p50": -23.7
+      },
+      {
+        "dataset_id": "aishellmix",
+        "version": "pack3-current-audio-record-20260910-punc-20261102-final-v4-20261127",
+        "split": "train_1spk",
+        "samples": 6,
+        "empty_loud_p50": -29.9
+      },
+      {
+        "dataset_id": "librimix",
+        "version": "960-current-audio-record-20260910-punc-20261102-final-v1-20261120",
+        "split": "train_1spk",
+        "samples": 4,
+        "text_loud_p50": -31.9
+      },
+      {
+        "dataset_id": "librimix",
+        "version": "960-current-audio-record-20260910-punc-20261102-final-v1-20261120",
+        "split": "train_1spk",
+        "samples": 3,
+        "empty_loud_p50": -23.1
+      },
+      {
+        "dataset_id": "ts_real_train",
+        "version": "v1-20261017-utts-punc-20261102-final-v4-20261127",
+        "split": "alimeeting",
+        "samples": 7,
+        "text_loud_p50": -29.6,
+        "empty_loud_p50": -27.6
+      },
+      {
+        "dataset_id": "ts_real_train",
+        "version": "v2-20261018-utts-punc-20261102-final-v4-20261127",
+        "split": "alimeeting",
+        "samples": 9,
+        "text_loud_p50": -26.8,
+        "empty_loud_p50": -23.7
+      },
+      {
+        "dataset_id": "ts_real_train",
+        "version": "v1-20261017-utts-punc-20261102-final-v4-20261127",
+        "split": "aishell4",
+        "samples": 8,
+        "text_loud_p50": -24.0,
+        "empty_loud_p50": -31.2
+      },
+      {
+        "dataset_id": "ts_real_train",
+        "version": "v2-20261018-utts-punc-20261102-final-v4-20261127",
+        "split": "aishell4",
+        "samples": 9,
+        "text_loud_p50": -30.7,
+        "empty_loud_p50": -37.0
+      },
+      {
+        "dataset_id": "ts_real_train",
+        "version": "v1-20261017-utts-punc-20261102-final-v4-20261127",
+        "split": "ramc",
+        "samples": 8,
+        "text_loud_p50": -26.0,
+        "empty_loud_p50": -34.1
+      },
+      {
+        "dataset_id": "ts_real_train",
+        "version": "v3-20261020-utts-punc-20261102-final-v4-20261127",
+        "split": "emilia2_1spk",
+        "samples": 9,
+        "text_loud_p50": -26.3,
+        "empty_loud_p50": -30.8
+      },
+      {
+        "dataset_id": "ts_real_train",
+        "version": "v3-20261020-utts-punc-20261102-final-v4-20261127",
+        "split": "alimeeting_en_mn",
+        "samples": 7,
+        "text_loud_p50": -19.4,
+        "empty_loud_p50": -33.2
+      },
+      {
+        "dataset_id": "ts_real_train",
+        "version": "v3-20261020-utts-punc-20261102-final-v4-20261127",
+        "split": "alimeeting_en_mf",
+        "samples": 5,
+        "text_loud_p50": -17.2,
+        "empty_loud_p50": -32.3
+      },
+      {
+        "dataset_id": "ts_real_train",
+        "version": "en-v1-20261101-utts-punc-20261102-final-v1-20261120",
+        "split": "ami",
+        "samples": 14,
+        "text_loud_p50": -29.3,
+        "empty_loud_p50": -23.9
+      },
+      {
+        "dataset_id": "ts_real_train",
+        "version": "en-v1-20261101-utts-final-v1-20261120",
+        "split": "icsi",
+        "samples": 2,
+        "text_loud_p50": -26.4,
+        "empty_loud_p50": -21.7
+      },
+      {
+        "dataset_id": "ts_real_train",
+        "version": "en-v1-20261101-utts-final-v1-20261120",
+        "split": "notsofar",
+        "samples": 2,
+        "text_loud_p50": -11.4,
+        "empty_loud_p50": -39.7
+      },
+      {
+        "dataset_id": "ts_real_train",
+        "version": "en-v1-20261101-utts-punc-20261102-final-v1-20261120",
+        "split": "dipco",
+        "samples": 0
+      },
+      {
+        "dataset_id": "ts_scene_pool",
+        "version": "alt-twins-20261024-punchw-20261102-final-v4-20261127",
+        "split": "zh",
+        "samples": 18,
+        "text_loud_p50": -30.2,
+        "empty_loud_p50": -33.0
+      },
+      {
+        "dataset_id": "ts_scene_pool",
+        "version": "alt-twins-20261024-punchw2-20261102-final-v1-20261120",
+        "split": "en",
+        "samples": 9,
+        "text_loud_p50": -27.8,
+        "empty_loud_p50": -13.2
+      },
+      {
+        "dataset_id": "ts_scene_pool",
+        "version": "solo-20261020-punchw-20261102-final-v4-20261127",
+        "split": "zh",
+        "samples": 12,
+        "text_loud_p50": -25.2,
+        "empty_loud_p50": -32.5
+      },
+      {
+        "dataset_id": "ts_scene_pool",
+        "version": "solo-20261020-punchw2-20261102-final-v1-20261120",
+        "split": "en",
+        "samples": 4,
+        "text_loud_p50": -13.6,
+        "empty_loud_p50": -36.2
+      },
+      {
+        "dataset_id": "ts_scene_pool",
+        "version": "handover-20261021-punchw-20261102-final-v4-20261127",
+        "split": "zh",
+        "samples": 7,
+        "text_loud_p50": -25.6,
+        "empty_loud_p50": -31.4
+      },
+      {
+        "dataset_id": "ts_scene_pool",
+        "version": "handover-20261021-punchw2-20261102-final-v1-20261120",
+        "split": "en",
+        "samples": 2,
+        "text_loud_p50": -32.1,
+        "empty_loud_p50": -43.1
+      },
+      {
+        "dataset_id": "ts_scene_pool",
+        "version": "xsession-near-20261023-punchw-20261102-final-v4-20261127",
+        "split": "zh",
+        "samples": 19,
+        "text_loud_p50": -30.9,
+        "empty_loud_p50": -16.8
+      },
+      {
+        "dataset_id": "ts_scene_pool",
+        "version": "xsession-alt-twins-20261024-punchw-20261102-final-v4-20261127",
+        "split": "zh",
+        "samples": 5,
+        "text_loud_p50": -29.9,
+        "empty_loud_p50": -30.0
+      },
+      {
+        "dataset_id": "ts_scene_pool",
+        "version": "xsession-hard-20261023-punchw-20261102-final-v4-20261127",
+        "split": "zh",
+        "samples": 1,
+        "empty_loud_p50": -16.0
+      },
+      {
+        "dataset_id": "ts_scene_pool",
+        "version": "xsession-handover-20261023-punchw-20261102-final-v4-20261127",
+        "split": "zh",
+        "samples": 2,
+        "text_loud_p50": -26.1
+      },
+      {
+        "dataset_id": "ts_scene_pool",
+        "version": "magicdata-near-20261023-punchw-20261102-final-v4-20261127",
+        "split": "zh",
+        "samples": 19,
+        "text_loud_p50": -22.2,
+        "empty_loud_p50": -23.1
+      },
+      {
+        "dataset_id": "ts_scene_pool",
+        "version": "magicdata-alt-twins-20261024-punchw-20261102-final-v4-20261127",
+        "split": "zh",
+        "samples": 5,
+        "text_loud_p50": -17.7,
+        "empty_loud_p50": -24.0
+      },
+      {
+        "dataset_id": "ts_scene_pool",
+        "version": "magicdata-hard-20261023-punchw-20261102-final-v4-20261127",
+        "split": "zh",
+        "samples": 1,
+        "text_loud_p50": -35.1
+      },
+      {
+        "dataset_id": "ts_scene_pool",
+        "version": "magicdata-handover-20261023-punchw-20261102-final-v4-20261127",
+        "split": "zh",
+        "samples": 2,
+        "text_loud_p50": -38.0
+      },
+      {
+        "dataset_id": "ts_scene_pool",
+        "version": "cvaccent-near-20261101-punchw2-20261102-final-v1-20261120",
+        "split": "en",
+        "samples": 16,
+        "text_loud_p50": -33.8,
+        "empty_loud_p50": -34.5
+      },
+      {
+        "dataset_id": "ts_scene_pool",
+        "version": "cvaccent-alt-twins-20261101-punchw2-20261102-final-v1-20261120",
+        "split": "en",
+        "samples": 4,
+        "text_loud_p50": -28.2,
+        "empty_loud_p50": -31.2
+      },
+      {
+        "dataset_id": "ts_scene_pool",
+        "version": "cvaccent-hard-20261101-punchw2-20261102-final-v1-20261120",
+        "split": "en",
+        "samples": 1,
+        "empty_loud_p50": -11.6
+      },
+      {
+        "dataset_id": "ts_scene_pool",
+        "version": "cvaccent-handover-20261101-punchw2-20261102-final-v1-20261120",
+        "split": "en",
+        "samples": 2,
+        "text_loud_p50": -17.1
+      },
+      {
+        "dataset_id": "ts_scene_pool",
+        "version": "cvaccent-solo-20261101-punchw2-20261102-final-v1-20261120",
+        "split": "en",
+        "samples": 5,
+        "text_loud_p50": -24.6,
+        "empty_loud_p50": -17.7
+      },
+      {
+        "dataset_id": "ts_scene_pool",
+        "version": "csd-near-20261101-punchw2-20261102-final-v1-20261120",
+        "split": "en",
+        "samples": 2,
+        "text_loud_p50": -33.8
+      },
+      {
+        "dataset_id": "ts_scene_pool",
+        "version": "csd-alt-twins-20261101-punchw2-20261102-final-v1-20261120",
+        "split": "en",
+        "samples": 0
+      },
+      {
+        "dataset_id": "ts_scene_pool",
+        "version": "csd-hard-20261101-punchw2-20261102-final-v1-20261120",
+        "split": "en",
+        "samples": 0
+      },
+      {
+        "dataset_id": "ts_scene_pool",
+        "version": "csd-handover-20261101-punchw2-20261102-final-v1-20261120",
+        "split": "en",
+        "samples": 0
+      },
+      {
+        "dataset_id": "ts_scene_pool",
+        "version": "csd-solo-20261101-punchw2-20261102-final-v1-20261120",
+        "split": "en",
+        "samples": 0
+      },
+      {
+        "dataset_id": "common_voice_es",
+        "version": "es-train-v1-20261108-final-v1-20261120",
+        "split": "train",
+        "samples": 9,
+        "text_loud_p50": -34.5
+      },
+      {
+        "dataset_id": "common_voice_es",
+        "version": "cv27-train-v1-20261111-final-v1-20261120",
+        "split": "train",
+        "samples": 5,
+        "text_loud_p50": -36.6
+      },
+      {
+        "dataset_id": "mls_es",
+        "version": "es-train-v1-20261108-final-v1-20261120",
+        "split": "train",
+        "samples": 9,
+        "text_loud_p50": -21.1
+      },
+      {
+        "dataset_id": "common_voice_es",
+        "version": "es-train-hwconf-v1-20261111-final-v1-20261120",
+        "split": "train",
+        "samples": 14,
+        "text_loud_p50": -25.8
+      },
+      {
+        "dataset_id": "mls_es",
+        "version": "es-train-hwconf-v1-20261111-final-v1-20261120",
+        "split": "train",
+        "samples": 14,
+        "text_loud_p50": -23.6
+      },
+      {
+        "dataset_id": "ts_scene_pool",
+        "version": "es-near-20261109-punchw-20261109-final-v1-20261120",
+        "split": "es",
+        "samples": 21,
+        "text_loud_p50": -24.8,
+        "empty_loud_p50": -32.2
+      },
+      {
+        "dataset_id": "ts_scene_pool",
+        "version": "es-alt-twins-20261109-punchw-20261109-final-v1-20261120",
+        "split": "es",
+        "samples": 6,
+        "text_loud_p50": -34.4,
+        "empty_loud_p50": -28.6
+      },
+      {
+        "dataset_id": "ts_scene_pool",
+        "version": "es-hard-20261109-punchw-20261109-final-v1-20261120",
+        "split": "es",
+        "samples": 2,
+        "text_loud_p50": -16.5
+      },
+      {
+        "dataset_id": "ts_scene_pool",
+        "version": "es-handover-20261109-punchw-20261109-final-v1-20261120",
+        "split": "es",
+        "samples": 2,
+        "text_loud_p50": -36.0
+      },
+      {
+        "dataset_id": "ts_scene_pool",
+        "version": "es-solo-20261109-punchw-20261109-final-v1-20261120",
+        "split": "es",
+        "samples": 6,
+        "text_loud_p50": -27.4,
+        "empty_loud_p50": -13.9
+      },
+      {
+        "dataset_id": "ts_scene_pool",
+        "version": "es-1spk-v2-20261110-final-v1-20261120",
+        "split": "es",
+        "samples": 18,
+        "text_loud_p50": -32.1,
+        "empty_loud_p50": -20.4
+      },
+      {
+        "dataset_id": "ts_scene_pool",
+        "version": "es-1spk-v2-20261110-final-v1-20261120",
+        "split": "es",
+        "samples": 4,
+        "text_loud_p50": -23.2
+      },
+      {
+        "dataset_id": "ts_scene_pool",
+        "version": "es-1spk-v2-20261110-final-v1-20261120",
+        "split": "es",
+        "samples": 3,
+        "empty_loud_p50": -25.1
+      },
+      {
+        "dataset_id": "ts_nonspeech_pool",
+        "version": "es-babble-20261110",
+        "split": "all",
+        "samples": 4,
+        "empty_loud_p50": -26.1
+      },
+      {
+        "dataset_id": "asr_babble_speech_pool",
+        "version": "es-v1-20261110-final-v1-20261120",
+        "split": "es",
+        "samples": 4,
+        "text_loud_p50": -29.0
+      },
+      {
+        "dataset_id": "talcs",
+        "version": "clean-dual-qwen-moss-v1-20261009",
+        "split": "train",
+        "samples": 9,
+        "text_loud_p50": -31.4
+      },
+      {
+        "dataset_id": "common_voice_ar",
+        "version": "ar-train-v1-20261128",
+        "split": "train",
+        "samples": 9,
+        "text_loud_p50": -19.9
+      },
+      {
+        "dataset_id": "mgb2",
+        "version": "ar-train-v1-20261128",
+        "split": "train",
+        "samples": 7,
+        "text_loud_p50": -30.1
+      },
+      {
+        "dataset_id": "masc",
+        "version": "ar-train-lid-20261130",
+        "split": "train",
+        "samples": 7,
+        "text_loud_p50": -19.5
+      },
+      {
+        "dataset_id": "common_voice_ar",
+        "version": "ar-train-v1-20261128",
+        "split": "train",
+        "samples": 11,
+        "text_loud_p50": -26.7
+      },
+      {
+        "dataset_id": "mgb2",
+        "version": "ar-train-v1-20261128",
+        "split": "train",
+        "samples": 8,
+        "text_loud_p50": -27.3
+      },
+      {
+        "dataset_id": "masc",
+        "version": "ar-train-lid-20261130",
+        "split": "train",
+        "samples": 8,
+        "text_loud_p50": -27.4
+      },
+      {
+        "dataset_id": "ts_scene_pool",
+        "version": "ar-1spk-v1-20261129",
+        "split": "ar",
+        "samples": 18,
+        "text_loud_p50": -27.4
+      },
+      {
+        "dataset_id": "ts_scene_pool",
+        "version": "ar-1spk-v1-20261129",
+        "split": "ar",
+        "samples": 4,
+        "text_loud_p50": -28.7
+      },
+      {
+        "dataset_id": "ts_scene_pool",
+        "version": "ar-1spk-v1-20261129",
+        "split": "ar",
+        "samples": 3,
+        "empty_loud_p50": -32.7
+      },
+      {
+        "dataset_id": "ts_scene_pool",
+        "version": "ar-alt-twins-20261129-punchw-20261129",
+        "split": "ar",
+        "samples": 6,
+        "text_loud_p50": -31.6,
+        "empty_loud_p50": -45.3
+      },
+      {
+        "dataset_id": "ts_scene_pool",
+        "version": "ar-handover-20261129-punchw-20261129",
+        "split": "ar",
+        "samples": 2,
+        "text_loud_p50": -17.0
+      },
+      {
+        "dataset_id": "ts_scene_pool",
+        "version": "ar-hard-20261129-punchw-20261129",
+        "split": "ar",
+        "samples": 2,
+        "empty_loud_p50": -31.0
+      },
+      {
+        "dataset_id": "ts_scene_pool",
+        "version": "ar-near-20261129-punchw-20261129",
+        "split": "ar",
+        "samples": 21,
+        "text_loud_p50": -26.9,
+        "empty_loud_p50": -16.6
+      },
+      {
+        "dataset_id": "ts_scene_pool",
+        "version": "ar-solo-20261129-punchw-20261129",
+        "split": "ar",
+        "samples": 6,
+        "text_loud_p50": -17.2,
+        "empty_loud_p50": -39.2
+      },
+      {
+        "dataset_id": "ts_nonspeech_pool",
+        "version": "ar-babble-20261129",
+        "split": "all",
+        "samples": 4,
+        "empty_loud_p50": -38.5
+      },
+      {
+        "dataset_id": "asr_babble_speech_pool",
+        "version": "ar-v1-20261129",
+        "split": "ar",
+        "samples": 4,
+        "text_loud_p50": -26.5
+      }
+    ]
+  },
+  "sampler_state": {
+    "signature": "67b57158ffd44fd1d0d93f34292eed08d5bb4d679956dec30fa598a25b7b31ef",
+    "epoch": 0,
+    "consumed": 0
+  },
+  "verified_reused_indexes": []
+}

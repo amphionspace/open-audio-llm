@@ -386,6 +386,43 @@ def test_plain_asr_nonspeech_source_trains_on_an_empty_transcript(catalog_config
                             "split": "dev", "nonspeech": {"level_dbfs": [-50, -50]}}]}, message_format="qwen3_asr")
 
 
+def test_hotword_negative_source_prompts_distractors_over_no_speech(catalog_config, tmp_path):
+    nonspeech = _add_nonspeech_source(catalog_config, tmp_path)
+    record = AudioRecord("hw-example", "asr_hotwords",
+                         (AudioSlot("primary", AudioRef("speech", "1", "train", "s0", duration=.25)),),
+                         "la obra de Ensor y Bruselas", language="es", hotwords=("Ensor", "Bruselas"))
+    write_records([record], tmp_path / "hw.jsonl.gz")
+    spec = DatasetSpec("hw", "1", ("es",), ("asr_hotwords",),
+                       (ArtifactRef("records", "audio-records", "data", "hw.jsonl.gz"),),
+                       {"train": Split({"records": ("records",)})})
+    with Path(catalog_config["catalog"]).open("a") as stream:
+        stream.write("\n" + json.dumps(spec.to_dict()))
+    hw = {"dataset_id": "hw", "version": "1", "split": "train", "task": "asr_hotwords"}
+    catalog_config.update(augmentation={}, hotwords={"hotword_prompt_prob": 1.0, "same_language_distractor_prob": 0.0})
+
+    catalog_config["train"] = [nonspeech, hw]
+    plain = CatalogSwiftDataset(catalog_config, message_format="qwen3_asr")[0]
+    assert plain["task"] == "asr" and plain["messages"][0]["content"] == ""
+
+    catalog_config["train"] = [{**nonspeech, "hotword_negative": True}, hw]
+    dataset = CatalogSwiftDataset(catalog_config, message_format="qwen3_asr")
+    prompts = set()
+    for epoch in range(8):
+        dataset.set_epoch(epoch)
+        sample = dataset[0]
+        assert sample["task"] == "asr_hotwords" and sample["solution"] == "language None<asr_text>"
+        prompts.add(sample["messages"][0]["content"])
+    # distractors only (the record has no words of its own); an empty draw leaves no prompt
+    assert prompts - {""} and all(p == "" or set(p.removeprefix("Hotwords: ").split(",")) <= {"Ensor", "Bruselas"}
+                                  for p in prompts)
+
+    with pytest.raises(ValueError, match="empty-transcript"):
+        CatalogSwiftDataset({**catalog_config, "train": [{**hw, "hotword_negative": True}]}, message_format="qwen3_asr")
+    with pytest.raises(ValueError, match="must be true"):
+        CatalogSwiftDataset({**catalog_config, "train": [{**nonspeech, "hotword_negative": 1}, hw]},
+                            message_format="qwen3_asr")
+
+
 @pytest.fixture
 def catalog_config(tmp_path):
     sr = 16000
@@ -2093,3 +2130,21 @@ def test_holdout_paths_resolve_against_the_data_config(catalog_config, tmp_path)
     path.write_text(yaml.safe_dump({**catalog_config, 'holdouts': {'catalogue': 'x'}}))
     with pytest.raises(ValueError, match='holdouts'):
         read_data_config(path)
+
+
+def test_clean_target_takes_the_gain_the_mixture_got():
+    import numpy as np
+
+    from open_audio_llm.data.catalog_dataset import CatalogSwiftDataset
+
+    record = SimpleNamespace(id="r")
+    rng = np.random.default_rng(0)
+    unleveled = rng.standard_normal(1600).astype(np.float32) * 0.1
+    clean = unleveled * 0.5
+    leveled = CatalogSwiftDataset._level_like_mixture(record, clean, unleveled, unleveled * 3.0)
+    np.testing.assert_allclose(leveled, clean * 3.0, rtol=1e-5)
+    # A peak past full scale is brought back like the mixture's.
+    loud = CatalogSwiftDataset._level_like_mixture(record, clean, unleveled, unleveled * 40.0)
+    assert np.max(np.abs(loud)) <= 1.0 + 1e-6
+    with pytest.raises(ValueError, match="does not match the mixture"):
+        CatalogSwiftDataset._level_like_mixture(record, clean[:-1], unleveled, unleveled)

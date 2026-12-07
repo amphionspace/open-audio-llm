@@ -1,0 +1,137 @@
+# asr-benchmark-data.yaml restricted to part 4 of 4 (make_pkg_gate_templates.py)
+task: asr
+groups:
+- name: 中文
+  section: 公开测试集
+  description: 常用普通话公开测试集
+  labels:
+  - aishell
+  - aishell2
+  - kespeech
+  aggregate: macro
+- name: 四川话
+  section: 方言
+  description: 四川话及西南官话口音
+  labels:
+  - wenetspeech_chuan_test_easy
+  - kespeech_southwestern
+  aggregate: macro
+- name: 术语与业务
+  section: 警务业务
+  description: 警务术语和业务用语
+  labels:
+  - police_terms_v5_test
+  - police_incremental_20260916
+  aggregate: macro
+- name: 口音合成
+  section: 警务业务
+  description: 带口音的普通话合成语音
+  labels:
+  - police_synthetic_zh_accent_test
+  - police_synthetic_zh_accent_test_qwen3_tts
+  - police_synthetic_zh_accent_test_cosyvoice3
+  aggregate: macro
+sampling_rate: 16000
+evaluation:
+- dataset_id: aishell
+  version: icefall-20260908
+  split: test
+  task: asr
+  label: aishell
+  tags:
+  - zh
+  display: AISHELL-1
+  description: 安静环境下的普通话朗读
+- dataset_id: aishell2
+  version: icefall-20260908
+  split: test
+  task: asr
+  label: aishell2
+  tags:
+  - zh
+  display: AISHELL-2
+  description: 手机录制的普通话朗读
+- dataset_id: kespeech
+  version: icefall-20260908
+  split: test
+  task: asr
+  label: kespeech
+  tags:
+  - zh
+  display: KeSpeech 方言口音
+  description: 带各地方言口音的普通话
+- dataset_id: wenetspeech_chuan
+  version: eval-20261012
+  split: test_easy
+  task: asr
+  label: wenetspeech_chuan_test_easy
+  tags:
+  - zh
+  display: WSC 四川话·朗读
+  description: WenetSpeech-Chuan 官方测试集 Easy：四川话有声书和朗读，人工校验文本
+- dataset_id: kespeech
+  version: eval-southwestern-20261012
+  split: test
+  task: asr
+  label: kespeech_southwestern
+  tags:
+  - zh
+  display: KeSpeech 西南官话
+  description: KeSpeech 测试集中川渝滇黔口音的朗读，参考文本为普通话用字
+- dataset_id: police_terms_v5_test
+  version: icefall-20260908
+  split: test
+  task: asr
+  label: police_terms_v5_test
+  tags:
+  - police
+  - synthetic
+  - zh
+  display: 警务术语 V5
+  description: 警务术语的合成语音
+- dataset_id: police_synthetic_zh_accent
+  version: legacy-rebalance-100k-20260916
+  split: test
+  task: asr
+  label: police_incremental_20260916
+  tags:
+  - police
+  - synthetic
+  - zh
+  display: 警务业务补量
+  description: 旧警务业务补量数据：术语、指令、数字号码和行业对话，10,000 条
+- dataset_id: police_synthetic_zh_accent
+  version: icefall-20260908
+  split: test
+  task: asr
+  label: police_synthetic_zh_accent_test
+  tags:
+  - police
+  - synthetic
+  - zh
+  display: 口音合成·总集
+  description: 带口音的普通话合成语音（两种合成引擎合计）
+- dataset_id: police_synthetic_zh_accent
+  version: icefall-20260908
+  split: test_qwen3_tts
+  task: asr
+  label: police_synthetic_zh_accent_test_qwen3_tts
+  tags:
+  - police
+  - synthetic
+  - zh
+  display: 口音合成·Qwen3-TTS
+  description: 由 Qwen3-TTS 合成的部分
+- dataset_id: police_synthetic_zh_accent
+  version: icefall-20260908
+  split: test_cosyvoice3
+  task: asr
+  label: police_synthetic_zh_accent_test_cosyvoice3
+  tags:
+  - police
+  - synthetic
+  - zh
+  display: 口音合成·CosyVoice3
+  description: 由 CosyVoice3 合成的部分
+catalog: /workspace/data/registry/catalog
+roots: /workspace/data/registry/roots.json

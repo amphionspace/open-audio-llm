@@ -1,0 +1,85 @@
+# asr-benchmark-data.yaml restricted to part 1 of 4 (make_pkg_gate_templates.py)
+task: asr
+groups:
+- name: 中文
+  section: 公开测试集
+  description: 常用普通话公开测试集
+  labels:
+  - thchs30
+  aggregate: macro
+- name: 英文
+  section: 公开测试集
+  description: 常用英文公开测试集
+  labels:
+  - librispeech_test_clean
+  - librispeech_test_other
+  - mls
+  - gigaspeech
+  aggregate: macro
+- name: 指令识别
+  section: 警务业务
+  description: 警言警语 V6 指令
+  labels:
+  - police_v6_8h
+  aggregate: macro
+sampling_rate: 16000
+evaluation:
+- dataset_id: thchs30
+  version: icefall-20260908
+  split: test
+  task: asr
+  label: thchs30
+  tags:
+  - zh
+  display: THCHS-30
+  description: 清华大学普通话朗读语料
+- dataset_id: librispeech
+  version: icefall-20260908
+  split: test_clean
+  task: asr
+  label: librispeech_test_clean
+  tags:
+  - en
+  display: LibriSpeech 清晰
+  description: 英文有声书，发音清晰部分
+- dataset_id: librispeech
+  version: icefall-20260908
+  split: test_other
+  task: asr
+  label: librispeech_test_other
+  tags:
+  - en
+  display: LibriSpeech 困难
+  description: 英文有声书，口音和音质较难部分
+- dataset_id: mls
+  version: icefall-20260908
+  split: test
+  task: asr
+  label: mls
+  tags:
+  - en
+  display: MLS 英文
+  description: 多语种有声书中的英文部分
+- dataset_id: gigaspeech
+  version: icefall-20260908
+  split: test
+  min_duration: 0.1
+  task: asr
+  label: gigaspeech
+  tags:
+  - en
+  display: GigaSpeech
+  description: 播客和视频中的英文
+- dataset_id: police_v6_8h
+  version: icefall-20260908
+  split: test
+  task: asr
+  label: police_v6_8h
+  tags:
+  - police
+  - synthetic
+  - zh
+  display: V6 指令改写·大集
+  description: 警言警语 V6 新增指令的合成新说法，28,648 条，未参与训练
+catalog: /workspace/data/registry/catalog
+roots: /workspace/data/registry/roots.json
