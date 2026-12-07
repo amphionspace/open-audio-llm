@@ -1,0 +1,1460 @@
+# tasks/37 arm n6k, CE stream of scripts/ctx_kl_train.py; written by scripts/make_t37_configs.py (see its docstring).
+# = configs/t35-ce-data-pt.yaml with asr_babble_speech_pool@ar 823 -> 4796 and zh / en / es single-speaker TS
+# present-only + absent-only rows from the replay (6000 per language). Epoch = window = 341424 = 16 x 21339 steps.
+augmentation:
+  enrollment_noise_snr_db:
+  - 10.0
+  - 20.0
+  far_rir_prob: 0.25
+  level_dbfs:
+  - -55.0
+  - -20.0
+  level_prob: 0.8
+  noise_prob: 0.5
+  noise_snr_db:
+  - 0.0
+  - 20.0
+  rir_prob: 0.25
+catalog: /workspace/data/registry/catalog
+floor_sources:
+- dataset_id: dns5_noise_train
+  split: stationary
+  version: v1-20261016
+  weight: 1
+- dataset_id: wham
+  split: train
+  version: tr-20261014
+  weight: 1
+hotwords:
+  hotword_confusable_miss_prob: 0.8
+  hotword_confusable_prob: 0.5
+  hotword_miss_prob: 0.15
+  hotword_prompt_prob: 1.0
+  max_hotwords: 30
+  same_language_distractor_prob: 0.5
+  ts_hotword_prompt_prob: 0.5
+interference_sources:
+- dataset_id: ts_interference_pool
+  language: zh
+  split: zh
+  version: v3-20261018
+  weight: 1
+- dataset_id: ts_interference_pool
+  language: en
+  split: en
+  version: v3-20261018
+  weight: 1
+- dataset_id: aishellmix
+  language: zh
+  lookalike_table: /workspace/data/lookalike/v2-samecorpus-20261108/samecorpus-zh-aishellmix.npz
+  split: train_1spk
+  version: pack3-current-audio-record-20260910
+  weight: 1.0e-06
+- dataset_id: librimix
+  language: en
+  lookalike_table: /workspace/data/lookalike/v2-samecorpus-20261108/samecorpus-en-librimix.npz
+  split: train_1spk
+  version: 960-current-audio-record-20260910
+  weight: 1.0e-06
+- dataset_id: ts_interference_pool
+  language: es
+  split: es
+  version: es-v2-20261110
+  weight: 1
+- dataset_id: ts_interference_pool
+  language: ar
+  split: ar
+  version: ar-v1-20261129
+  weight: 1
+- dataset_id: ts_interference_pool
+  language: pt
+  split: pt
+  version: pt-v2-20261129
+  weight: 1
+metadata_cache: ../shared/metadata-cache
+noise_sources:
+- dataset_id: audioset_road_traffic
+  split: all
+  version: legacy-20260804
+  weight: 10
+- dataset_id: dns5_noise_train
+  split: audioset
+  version: v1-20261016
+  weight: 12
+- dataset_id: dns5_noise_train
+  split: freesound
+  version: v1-20261016
+  weight: 6
+- dataset_id: wham
+  split: train
+  version: tr-20261014
+  weight: 30
+- dataset_id: musan
+  split: noise
+  version: legacy-20260804
+  weight: 17.5
+- dataset_id: farfield_speech_noise_1spk
+  split: train
+  version: '20261014'
+  weight: 17.5
+- dataset_id: farfield_speech_noise_2spk
+  split: train
+  version: '20261014'
+  weight: 17.5
+- dataset_id: farfield_speech_noise_3spk
+  split: train
+  version: '20261014'
+  weight: 17.5
+- dataset_id: musan
+  split: music
+  version: legacy-20260804
+  weight: 15
+- dataset_id: babble_noise_train
+  split: zh
+  version: v1-20261017
+  weight: 12.0
+- dataset_id: babble_noise_train
+  split: en
+  version: v1-20261017
+  weight: 5.5
+- dataset_id: meeting_room_noise
+  split: train
+  version: v2-20261014
+  weight: 17.5
+nonspeech_sources:
+- dataset_id: audioset_road_traffic
+  split: all
+  version: legacy-20260804
+  weight: 1
+- dataset_id: musan
+  split: noise
+  version: legacy-20260804
+  weight: 1
+  exclude_media: /workspace/data/ts-overlap-20261119/task35-round8/exclude-musan-noise/musan-noise-exclude-media.txt
+- dataset_id: musan
+  split: music
+  version: legacy-20260804
+  weight: 1
+  exclude_media: /workspace/data/ts-overlap-20261119/task32-stage2/exclude-r7-musan-lyrics/musan-music-exclude-media.txt
+- dataset_id: babble_noise_train
+  split: zh
+  version: v1-20261017
+  weight: 0.7
+- dataset_id: babble_noise_train
+  split: en
+  version: v1-20261017
+  weight: 0.3
+record_index: lance
+rir_sources:
+- dataset_id: dns5_noise_train
+  split: rir
+  version: v1-20261016
+- dataset_id: sim_rir_slr26
+  split: all
+  version: legacy-20260804
+- dataset_id: sim_rir_slr28
+  exclude_media: /workspace/data/datasets/ts_asr_benchmark/source/v3-20261013/excluded-media-sim_rir_slr28.txt
+  split: all
+  version: legacy-20260804
+- dataset_id: mit_ir_survey
+  split: all
+  version: flac16k-20261026
+roots: /workspace/data/registry/roots.json
+sampling_rate: 16000
+seed: 20261106
+replay:
+  epoch_samples: 341424
+  window_samples: 341424
+batching:
+  max_duration: 240
+  max_samples: 1
+  num_buckets: 30
+  buffer_size: 2000
+  drop_last: false
+  packing: sorted
+train:
+- dataset_id: emilia2
+  version: pt-train-v3-20261204
+  split: train
+  task: asr
+  require_clean_pass: true
+  exclude_records: /workspace/data/ts-overlap-20261119/task34-stage3-pt/exclude-v3-short-1engine/emilia2-exclude.txt
+  weight: 9301
+- dataset_id: coraa
+  version: pt-train-v3-20261204
+  split: train
+  task: asr
+  require_clean_pass: true
+  weight: 9301
+  exclude_records: /workspace/data/ts-overlap-20261119/task34-stage3-pt/exclude-v3-short-1engine/coraa-exclude.txt
+- dataset_id: coraa_mupe
+  version: pt-train-v3-20261204
+  split: train
+  task: asr
+  require_clean_pass: true
+  weight: 9301
+  exclude_records: /workspace/data/ts-overlap-20261119/task34-stage3-pt/exclude-v3-short-1engine/coraa_mupe-exclude.txt
+- dataset_id: coraa_nurc_sp
+  version: pt-train-v3-20261204
+  split: train
+  task: asr
+  require_clean_pass: true
+  weight: 9301
+  exclude_records: /workspace/data/ts-overlap-20261119/task34-stage3-pt/exclude-v3-short-1engine/coraa_nurc_sp-exclude.txt
+- dataset_id: mtedx
+  version: pt-train-v3-20261204
+  split: train
+  task: asr
+  require_clean_pass: true
+  max_duration: 120
+  weight: 9301
+  exclude_records: /workspace/data/ts-overlap-20261119/task34-stage3-pt/exclude-v3-short-1engine/mtedx-exclude.txt
+- dataset_id: yodas_granary_es_pt
+  version: pt-train-v3-20261204
+  split: train
+  task: asr
+  require_clean_pass: true
+  weight: 9301
+  exclude_records: /workspace/data/ts-overlap-20261119/task34-stage3-pt/exclude-v3-short-1engine/yodas_granary_es_pt-exclude.txt
+- dataset_id: common_voice_pt
+  version: pt-train-v3-20261204
+  split: train
+  task: asr
+  require_clean_pass: true
+  weight: 2325
+- dataset_id: mls_pt
+  version: pt-train-v1-20261117
+  split: train
+  task: asr
+  require_clean_pass: true
+  weight: 2325
+- dataset_id: cetuc
+  version: pt-train-v2-20261129
+  split: train
+  task: asr
+  require_clean_pass: true
+  weight: 2325
+- dataset_id: fleurs_pt
+  version: pt-train-v2-20261129
+  split: train
+  task: asr
+  require_clean_pass: true
+  weight: 1163
+- dataset_id: coraa
+  version: pt-train-v3-20261204
+  split: train
+  task: asr_hotwords
+  require_clean_pass: true
+  include_records: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/records/include-hotwords-coraa@pt-train-v3-20261204-train.txt
+  weight: 13060
+  exclude_records: /workspace/data/ts-overlap-20261119/task34-stage3-pt/exclude-v3-short-1engine/coraa-exclude.txt
+- dataset_id: coraa_mupe
+  version: pt-train-v3-20261204
+  split: train
+  task: asr_hotwords
+  require_clean_pass: true
+  include_records: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/records/include-hotwords-coraa_mupe@pt-train-v3-20261204-train.txt
+  weight: 13060
+  exclude_records: /workspace/data/ts-overlap-20261119/task34-stage3-pt/exclude-v3-short-1engine/coraa_mupe-exclude.txt
+- dataset_id: coraa_nurc_sp
+  version: pt-train-v3-20261204
+  split: train
+  task: asr_hotwords
+  require_clean_pass: true
+  include_records: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/records/include-hotwords-coraa_nurc_sp@pt-train-v3-20261204-train.txt
+  weight: 13060
+  exclude_records: /workspace/data/ts-overlap-20261119/task34-stage3-pt/exclude-v3-short-1engine/coraa_nurc_sp-exclude.txt
+- dataset_id: mtedx
+  version: pt-train-v3-20261204
+  split: train
+  task: asr_hotwords
+  require_clean_pass: true
+  max_duration: 120
+  include_records: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/records/include-hotwords-mtedx@pt-train-v3-20261204-train.txt
+  weight: 13060
+  exclude_records: /workspace/data/ts-overlap-20261119/task34-stage3-pt/exclude-v3-short-1engine/mtedx-exclude.txt
+- dataset_id: yodas_granary_es_pt
+  version: pt-train-v3-20261204
+  split: train
+  task: asr_hotwords
+  require_clean_pass: true
+  include_records: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/records/include-hotwords-yodas_granary_es_pt@pt-train-v3-20261204-train.txt
+  weight: 13060
+  exclude_records: /workspace/data/ts-overlap-20261119/task34-stage3-pt/exclude-v3-short-1engine/yodas_granary_es_pt-exclude.txt
+- dataset_id: common_voice_pt
+  version: pt-train-v3-20261204
+  split: train
+  task: asr_hotwords
+  require_clean_pass: true
+  include_records: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/records/include-hotwords-common_voice_pt@pt-train-v3-20261204-train.txt
+  weight: 3265
+- dataset_id: mls_pt
+  version: pt-train-v1-20261117
+  split: train
+  task: asr_hotwords
+  require_clean_pass: true
+  include_records: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/records/include-hotwords-mls_pt@pt-train-v1-20261117-train.txt
+  weight: 3265
+- dataset_id: cetuc
+  version: pt-train-v2-20261129
+  split: train
+  task: asr_hotwords
+  require_clean_pass: true
+  include_records: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/records/include-hotwords-cetuc@pt-train-v2-20261129-train.txt
+  weight: 3265
+- dataset_id: fleurs_pt
+  version: pt-train-v2-20261129
+  split: train
+  task: asr_hotwords
+  require_clean_pass: true
+  include_records: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/records/include-hotwords-fleurs_pt@pt-train-v2-20261129-train.txt
+  weight: 1632
+- dataset_id: ts_scene_pool
+  version: pt-1spk-v2-20261129
+  split: pt
+  online_mix:
+    absent_interferer_probs:
+    - 0.2
+    - 0.4
+    - 0.3
+    - 0.1
+    absent_prob: 0.05
+    clip_gain_db:
+    - 6.0
+    - 18.0
+    clip_prob: 0.05
+    enrollment_contam_prob: 0.1
+    enrollment_contam_sir_db:
+    - 0.0
+    - 20.0
+    enrollment_lead_silence_prob: 0.1
+    enrollment_lead_silence_seconds:
+    - 0.3
+    - 2.0
+    enrollment_lowpass_hz: 4000.0
+    enrollment_lowpass_prob: 0.1
+    enrollment_quiet_db:
+    - -25.0
+    - -10.0
+    enrollment_quiet_prob: 0.1
+    enrollment_seconds:
+    - 1.0
+    - 20.0
+    entry_prob: 0.5
+    floor_dbfs:
+    - -65.0
+    - -35.0
+    floor_kinds:
+    - 0.15
+    - 0.15
+    - 0.7
+    floor_prob: 0.5
+    interferer_probs:
+    - 0.2
+    - 0.3
+    - 0.25
+    - 0.15
+    - 0.1
+    lead_seconds:
+    - 0.5
+    - 8.0
+    level_dbfs:
+    - -50.0
+    - -15.0
+    nonspeech_level_dbfs:
+    - -60.0
+    - -20.0
+    nonspeech_prob: 0.075
+    nonspeech_seconds:
+    - 0.3
+    - 26.0
+    sir_db:
+    - -6.0
+    - 10.0
+    speaker_far_rir_prob: 0.5
+    speaker_rir_prob: 0.5
+    telephony_prob: 0.05
+    trail_seconds:
+    - 0.5
+    - 6.0
+  weight: 24415
+  exclude_records: /workspace/data/ts-overlap-20261119/task34-stage3-pt/exclude-v3-ts-pool/pt-1spk-v2-20261129.txt
+- dataset_id: ts_scene_pool
+  version: pt-1spk-v2-20261129
+  split: pt
+  online_mix:
+    absent_interferer_probs:
+    - 0.2
+    - 0.4
+    - 0.3
+    - 0.1
+    absent_prob: 0.0
+    clip_gain_db:
+    - 6.0
+    - 18.0
+    clip_prob: 0.05
+    enrollment_contam_prob: 0.1
+    enrollment_contam_sir_db:
+    - 0.0
+    - 20.0
+    enrollment_lead_silence_prob: 0.1
+    enrollment_lead_silence_seconds:
+    - 0.3
+    - 2.0
+    enrollment_lowpass_hz: 4000.0
+    enrollment_lowpass_prob: 0.1
+    enrollment_quiet_db:
+    - -25.0
+    - -10.0
+    enrollment_quiet_prob: 0.1
+    enrollment_seconds:
+    - 1.0
+    - 20.0
+    entry_prob: 0.5
+    floor_dbfs:
+    - -65.0
+    - -35.0
+    floor_kinds:
+    - 0.15
+    - 0.15
+    - 0.7
+    floor_prob: 0.5
+    interferer_probs:
+    - 1.0
+    lead_seconds:
+    - 0.5
+    - 8.0
+    level_dbfs:
+    - -50.0
+    - -15.0
+    nonspeech_level_dbfs:
+    - -60.0
+    - -20.0
+    nonspeech_prob: 0.0
+    nonspeech_seconds:
+    - 0.3
+    - 26.0
+    sir_db:
+    - -6.0
+    - 10.0
+    speaker_far_rir_prob: 0.5
+    speaker_rir_prob: 0.5
+    telephony_prob: 0.05
+    trail_seconds:
+    - 0.5
+    - 6.0
+  weight: 5755
+  exclude_records: /workspace/data/ts-overlap-20261119/task34-stage3-pt/exclude-v3-ts-pool/pt-1spk-v2-20261129.txt
+- dataset_id: ts_scene_pool
+  version: pt-1spk-v2-20261129
+  split: pt
+  online_mix:
+    absent_interferer_probs:
+    - 0.0
+    - 0.4
+    - 0.1
+    - 0.1
+    - 0.1
+    - 0.1
+    - 0.1
+    - 0.1
+    absent_prob: 1.0
+    clip_gain_db:
+    - 6.0
+    - 18.0
+    clip_prob: 0.05
+    enrollment_contam_prob: 0.1
+    enrollment_contam_sir_db:
+    - 0.0
+    - 20.0
+    enrollment_lead_silence_prob: 0.1
+    enrollment_lead_silence_seconds:
+    - 0.3
+    - 2.0
+    enrollment_lowpass_hz: 4000.0
+    enrollment_lowpass_prob: 0.1
+    enrollment_quiet_db:
+    - -25.0
+    - -10.0
+    enrollment_quiet_prob: 0.1
+    enrollment_seconds:
+    - 1.0
+    - 20.0
+    entry_prob: 0.5
+    floor_dbfs:
+    - -65.0
+    - -35.0
+    floor_kinds:
+    - 0.15
+    - 0.15
+    - 0.7
+    floor_prob: 0.5
+    interferer_probs:
+    - 0.2
+    - 0.3
+    - 0.25
+    - 0.15
+    - 0.1
+    lead_seconds:
+    - 0.5
+    - 8.0
+    level_dbfs:
+    - -50.0
+    - -15.0
+    nonspeech_level_dbfs:
+    - -60.0
+    - -20.0
+    nonspeech_prob: 0.0
+    nonspeech_seconds:
+    - 0.3
+    - 26.0
+    sir_db:
+    - -6.0
+    - 10.0
+    speaker_far_rir_prob: 0.5
+    speaker_rir_prob: 0.5
+    telephony_prob: 0.05
+    trail_seconds:
+    - 0.5
+    - 6.0
+  weight: 4028
+  exclude_records: /workspace/data/ts-overlap-20261119/task34-stage3-pt/exclude-v3-ts-pool/pt-1spk-v2-20261129.txt
+- dataset_id: ts_scene_pool
+  version: pt-alt-twins-v2-20261129-punchw-20261129
+  split: pt
+  online_mix:
+    absent_prob: 0.0
+    clip_prob: 0.05
+    enrollment_contam_prob: 0.1
+    enrollment_contam_sir_db:
+    - 0.0
+    - 20.0
+    enrollment_lead_silence_prob: 0.1
+    enrollment_lowpass_prob: 0.1
+    enrollment_quiet_db:
+    - -25.0
+    - -10.0
+    enrollment_quiet_prob: 0.1
+    enrollment_seconds:
+    - 1.0
+    - 20.0
+    floor_dbfs:
+    - -65.0
+    - -35.0
+    floor_kinds:
+    - 0.15
+    - 0.15
+    - 0.7
+    floor_prob: 0.5
+    interferer_probs:
+    - 1.0
+    level_dbfs:
+    - -50.0
+    - -15.0
+    sir_db:
+    - -6.0
+    - 10.0
+    speaker_far_rir_prob: 0.5
+    speaker_rir_prob: 0.5
+    telephony_prob: 0.05
+  weight: 7993
+  exclude_records: /workspace/data/ts-overlap-20261119/task34-stage3-pt/exclude-v3-ts-pool/pt-alt-twins-v2-20261129-punchw-20261129.txt
+- dataset_id: ts_scene_pool
+  version: pt-handover-v2-20261129-punchw-20261129
+  split: pt
+  online_mix:
+    absent_prob: 0.0
+    clip_prob: 0.05
+    enrollment_contam_prob: 0.1
+    enrollment_contam_sir_db:
+    - 0.0
+    - 20.0
+    enrollment_lead_silence_prob: 0.1
+    enrollment_lowpass_prob: 0.1
+    enrollment_quiet_db:
+    - -25.0
+    - -10.0
+    enrollment_quiet_prob: 0.1
+    enrollment_seconds:
+    - 1.0
+    - 20.0
+    floor_dbfs:
+    - -65.0
+    - -35.0
+    floor_kinds:
+    - 0.15
+    - 0.15
+    - 0.7
+    floor_prob: 0.5
+    interferer_probs:
+    - 1.0
+    level_dbfs:
+    - -50.0
+    - -15.0
+    sir_db:
+    - -6.0
+    - 10.0
+    speaker_far_rir_prob: 0.5
+    speaker_rir_prob: 0.5
+    telephony_prob: 0.05
+  weight: 3197
+  exclude_records: /workspace/data/ts-overlap-20261119/task34-stage3-pt/exclude-v3-ts-pool/pt-handover-v2-20261129-punchw-20261129.txt
+- dataset_id: ts_scene_pool
+  version: pt-hard-v2-20261129-punchw-20261129
+  split: pt
+  online_mix:
+    absent_prob: 0.0
+    clip_prob: 0.05
+    enrollment_contam_prob: 0.1
+    enrollment_contam_sir_db:
+    - 0.0
+    - 20.0
+    enrollment_lead_silence_prob: 0.1
+    enrollment_lowpass_prob: 0.1
+    enrollment_quiet_db:
+    - -25.0
+    - -10.0
+    enrollment_quiet_prob: 0.1
+    enrollment_seconds:
+    - 1.0
+    - 20.0
+    floor_dbfs:
+    - -65.0
+    - -35.0
+    floor_kinds:
+    - 0.15
+    - 0.15
+    - 0.7
+    floor_prob: 0.5
+    interferer_probs:
+    - 1.0
+    level_dbfs:
+    - -50.0
+    - -15.0
+    sir_db:
+    - -6.0
+    - 10.0
+    speaker_far_rir_prob: 0.5
+    speaker_rir_prob: 0.5
+    telephony_prob: 0.05
+  weight: 2238
+  exclude_records: /workspace/data/ts-overlap-20261119/task34-stage3-pt/exclude-v3-ts-pool/pt-hard-v2-20261129-punchw-20261129.txt
+- dataset_id: ts_scene_pool
+  version: pt-near-v2-20261129-punchw-20261129
+  split: pt
+  online_mix:
+    absent_prob: 0.0
+    clip_prob: 0.05
+    enrollment_contam_prob: 0.1
+    enrollment_contam_sir_db:
+    - 0.0
+    - 20.0
+    enrollment_lead_silence_prob: 0.1
+    enrollment_lowpass_prob: 0.1
+    enrollment_quiet_db:
+    - -25.0
+    - -10.0
+    enrollment_quiet_prob: 0.1
+    enrollment_seconds:
+    - 1.0
+    - 20.0
+    floor_dbfs:
+    - -65.0
+    - -35.0
+    floor_kinds:
+    - 0.15
+    - 0.15
+    - 0.7
+    floor_prob: 0.5
+    interferer_probs:
+    - 1.0
+    level_dbfs:
+    - -50.0
+    - -15.0
+    sir_db:
+    - -6.0
+    - 10.0
+    speaker_far_rir_prob: 0.5
+    speaker_rir_prob: 0.5
+    telephony_prob: 0.05
+  weight: 28774
+  exclude_records: /workspace/data/ts-overlap-20261119/task34-stage3-pt/exclude-v3-ts-pool/pt-near-v2-20261129-punchw-20261129.txt
+- dataset_id: ts_scene_pool
+  version: pt-solo-v2-20261129-punchw-20261129
+  split: pt
+  online_mix:
+    absent_prob: 0.0
+    clip_prob: 0.05
+    enrollment_contam_prob: 0.1
+    enrollment_contam_sir_db:
+    - 0.0
+    - 20.0
+    enrollment_lead_silence_prob: 0.1
+    enrollment_lowpass_prob: 0.1
+    enrollment_quiet_db:
+    - -25.0
+    - -10.0
+    enrollment_quiet_prob: 0.1
+    enrollment_seconds:
+    - 1.0
+    - 20.0
+    floor_dbfs:
+    - -65.0
+    - -35.0
+    floor_kinds:
+    - 0.15
+    - 0.15
+    - 0.7
+    floor_prob: 0.5
+    interferer_probs:
+    - 1.0
+    level_dbfs:
+    - -50.0
+    - -15.0
+    sir_db:
+    - -6.0
+    - 10.0
+    speaker_far_rir_prob: 0.5
+    speaker_rir_prob: 0.5
+    telephony_prob: 0.05
+  weight: 8313
+  exclude_records: /workspace/data/ts-overlap-20261119/task34-stage3-pt/exclude-v3-ts-pool/pt-solo-v2-20261129-punchw-20261129.txt
+- dataset_id: ts_nonspeech_pool
+  version: pt-babble-v2-20261129
+  split: all
+  task: asr
+  nonspeech:
+    level_dbfs:
+    - -60.0
+    - -20.0
+  weight: 4796
+- dataset_id: ts_nonspeech_pool
+  version: pt-babble-v2-20261129
+  split: all
+  task: asr
+  nonspeech:
+    level_dbfs:
+    - -60.0
+    - -20.0
+  weight: 2595
+  hotword_negative: true
+- dataset_id: asr_babble_speech_pool
+  version: pt-v2-20261129
+  split: pt
+  task: asr
+  weight: 4796
+- dataset_id: common_voice_ar
+  version: ar-train-v1-20261128
+  split: train
+  task: asr
+  require_clean_pass: true
+  exclude_records: /workspace/data/ts-overlap-20261119/task32-stage2/exclude-r7-ar-empty-audio/common_voice_ar-exclude.txt
+  weight: 2194
+- dataset_id: masc
+  version: ar-train-lid-20261130
+  split: train
+  task: asr
+  require_clean_pass: true
+  exclude_records: /workspace/data/ts-overlap-20261119/task32-stage2/exclude-r7-ar-empty-audio/masc-exclude.txt
+  weight: 1097
+- dataset_id: mgb2
+  version: ar-train-v1-20261128
+  split: train
+  task: asr
+  require_clean_pass: true
+  exclude_records: /workspace/data/ts-overlap-20261119/task32-stage2/exclude-r7-ar-empty-audio/mgb2-exclude.txt
+  weight: 2194
+- dataset_id: ts_nonspeech_pool
+  version: ar-babble-20261129
+  split: all
+  task: asr
+  nonspeech:
+    level_dbfs:
+    - -60.0
+    - -20.0
+  weight: 823
+- dataset_id: ts_nonspeech_pool
+  version: ar-babble-20261129
+  split: all
+  task: asr
+  nonspeech:
+    level_dbfs:
+    - -60.0
+    - -20.0
+  weight: 446
+  hotword_negative: true
+- dataset_id: asr_babble_speech_pool
+  version: ar-v1-20261129
+  split: ar
+  task: asr
+  exclude_records: /workspace/data/datasets/asr_babble_speech_pool/versions/ar-v1-20261129/exclude-records-eval-isolation.txt
+  weight: 4796
+- dataset_id: magicdata_ramc
+  version: allspk-asr-v1-20261103-final-v4-20261127
+  split: train
+  task: asr
+  weight: 9764
+- dataset_id: aishell4
+  version: allspk-asr-v1-20261103-final-v4-20261127
+  split: train
+  task: asr
+  weight: 4208
+- dataset_id: alimeeting_sdm
+  version: allspk-asr-v1-20261103-final-v4-20261127
+  split: train
+  task: asr
+  weight: 2492
+- dataset_id: gigaspeech
+  split: train
+  task: asr
+  version: train-punc-v1-20261102-final-v1-20261120
+  weight: 4190
+- dataset_id: wenetspeech_clean
+  max_duration: 120
+  require_clean_pass: true
+  split: train
+  task: asr
+  version: train-punc-v1-20261102-final-v6-20261201
+  weight: 7331
+  exclude_records: /workspace/data/ts-overlap-20261119/task34-stage3-pt/exclude-laugh-1204/wenetspeech_clean-exclude.txt
+- dataset_id: common_voice_en
+  split: train
+  task: asr
+  version: train-punc-v1-20261102-final-v1-20261120
+  weight: 3142
+- dataset_id: kespeech
+  split: train
+  task: asr
+  version: train-punc-v1-20261102-final-v4-20261127
+  weight: 2095
+- dataset_id: police_asr_unified
+  split: train
+  task: asr
+  version: train-punc-v1-20261102-final-v4-20261127
+  weight: 5236
+- dataset_id: police_terms_single_train
+  split: train
+  task: asr
+  version: train-punc-v1-20261102-final-v4-20261127
+  weight: 823
+- dataset_id: vitw
+  split: train
+  task: asr
+  version: 2m-20261013-final-v4-20261127
+  weight: 2094
+- dataset_id: aishell2
+  split: train
+  task: asr
+  version: train-punc-v1-20261102-final-v4-20261127
+  weight: 2094
+  exclude_records: /workspace/data/ts-overlap-20261119/task34-stage3-pt/exclude-laugh-1204/aishell2-exclude.txt
+- dataset_id: librispeech
+  split: train
+  task: asr
+  version: train-punc-v1-20261102-final-v1-20261120
+  weight: 3142
+- dataset_id: threed_speaker_zh_far_asr
+  split: train
+  task: asr
+  version: train-punc-v1-20261102-final-v4-20261127
+  weight: 1097
+- dataset_id: magicdata_ramc
+  max_duration: 120
+  require_clean_pass: true
+  split: train
+  task: asr
+  version: train-punc-v1-20261102-final-v4-20261127
+  weight: 660
+  exclude_records: /workspace/data/ts-overlap-20261119/task34-stage3-pt/exclude-laugh-1204/magicdata_ramc-exclude.txt
+- dataset_id: common_voice_zh
+  split: train
+  task: asr
+  version: train-punc-v1-20261102-final-v4-20261127
+  weight: 524
+- dataset_id: fleurs_zh
+  split: train
+  task: asr
+  version: legacy-20260804-final-v4-20261127
+  weight: 262
+- dataset_id: fleurs_en
+  split: train
+  task: asr
+  version: legacy-final-v1-20261120
+  weight: 524
+- dataset_id: ts_nonspeech_pool
+  nonspeech:
+    level_dbfs:
+    - -60.0
+    - -20.0
+  split: all
+  task: asr
+  version: v1-20261016-final-v1-20261120
+  weight: 1646
+  exclude_records: /workspace/data/ts-overlap-20261119/task35-round8/exclude-musan-noise/ts_nonspeech_pool-musan-music-noise-exclude.txt
+- dataset_id: ts_nonspeech_pool
+  nonspeech:
+    level_dbfs:
+    - -60.0
+    - -20.0
+  split: all
+  task: asr
+  version: v1-20261016-final-v1-20261120
+  weight: 891
+  exclude_records: /workspace/data/ts-overlap-20261119/task35-round8/exclude-musan-noise/ts_nonspeech_pool-musan-music-noise-exclude.txt
+  hotword_negative: true
+- dataset_id: ts_nonspeech_pool
+  nonspeech:
+    level_dbfs:
+    - -60.0
+    - -20.0
+  split: all
+  task: asr
+  version: babble-20261024-final-v1-20261120
+  weight: 1646
+- dataset_id: ts_nonspeech_pool
+  nonspeech:
+    level_dbfs:
+    - -60.0
+    - -20.0
+  split: all
+  task: asr
+  version: babble-20261024-final-v1-20261120
+  weight: 891
+  hotword_negative: true
+- dataset_id: asr_babble_speech_pool
+  split: zh
+  task: asr
+  version: v1-20261024-punc-20261102-final-v4-20261127
+  weight: 823
+- dataset_id: asr_babble_speech_pool
+  split: en
+  task: asr
+  version: v1-20261024-punc-20261102-final-v4-20261127
+  weight: 1646
+- dataset_id: asr_distant_talk_pool
+  nonspeech:
+    level_dbfs: &id001
+    - -45.0
+    - -25.0
+  split: empty_zh
+  task: asr
+  version: v1-20261102-punc-20261102-final-v4-20261127
+  weight: 1646
+- dataset_id: asr_distant_talk_pool
+  nonspeech:
+    level_dbfs:
+    - -45.0
+    - -25.0
+  split: empty_zh
+  task: asr
+  version: v1-20261102-punc-20261102-final-v4-20261127
+  weight: 891
+  hotword_negative: true
+- dataset_id: asr_distant_talk_pool
+  nonspeech:
+    level_dbfs: *id001
+  split: empty_en
+  task: asr
+  version: v1-20261102-punc-20261102-final-v4-20261127
+  weight: 823
+- dataset_id: asr_distant_talk_pool
+  nonspeech:
+    level_dbfs:
+    - -45.0
+    - -25.0
+  split: empty_en
+  task: asr
+  version: v1-20261102-punc-20261102-final-v4-20261127
+  weight: 446
+  hotword_negative: true
+- dataset_id: asr_distant_talk_pool
+  split: text_zh
+  task: asr
+  version: v1-20261102-punc-20261102-final-v4-20261127
+  weight: 823
+- dataset_id: asr_distant_talk_pool
+  split: text_en
+  task: asr
+  version: v1-20261102-final-v4-20261127
+  weight: 220
+- dataset_id: common_voice_es
+  require_clean_pass: true
+  split: train
+  task: asr
+  version: es-train-v1-20261108-final-v1-20261120
+  weight: 2194
+- dataset_id: common_voice_es
+  require_clean_pass: true
+  split: train
+  task: asr
+  version: cv27-train-v1-20261111-final-v1-20261120
+  weight: 1097
+- dataset_id: mls_es
+  require_clean_pass: true
+  split: train
+  task: asr
+  version: es-train-v1-20261108-final-v1-20261120
+  weight: 2194
+- dataset_id: ts_nonspeech_pool
+  nonspeech:
+    level_dbfs:
+    - -60.0
+    - -20.0
+  split: all
+  task: asr
+  version: es-babble-20261110
+  weight: 823
+- dataset_id: ts_nonspeech_pool
+  nonspeech:
+    level_dbfs:
+    - -60.0
+    - -20.0
+  split: all
+  task: asr
+  version: es-babble-20261110
+  weight: 446
+  hotword_negative: true
+- dataset_id: asr_babble_speech_pool
+  split: es
+  task: asr
+  version: es-v1-20261110-final-v1-20261120
+  weight: 823
+- dataset_id: talcs
+  split: train
+  version: clean-dual-qwen-moss-v1-20261009
+  task: asr
+  require_clean_pass: true
+  weight: 2094
+- dataset_id: ts_nonspeech_pool
+  nonspeech:
+    level_dbfs:
+    - -60.0
+    - -20.0
+  split: all
+  task: asr
+  version: events-fsd50k-20261205
+  weight: 1671
+- dataset_id: ts_nonspeech_pool
+  nonspeech:
+    level_dbfs:
+    - -60.0
+    - -20.0
+  split: all
+  task: asr
+  version: events-fsd50k-20261205
+  weight: 891
+  hotword_negative: true
+- dataset_id: aishellmix
+  online_mix:
+    absent_interferer_probs:
+    - 0.2
+    - 0.4
+    - 0.3
+    - 0.1
+    absent_prob: 0.0
+    clip_gain_db:
+    - 6.0
+    - 18.0
+    clip_prob: 0.05
+    enrollment_contam_prob: 0.1
+    enrollment_contam_sir_db:
+    - 0.0
+    - 20.0
+    enrollment_lead_silence_prob: 0.1
+    enrollment_lead_silence_seconds:
+    - 0.3
+    - 2.0
+    enrollment_lowpass_hz: 4000.0
+    enrollment_lowpass_prob: 0.1
+    enrollment_quiet_db:
+    - -25.0
+    - -10.0
+    enrollment_quiet_prob: 0.1
+    enrollment_seconds:
+    - 1.0
+    - 20.0
+    entry_prob: 0.5
+    floor_dbfs:
+    - -65.0
+    - -35.0
+    floor_kinds:
+    - 0.15
+    - 0.15
+    - 0.7
+    floor_prob: 0.5
+    interferer_probs:
+    - 1.0
+    lead_seconds:
+    - 0.5
+    - 8.0
+    level_dbfs:
+    - -50.0
+    - -15.0
+    nonspeech_level_dbfs:
+    - -60.0
+    - -20.0
+    nonspeech_prob: 0.0
+    nonspeech_seconds:
+    - 0.3
+    - 26.0
+    sir_db:
+    - -6.0
+    - 10.0
+    speaker_far_rir_prob: 0.5
+    speaker_rir_prob: 0.5
+    telephony_prob: 0.05
+    trail_seconds:
+    - 0.5
+    - 6.0
+  split: train_1spk
+  version: pack3-current-audio-record-20260910-punc-20261102-final-v4-20261127
+  weight: 3466
+- dataset_id: aishellmix
+  online_mix:
+    absent_interferer_probs:
+    - 0.0
+    - 0.4
+    - 0.1
+    - 0.1
+    - 0.1
+    - 0.1
+    - 0.1
+    - 0.1
+    absent_prob: 1.0
+    clip_gain_db:
+    - 6.0
+    - 18.0
+    clip_prob: 0.05
+    enrollment_contam_prob: 0.1
+    enrollment_contam_sir_db:
+    - 0.0
+    - 20.0
+    enrollment_lead_silence_prob: 0.1
+    enrollment_lead_silence_seconds:
+    - 0.3
+    - 2.0
+    enrollment_lowpass_hz: 4000.0
+    enrollment_lowpass_prob: 0.1
+    enrollment_quiet_db:
+    - -25.0
+    - -10.0
+    enrollment_quiet_prob: 0.1
+    enrollment_seconds:
+    - 1.0
+    - 20.0
+    entry_prob: 0.5
+    floor_dbfs:
+    - -65.0
+    - -35.0
+    floor_kinds:
+    - 0.15
+    - 0.15
+    - 0.7
+    floor_prob: 0.5
+    interferer_probs:
+    - 0.2
+    - 0.3
+    - 0.25
+    - 0.15
+    - 0.1
+    lead_seconds:
+    - 0.5
+    - 8.0
+    level_dbfs:
+    - -50.0
+    - -15.0
+    nonspeech_level_dbfs:
+    - -60.0
+    - -20.0
+    nonspeech_prob: 0.0
+    nonspeech_seconds:
+    - 0.3
+    - 26.0
+    sir_db:
+    - -6.0
+    - 10.0
+    speaker_far_rir_prob: 0.5
+    speaker_rir_prob: 0.5
+    telephony_prob: 0.05
+    trail_seconds:
+    - 0.5
+    - 6.0
+  split: train_1spk
+  version: pack3-current-audio-record-20260910-punc-20261102-final-v4-20261127
+  weight: 2534
+- dataset_id: librimix
+  online_mix:
+    absent_interferer_probs:
+    - 0.2
+    - 0.4
+    - 0.3
+    - 0.1
+    absent_prob: 0.0
+    clip_gain_db:
+    - 6.0
+    - 18.0
+    clip_prob: 0.05
+    enrollment_contam_prob: 0.1
+    enrollment_contam_sir_db:
+    - 0.0
+    - 20.0
+    enrollment_lead_silence_prob: 0.1
+    enrollment_lead_silence_seconds:
+    - 0.3
+    - 2.0
+    enrollment_lowpass_hz: 4000.0
+    enrollment_lowpass_prob: 0.1
+    enrollment_quiet_db:
+    - -25.0
+    - -10.0
+    enrollment_quiet_prob: 0.1
+    enrollment_seconds:
+    - 1.0
+    - 20.0
+    entry_prob: 0.5
+    floor_dbfs:
+    - -65.0
+    - -35.0
+    floor_kinds:
+    - 0.15
+    - 0.15
+    - 0.7
+    floor_prob: 0.5
+    interferer_probs:
+    - 1.0
+    lead_seconds:
+    - 0.5
+    - 8.0
+    level_dbfs:
+    - -50.0
+    - -15.0
+    nonspeech_level_dbfs:
+    - -60.0
+    - -20.0
+    nonspeech_prob: 0.0
+    nonspeech_seconds:
+    - 0.3
+    - 26.0
+    sir_db:
+    - -6.0
+    - 10.0
+    speaker_far_rir_prob: 0.5
+    speaker_rir_prob: 0.5
+    telephony_prob: 0.05
+    trail_seconds:
+    - 0.5
+    - 6.0
+  split: train_1spk
+  version: 960-current-audio-record-20260910-punc-20261102-final-v1-20261120
+  weight: 3529
+- dataset_id: librimix
+  online_mix:
+    absent_interferer_probs:
+    - 0.0
+    - 0.4
+    - 0.1
+    - 0.1
+    - 0.1
+    - 0.1
+    - 0.1
+    - 0.1
+    absent_prob: 1.0
+    clip_gain_db:
+    - 6.0
+    - 18.0
+    clip_prob: 0.05
+    enrollment_contam_prob: 0.1
+    enrollment_contam_sir_db:
+    - 0.0
+    - 20.0
+    enrollment_lead_silence_prob: 0.1
+    enrollment_lead_silence_seconds:
+    - 0.3
+    - 2.0
+    enrollment_lowpass_hz: 4000.0
+    enrollment_lowpass_prob: 0.1
+    enrollment_quiet_db:
+    - -25.0
+    - -10.0
+    enrollment_quiet_prob: 0.1
+    enrollment_seconds:
+    - 1.0
+    - 20.0
+    entry_prob: 0.5
+    floor_dbfs:
+    - -65.0
+    - -35.0
+    floor_kinds:
+    - 0.15
+    - 0.15
+    - 0.7
+    floor_prob: 0.5
+    interferer_probs:
+    - 0.2
+    - 0.3
+    - 0.25
+    - 0.15
+    - 0.1
+    lead_seconds:
+    - 0.5
+    - 8.0
+    level_dbfs:
+    - -50.0
+    - -15.0
+    nonspeech_level_dbfs:
+    - -60.0
+    - -20.0
+    nonspeech_prob: 0.0
+    nonspeech_seconds:
+    - 0.3
+    - 26.0
+    sir_db:
+    - -6.0
+    - 10.0
+    speaker_far_rir_prob: 0.5
+    speaker_rir_prob: 0.5
+    telephony_prob: 0.05
+    trail_seconds:
+    - 0.5
+    - 6.0
+  split: train_1spk
+  version: 960-current-audio-record-20260910-punc-20261102-final-v1-20261120
+  weight: 2471
+- dataset_id: ts_scene_pool
+  online_mix:
+    absent_interferer_probs:
+    - 0.2
+    - 0.4
+    - 0.3
+    - 0.1
+    absent_prob: 0.0
+    clip_gain_db:
+    - 6.0
+    - 18.0
+    clip_prob: 0.05
+    enrollment_contam_prob: 0.1
+    enrollment_contam_sir_db:
+    - 0.0
+    - 20.0
+    enrollment_lead_silence_prob: 0.1
+    enrollment_lead_silence_seconds:
+    - 0.3
+    - 2.0
+    enrollment_lowpass_hz: 4000.0
+    enrollment_lowpass_prob: 0.1
+    enrollment_quiet_db:
+    - -25.0
+    - -10.0
+    enrollment_quiet_prob: 0.1
+    enrollment_seconds:
+    - 1.0
+    - 20.0
+    entry_prob: 0.5
+    floor_dbfs:
+    - -65.0
+    - -35.0
+    floor_kinds:
+    - 0.15
+    - 0.15
+    - 0.7
+    floor_prob: 0.5
+    interferer_probs:
+    - 1.0
+    lead_seconds:
+    - 0.5
+    - 8.0
+    level_dbfs:
+    - -50.0
+    - -15.0
+    nonspeech_level_dbfs:
+    - -60.0
+    - -20.0
+    nonspeech_prob: 0.0
+    nonspeech_seconds:
+    - 0.3
+    - 26.0
+    sir_db:
+    - -6.0
+    - 10.0
+    speaker_far_rir_prob: 0.5
+    speaker_rir_prob: 0.5
+    telephony_prob: 0.05
+    trail_seconds:
+    - 0.5
+    - 6.0
+  split: es
+  version: es-1spk-v2-20261110-final-v1-20261120
+  weight: 3529
+- dataset_id: ts_scene_pool
+  online_mix:
+    absent_interferer_probs:
+    - 0.0
+    - 0.4
+    - 0.1
+    - 0.1
+    - 0.1
+    - 0.1
+    - 0.1
+    - 0.1
+    absent_prob: 1.0
+    clip_gain_db:
+    - 6.0
+    - 18.0
+    clip_prob: 0.05
+    enrollment_contam_prob: 0.1
+    enrollment_contam_sir_db:
+    - 0.0
+    - 20.0
+    enrollment_lead_silence_prob: 0.1
+    enrollment_lead_silence_seconds:
+    - 0.3
+    - 2.0
+    enrollment_lowpass_hz: 4000.0
+    enrollment_lowpass_prob: 0.1
+    enrollment_quiet_db:
+    - -25.0
+    - -10.0
+    enrollment_quiet_prob: 0.1
+    enrollment_seconds:
+    - 1.0
+    - 20.0
+    entry_prob: 0.5
+    floor_dbfs:
+    - -65.0
+    - -35.0
+    floor_kinds:
+    - 0.15
+    - 0.15
+    - 0.7
+    floor_prob: 0.5
+    interferer_probs:
+    - 0.2
+    - 0.3
+    - 0.25
+    - 0.15
+    - 0.1
+    lead_seconds:
+    - 0.5
+    - 8.0
+    level_dbfs:
+    - -50.0
+    - -15.0
+    nonspeech_level_dbfs:
+    - -60.0
+    - -20.0
+    nonspeech_prob: 0.0
+    nonspeech_seconds:
+    - 0.3
+    - 26.0
+    sir_db:
+    - -6.0
+    - 10.0
+    speaker_far_rir_prob: 0.5
+    speaker_rir_prob: 0.5
+    telephony_prob: 0.05
+    trail_seconds:
+    - 0.5
+    - 6.0
+  split: es
+  version: es-1spk-v2-20261110-final-v1-20261120
+  weight: 2471
