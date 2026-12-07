@@ -41,3 +41,7 @@
 - 12-07 03:00 UTC：配置生成（`make_t37_configs.py`），开发机 CPU 数据预检两个臂都通过（`job_t32_preflight.sh t37`，02:57 / 03:00）。
 - 12-07 03:05 UTC **两个臂已提交并在运行**：n6k `pt-cu648c30`（`attempts-n6k/003`），n3k `pt-19befzkt`（`attempts-n3k/003`）。启动器 [launch_t37.sh](../../scripts/launch_t37.sh)（launch_t35.sh 的副本）在结束前 800 步自动排守门（任务 31 门槛、阿语、葡语、交付 27 组）；终版报告 [final_r9.sh](../../scripts/final_r9.sh)。原来的 2 个空占任务已停。
   - 001 / 002 两次没提交上（没有起作业）：本会话的 `BASH_ENV` 会把每个子 bash 的代理改回会话代理，SenseCore 的接口经它会断开（EOF）。启动器改用 `task37-round9/plainenv.sh` 运行（去掉 `BASH_ENV` 和代理，同开发机自己的网络设置），作业提交和内部 COS 都正常。
+- 12-07 03:2x UTC 两个臂都在训练：n6k 第 280 步、每步 2.07 秒（全程约 12.3 小时），n3k 第 200 步、每步 2.60 秒（刚起步，约 13–15 小时），显存 53.6 GB。W&B 远端核验：两个 run 都是 running，各 11 项汇总指标。
+  - n6k：`AmphionASR-ts-overlap-t37-n6k-from-1205r7-t35pt-arbabble4796-zhenests6k-ce-21339steps-codev7-003`
+  - n3k：`AmphionASR-ts-overlap-t37-n3k-from-1205r7-t35pt-arbabble4796-zhenests3k-ce-20776steps-codev7-003`
+  - 预计 15–18 UTC 训完，守门结果约 19–21 UTC。
