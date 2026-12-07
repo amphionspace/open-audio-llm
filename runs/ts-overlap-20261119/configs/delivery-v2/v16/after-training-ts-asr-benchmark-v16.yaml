@@ -1,0 +1,21 @@
+# 交付组 v2：ts-asr-benchmark v16（v15 全部 + 换注册换人、TTS 克隆注册、注册相似度分档、事件声 / 语气词缺席、跨语种注册；Benchmark-tsasr 12-07 发布，337 划分 142,554 条）。eval_lanes.sh 只换模型、服务与输出目录。
+suite_id: asr-regression-native@1
+model_name: whitebox-merge-v18a-es116inc
+evaluator: ts-asr
+eval_set: asr/ts-asr-benchmark@v16-20261207
+tsasr_server_url: http://127.0.0.1:18731
+tsasr_served_model: v18a-es116inc-tsasr-18731
+worker_timeout: 600
+output_root: /workspace/data/ae-runs/whitebox-merge-v18a-es116inc
+parameters:
+  split_group: evaluation
+  samples_per_source: 0
+  batch_size: 32
+  max_new_tokens: 512
+  seed: 42
+  enroll_seconds: 5
+wandb:
+  entity: 1016097967-amphion
+  project: open-audio-llm
+publish:
+  enabled: false
