@@ -131,6 +131,7 @@ MEETING_PLAN = os.environ.get("MEETING_PLAN")
 # the annotation's boundaries.
 M_WEIGHTS = {"alimeeting": 3.5, "aishell4": 3.8, "ramc": 1.7}
 NEG_PROB, SIM_TEMP, NEAR_PROB, CROP_PROB, CROP_PAD = 0.5, 0.1, 0.35, 0.5, 0.5
+NEG_SINGLE = NEG_PROB / (1 - PAIR_MEET * (1 - NEG_PROB))  # tasks/38: negatives stay NEG_PROB of meeting draws
 TALK_MARGIN = 0.3
 # tasks/31: share of meeting requests whose enrollment follows the deployment rule (amphiondata-58's plan-first, 0.8 for
 # all three corpora: the misses are on such enrollments, the rest keeps the snippet variety of task 28's plan).
@@ -374,7 +375,9 @@ class Meetings(torch.utils.data.IterableDataset):
         weights = [M_WEIGHTS[c] for c in self.corpora]
         while True:
             c = rng.choices(self.corpora, weights)[0]; w = rng.choice(self.windows[c])
-            if PAIR_MEET and rng.random() < PAIR_MEET:
+            # pairs replace only would-be-present draws: P(pair) = PAIR_MEET * (1 - NEG_PROB), and single draws take
+            # their negative with NEG_SINGLE, so negatives stay NEG_PROB of the draws (smoke 12-07: 0.12 without this)
+            if PAIR_MEET and rng.random() < PAIR_MEET * (1 - NEG_PROB):
                 sib = [x for x in self.pairs[c].get(w.get("pair_id"), []) if x["target"] != w["target"]]
                 if sib:
                     got = self.pair(rng, c, w, rng.choice(sib))
@@ -405,7 +408,7 @@ class Meetings(torch.utils.data.IterableDataset):
             cand = [x for x in w["neg"] if x[0] not in talkers]
             cand_first = [x for x in w["neg_first"] if x[0] not in talkers] if first else []
             pool = cand_first or cand
-            neg = rng.random() < NEG_PROB and bool(pool)
+            neg = rng.random() < NEG_SINGLE and bool(pool)
             if neg:
                 cols = [w["talkers"].index(t) for t in talkers]
                 sims = np.array([max(x[2][j] for j in cols) for x in pool])
