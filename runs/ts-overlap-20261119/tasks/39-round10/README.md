@@ -45,4 +45,5 @@
 
 ## 进展
 
-- 12-08 配置生成，开发机 CPU 数据预检中（`job_t32_preflight.sh t39`）。启动脚本 [launch_t39.sh](../../scripts/launch_t39.sh)（launch_t37.sh 的副本）。
+- 12-08 配置生成，开发机 CPU 数据预检两个方案都通过（事件声池 2,536 条 = 2,590 − 54）。
+- 12-08 03:46 UTC 两个方案已提交，排队中：b4796 `pt-1e8uth79`（`attempts-b4796/001`），b823 `pt-9de0ypt5`（`attempts-b823/001`）。启动器 [launch_t39.sh](../../scripts/launch_t39.sh)（launch_t37.sh 的副本）在离结束 800 步时自动排守门（任务 31 门槛、阿语、葡语、交付 27 组），日志 `task39-round10/launch-<方案>.log`。Flow AF-435 已同步。
