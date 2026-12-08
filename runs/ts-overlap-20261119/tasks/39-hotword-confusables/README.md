@@ -67,3 +67,4 @@
   - 修法（`make_t39_configs.py` 的 `carry_filters`）：先在原版本上算出 n3k 实际用到的行（include ∩ 双引擎清洗通过 − exclude），按新记录自己的原始 ID（不带“数据集@版本:split:”前缀；这类按记录存的版本，读取时就是用原始 ID 比对）写成新的 include 名单（放在 task39-hotword-confusables/records/），新行里去掉这两个过滤项。
   - 核对：12 行里有 11 行的条数和 n3k 预检报告完全一样；mtedx 多 4 条，会被保留的 `max_duration: 120` 在读取时去掉。第二次预检因为名单还带着前缀，又读成空的；去掉前缀后，12 份名单和新版本记录逐条全部对上，已第三次预检。
 - 12-08 04:4xZ：第三次数据预检通过，12 份热词数据的条数和 n3k 完全一致（mtedx 15,915）。arpt 臂已提交：ACP `pt-si4kba28`，`attempts-arpt/001`，启动器 [launch_t39.sh](../../scripts/launch_t39.sh) 会在结束前 800 步自动排守门。
+- 12-08 06:4xZ：arpt 还在排队（ACP 状态 STARTING，未分到节点），同时排队的还有交付线第十轮的两个定位作业。训练开始时间和预计结束时间要往后推。另外，交付线在 oal-clean-teacher 里也用了编号 39（`tasks/39-round10`）。两边的目录和数据路径不重叠，所以本任务暂不改号；合并回主线时再重新编号。
