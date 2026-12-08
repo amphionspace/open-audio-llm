@@ -10,10 +10,15 @@
 | 葡语 | 6 | `pt/` | 对 11.17（t34_pt_report.py） |
 | 换注册换人 | 1 | `pair/` | ts-asr-first-other-pair（12-07 新增）：跟错人、整窗全对、输出塌缩（pair_report.py） |
 | ts-asr-benchmark v16（`asr/ts-asr-benchmark@v16-20261207`，337 划分 142,554 条） | 1 | `v16/` | v15 全部 + 换注册换人、TTS 克隆注册、注册相似度分档、事件声和语气词缺席、跨语种注册；单通道约 55 分钟（按 v12 的速度估） |
+| ts-asr-benchmark v17（`asr/ts-asr-benchmark@v17-20261208`，340 划分；12-08 起替代 v16） | 1 | `v17/` | v16 全部 + 3 个“目标本人只说语气词”划分 257 条（看 miss_rate，和 filler-*-neg 误输出率对照）；`job_v16_eval.sh` / `job_delivery_v2.sh` 默认跑 v17，`BENCH=v16` 复现旧基线 |
 
 - 作业 [job_delivery_v2.sh](../../scripts/job_delivery_v2.sh)，提交 [job_dv2_submit.sh](../../scripts/job_dv2_submit.sh)；1 个节点约 90 分钟。各部分沿用旧 TAG 后缀，原判定脚本不改。
 - 每次发现新问题：先补测试（进 benchmark 或这里），再用 11.17 和当前正式版本在同一栈上补基线。新语种进配方时加入。
 - 待加：俄、日、韩、印尼、泰（数据已登记，进配方时加）。
+
+## v17 基线
+
+12-08 09:24Z 提交 ACP 4 卡作业 pt-9cu7c2d1（11.17、12.05、原阶段 1 终点），日志 /workspace/data/ts-overlap-20261119/v17-baselines/logs，结果待补。
 
 ## v16 基线（12-07 13:04–14:08Z，ACP 4 卡作业 pt-lcxf1cgg，`job_v16_eval.sh`；对比 `ae open-audio-llm compare`，结果 /workspace/data/ts-overlap-20261119/v16-baselines/cmp-*.json）
 

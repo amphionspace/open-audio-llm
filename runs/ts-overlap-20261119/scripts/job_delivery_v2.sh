@@ -3,11 +3,11 @@
 # delivery check in one job on the gate stack (pack-mtp-cap, no MTP, amphion-eval ca7d87f / v6, no reuse):
 #   d27 (the 27 delivery suites, 11.17's delivery config, kept for history) + task 31's gates (asrfull = blank stratum,
 #   core, scene, es, the four meeting suites) + Arabic (7) + context-correction v2 + Portuguese (6) + the enrollment-paired
-#   eval (ts-asr-first-other-pair, new 12-07) + ts-asr-benchmark v16 (once configs/delivery-v2/v16 has its template).
+#   eval (ts-asr-first-other-pair, new 12-07) + ts-asr-benchmark v17 (configs/delivery-v2/v17; v16 until 12-08).
 # Each part keeps the TAG suffix of the old gate jobs (<T>-d27, <T>-t31gates-asrfull|core|scene|es|meeting, <T>-ar-ar,
 # <T>-ar-ctxv2, <T>-pt-pt), so g3_compare.py / map_gate_runs.py / t34_ar_retention.py / t34_pt_report.py read the runs
-# unchanged; new parts: <T>-pair, <T>-v16. Three chains on the node, balanced by round 8's durations (about 90 min):
-#   GPU 0-3: d27 (two lanes) -> v16 | Arabic -> Portuguese;  GPU 4-5: asrfull -> pair;  GPU 6-7: meeting -> core -> scene -> es -> ctx-v2.
+# unchanged; new parts: <T>-pair, <T>-v17. Three chains on the node, balanced by round 8's durations (about 90 min):
+#   GPU 0-3: d27 (two lanes) -> v17 | Arabic -> Portuguese;  GPU 4-5: asrfull -> pair;  GPU 6-7: meeting -> core -> scene -> es -> ctx-v2.
 # Templates: configs/delivery-v2 (symlinks to the existing template dirs). New languages join when they enter a recipe.
 # usage: job_delivery_v2.sh NAME T [SUB]   (NAME = ae model-cache name, T = tag stem; logs in SUB/gate-T-dv2/logs)
 set -u; umask 000
@@ -22,12 +22,12 @@ export PACK=$E/shared/pack-mtp-cap AE_ENV=$D/ar-baseline/ae-ca7d87f-venv NO_REUS
 export TEMPLATES=$E/configs/delivery-v2 CATALOG=/workspace/data/registry/catalog
 st() { echo "$1 $(date -u +%FT%TZ)" >> $L/status.txt; }
 run() { local tag=$1 gpu=$2 port=$3; shift 3; bash scripts/eval_lanes.sh $NAME $T-$tag $gpu $port "$@" > $L/eval-$tag.log 2>&1; st "$tag rc=$?"; }
-V16=$(cd $E/configs/delivery-v2 && ls v16/after-training-*.yaml 2>/dev/null | sed 's#v16/after-training-\(.*\)\.yaml#v16/\1#' | tr '\n' ' ')
-cd $E; st "start v16=[${V16}]"
+V17=$(cd $E/configs/delivery-v2 && ls v17/after-training-*.yaml 2>/dev/null | sed 's#v17/after-training-\(.*\)\.yaml#v17/\1#' | tr '\n' ' ')
+cd $E; st "start v17=[${V17}]"
 ( run d27 0 19800 \
     "d27/hotword-bench d27/ts-en d27/police d27/hotword-bench-es d27/first-other d27/babble4 d27/ts-es-v1 d27/ts-es-v2 d27/babble3 d27/police-single d27/customer-hotwords d27/scene-asr d27/babble-es d27/crosslingual-en" \
     "d27/asr-benchmark d27/v12 d27/ts-hotwords d27/ts-hotwords-es d27/crosslingual-es d27/customer-ts d27/customer-asr d27/crosslingual d27/chime4 d27/es-asr d27/scene-ts d27/ctx-v1 d27/badcase"
-  ( [ -n "$V16" ] && run v16 0 19860 "$V16" ) &
+  ( [ -n "$V17" ] && run v17 0 19860 "$V17" ) &
   ( run ar-ar 2 19870 "ar/tsarv1 ar/arhw ar/arasr ar/tsarhot ar/tsarv2 ar/xlar ar/arbab"; run pt-pt 2 19880 "pt/tsptv2 pt/ptbab pt/ptasr pt/pthw pt/tshotpt pt/xlpt" ) &
   wait ) &
 ( run t31gates-asrfull 4 19700 "eval-v18avg3-ckpt400-asrfull/asrfull"; run pair 4 19890 "pair/first-other-pair" ) &
