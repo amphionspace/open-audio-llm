@@ -166,7 +166,7 @@ open-audio-llm/
 - **数据**：适用的 clean 训练版本优先并设置 `require_clean_pass: true`；没有 clean 版本时允许原训练集。固定数据版本与真实开发/测试标签，不为通过门槛删难例。
 - **边界**：评测数据、请求与打分在 AmphionEval；顶层不再保留 `src/integrations/`，旧 AmphionASR 能力已合并到 `src/open_audio_llm/integrations/` 和 `examples/`。
 
-规范全文见 [实验目录与配置](docs/guides/experiments.md) 和 [AGENTS.md](AGENTS.md)。
+规范全文见 [实验目录与配置](docs/guides/experiments.md)。
 
 </details>
 

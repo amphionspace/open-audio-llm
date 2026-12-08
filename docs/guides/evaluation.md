@@ -34,7 +34,15 @@ v2 相对 v1 的变化：`checkpoint` 不再保证存在于本地，新增 `chec
 
 - 本项目要部署的模型用 vLLM 的 OpenAI 兼容 HTTP 服务，通过 `open-audio-llm serve --config ...` 启动。服务地址、端口和 `--served-model-name` 以 serve YAML 为准：`serve/vllm.yaml` 为 `8009` / `amphionasr-1.7b`，`serve/tsasr.yaml` 为 `8010` / `tsasr`。
 - 评测开始前检查 `GET /version`（vLLM 版本）和 `GET /v1/models`（实际加载的模型），并记入评测快照。核验失败直接终止，不换后端。
-- 第三方基线按 `AGENTS.md` 的 Inference Backend 规则选择后端，同样以独立进程提供 HTTP 服务或 JSONL worker，并在快照中记录实际后端。
+- 第三方基线按下面的后端规则选择，同样以独立进程提供 HTTP 服务或 JSONL worker，并在快照中记录实际后端。
+
+后端规则：
+
+- 本项目要部署的 checkpoint，评测和对比都用部署推理栈（vLLM 服务，LoRA 合并后加载）。
+- 第三方基线用官方推荐的推理方式并固定版本：官方支持 vLLM 时用 vLLM，否则用官方原生推理，不为评测自行移植。
+- 推理后端、版本和解码参数写在配置里，启动时核验实际生效的后端，并记入 run 快照。失败时不得改用其他后端继续；更换后端就新建 run。
+- 模型推理在模型自己的环境中以独立进程运行（HTTP 服务或 JSONL worker），评测环境不加载模型权重。
+- 跨后端的结果必须使用同一套数据、归一化和打分口径，报告中注明后端。同一模型有多种实现时，先做一致性核对。
 
 ### 3. Qwen3-ASR 系列请求格式
 

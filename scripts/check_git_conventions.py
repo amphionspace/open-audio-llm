@@ -1,4 +1,4 @@
-"""Check branch and commit naming (AGENTS.md "Branch Discipline").
+"""Check branch and commit naming (the user's branch and commit naming rule).
 
 Usage: check_git_conventions.py --branch <name> --range <base>..<head>
 Exits 1 and lists every violation; CI runs it on pull requests.
