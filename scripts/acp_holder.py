@@ -1,4 +1,4 @@
-"""Hold ACP capacity for this project: keep NODES nodes busy with AmphionASR- jobs (AGENTS.md "ACP Compute").
+"""Hold ACP capacity for this project: keep NODES nodes busy with AmphionASR- jobs (docs/guides/acp.md "本项目的占用规则").
 
 Polls the pool; when this project's jobs hold fewer than --nodes nodes and a whole node is idle, submits one
 GPU-burning holder job (scripts/gpu_hold.py) (display name AmphionASR-<--name-stem>-h<HHMM>-free: the suffix marks it as idle

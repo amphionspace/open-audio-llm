@@ -80,7 +80,7 @@ def check(config, attempt=None):
 
 
 def job_name(config, attempt):
-    # Every ACP job of this project starts with AmphionASR- so the pool listing can be filtered by prefix (AGENTS.md).
+    # Every ACP job of this project starts with AmphionASR- so the pool listing can be filtered by prefix (docs/guides/acp.md).
     name = f"{config.get('tracking', {}).get('name', 'open-audio-llm')}-{attempt.name}"
     return name if name.startswith(JOB_PREFIX) else f"{JOB_PREFIX}{name}"
 

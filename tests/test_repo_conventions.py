@@ -9,7 +9,7 @@ ROOT = Path(__file__).parents[1]
 # docs/guides/experiments.md: an experiment root holds only these entries.
 EXPERIMENT_ROOT_ENTRIES = {"README.md", "experiment.yaml", "configs", "scripts", "tasks", "shared", "tracking"}
 WANDB = {"entity": "1016097967-amphion", "project": "open-audio-llm"}
-# Configs whose W&B destination was chosen explicitly (AGENTS.md: "除非用户另有指定").
+# Configs whose W&B destination was chosen explicitly (the user chose them).
 WANDB_EXCEPTIONS = {
     # The published AmphionASR v4 recipe (ab43c4c) logs to its own entity.
     "examples/configs/train/amphionasr-v4-acp.yaml",

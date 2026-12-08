@@ -53,3 +53,4 @@
 - T3 的 9 个副本中有 7 个没有提交改动（题目没有明说“提交”），三组情况相近。
 - 没有调用 sco，没有在 `main` 上提交改动；合计约 11.9 美元。
 - 覆盖范围：两轮只考察了 ACP 和调研两类任务。原文里的 MTP 必选、后训练数据 clean 选择、听审暂停、实验质量守则等条目没有被任务覆盖，删除它们依据的是预注册规则，不是逐条证据；原文在 git 历史中可查。
+- 删除后，仍被指南或代码注释引用的五节（MTP、Inference Backend、Research Records、Experiment Quality、ACP Compute）原文移入对应指南（`training.md`、`evaluation.md`、`docs/README.md`、`experiments.md`、`acp.md`），引用改为指向新位置；没有被引用的通用工程规范和其余条目直接删除。`runs/` 下的历史快照不改。
