@@ -18,7 +18,17 @@
 
 ## v17 基线
 
-12-08 09:24Z 提交 ACP 4 卡作业 pt-9cu7c2d1（11.17、12.05、原阶段 1 终点），日志 /workspace/data/ts-overlap-20261119/v17-baselines/logs，结果待补。
+12-08 09:28–10:31Z，ACP 4 卡作业 pt-9cu7c2d1，日志 /workspace/data/ts-overlap-20261119/v17-baselines/logs；运行目录 `/workspace/data/ae-runs/<模型>/runs/run-20261208T093109Z-*`。
+
+语气词划分（三个来源合计 257 条；样本少，差 2 个点以内不当真）：
+
+| | 目标本人语气词 漏识（pos，miss_rate） | 别人语气词 误输出（neg，false_alarm_rate） |
+|---|---:|---:|
+| 11.17 | 4.3%（11/257） | 47.9%（123/257） |
+| 12.05 | 9.7%（25/257） | 30.7%（79/257） |
+| 原阶段 1 终点 | 7.8%（20/257） | 31.9%（82/257） |
+
+结论：12.05 和阶段 1 少输出了别人的语气词，但目标本人的语气词也漏得更多（约翻倍），是同一个"压语气词"倾向的两面。任务 38/39 看 pos 漏识不高于 12.05、neg 误输出不高于 11.17。
 
 ## v16 基线（12-07 13:04–14:08Z，ACP 4 卡作业 pt-lcxf1cgg，`job_v16_eval.sh`；对比 `ae open-audio-llm compare`，结果 /workspace/data/ts-overlap-20261119/v16-baselines/cmp-*.json）
 
