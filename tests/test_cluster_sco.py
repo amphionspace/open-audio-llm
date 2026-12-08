@@ -106,3 +106,14 @@ def test_holder_names_end_in_free_and_holding_is_capped_at_three_nodes(monkeypat
     monkeypatch.setattr(sys, "argv", ["acp_holder.py", "--config", "unused.yaml", "--nodes", "4"])
     with pytest.raises(SystemExit):
         holder.main()
+
+
+def test_legacy_prefix_in_tracking_name_is_rejected(tmp_path):
+    keys = dict.fromkeys(cluster.REQUIRED, "x")
+    config = {"cluster": {**keys, "kind": "acp", "mounts": [f"vol:{tmp_path}"]},
+              "task": {"kind": "train"}, "runtime": {"distributed": True},
+              "tracking": {"name": "ASR-zh-demo"}}
+    with pytest.raises(ValueError, match="legacy"):
+        cluster.check(config)
+    config["tracking"]["name"] = "AmphionASR-zh-demo"
+    cluster.check(config)
