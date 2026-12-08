@@ -13,6 +13,7 @@
 #   r6: the sixth round's CE streams (English plain-ASR rows x2, make_t32_r6_configs.py; the replay stream is round 5's)
 #   t34pt: tasks/34 (stage 3, Portuguese) CE and replay streams (make_t34_pt_configs.py), reports in task34-stage3-pt/preflight
 #   t35: tasks/35 arms fix (CE) and pt (CE + replay) (make_t35_configs.py), code-v7 (hotword_negative), reports in task35-round8/preflight
+#   t39: tasks/39 arms b4796 / b823 (CE; replay = t35's pt) (make_t39_configs.py), code-v7, reports in task39-round10/preflight
 #   t37: tasks/37 arms n6k / n3k (CE; replay = t35's pt, already passed) (make_t37_configs.py), code-v7, reports in task37-round9/preflight
 set -u
 MODE=${1:-ctxkl}
@@ -21,6 +22,7 @@ O=/workspace/data/ts-overlap-20261119/task32-stage2/preflight
 [ "$MODE" = t34pt ] && O=/workspace/data/ts-overlap-20261119/task34-stage3-pt/preflight
 CODE=code-v5; [ "$MODE" = t35 ] && O=/workspace/data/ts-overlap-20261119/task35-round8/preflight && CODE=code-v7
 [ "$MODE" = t37 ] && O=/workspace/data/ts-overlap-20261119/task37-round9/preflight && CODE=code-v7
+[ "$MODE" = t39 ] && O=/workspace/data/ts-overlap-20261119/task39-round10/preflight && CODE=code-v7
 mkdir -p $O
 export PYTHONPATH=$E/shared/$CODE/src:$E/shared/$CODE/audio-data-contract-src AUDIO_DATA_ROOTS_FILE=/workspace/data/registry/roots.json
 export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
@@ -41,6 +43,7 @@ case $MODE in
   t34pt) run t34-ce-pt $E/configs/t34-ce-data-pt.yaml 1; run t34-replay-pt $E/configs/t34-replay-data-pt.yaml 1 ;;
   t35) run t35-ce-fix $E/configs/t35-ce-data-fix.yaml 1; run t35-ce-pt $E/configs/t35-ce-data-pt.yaml 1
        run t35-replay-pt $E/configs/t35-replay-data-pt.yaml 1 ;;
+  t39) run t39-ce-b4796 $E/configs/t39-ce-data-b4796.yaml 1; run t39-ce-b823 $E/configs/t39-ce-data-b823.yaml 1 ;;
   t37) run t37-ce-n6k $E/configs/t37-ce-data-n6k.yaml 1; run t37-ce-n3k $E/configs/t37-ce-data-n3k.yaml 1 ;;
   formal) run t32-stage2 $E/configs/train-data-t32-stage2.yaml 6 ;;
   *) echo "unknown mode $MODE"; exit 2 ;;
