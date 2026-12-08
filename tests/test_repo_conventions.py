@@ -9,6 +9,11 @@ ROOT = Path(__file__).parents[1]
 # docs/guides/experiments.md: an experiment root holds only these entries.
 EXPERIMENT_ROOT_ENTRIES = {"README.md", "experiment.yaml", "configs", "scripts", "tasks", "shared", "tracking"}
 WANDB = {"entity": "1016097967-amphion", "project": "open-audio-llm"}
+# Configs whose W&B destination was chosen explicitly (AGENTS.md: "除非用户另有指定").
+WANDB_EXCEPTIONS = {
+    # The published AmphionASR v4 recipe (ab43c4c) logs to its own entity.
+    "examples/configs/train/amphionasr-v4-acp.yaml",
+}
 
 
 def tracked(*paths):
@@ -37,7 +42,7 @@ def test_experiment_roots_hold_only_the_standard_entries():
 
 def test_wandb_runs_go_to_the_project_entity():
     for name in tracked("runs", "examples"):
-        if not name.endswith((".yaml", ".yml")):
+        if not name.endswith((".yaml", ".yml")) or name in WANDB_EXCEPTIONS:
             continue
         config = yaml.safe_load((ROOT / name).read_text())
         tracking = config.get("tracking") if isinstance(config, dict) else None
