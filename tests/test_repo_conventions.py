@@ -1,0 +1,51 @@
+"""Repository rules that used to live only in AGENTS.md."""
+import subprocess
+from pathlib import Path
+
+import yaml
+from packaging.requirements import Requirement
+
+ROOT = Path(__file__).parents[1]
+# docs/guides/experiments.md: an experiment root holds only these entries.
+EXPERIMENT_ROOT_ENTRIES = {"README.md", "experiment.yaml", "configs", "scripts", "tasks", "shared", "tracking"}
+WANDB = {"entity": "1016097967-amphion", "project": "open-audio-llm"}
+# Configs whose W&B destination was chosen explicitly (AGENTS.md: "除非用户另有指定").
+WANDB_EXCEPTIONS = {
+    # The published AmphionASR v4 recipe (ab43c4c) logs to its own entity.
+    "examples/configs/train/amphionasr-v4-acp.yaml",
+}
+
+
+def tracked(*paths):
+    return subprocess.run(["git", "ls-files", *paths], cwd=ROOT, capture_output=True, text=True,
+                          check=True).stdout.split()
+
+
+def test_constraints_hold_only_canonical_pins():
+    # Extras belong in the install command or optional dependencies, not in constraints.
+    for path in (ROOT / "constraints").glob("*.txt"):
+        for line in path.read_text().splitlines():
+            line = line.split("#", 1)[0].strip()
+            if line:
+                requirement = Requirement(line)
+                assert not requirement.extras, f"{path.name}: {line}"
+                assert requirement.name == requirement.name.lower(), f"{path.name}: {line}"
+
+
+def test_experiment_roots_hold_only_the_standard_entries():
+    files = [Path(f) for f in tracked("runs")]
+    roots = {f.parent for f in files if len(f.parts) == 3 and f.name == "experiment.yaml"}
+    for root in roots:
+        entries = {f.parts[2] for f in files if len(f.parts) > 2 and f.parts[1] == root.name}
+        assert entries <= EXPERIMENT_ROOT_ENTRIES, f"{root}: {sorted(entries - EXPERIMENT_ROOT_ENTRIES)}"
+
+
+def test_wandb_runs_go_to_the_project_entity():
+    for name in tracked("runs", "examples"):
+        if not name.endswith((".yaml", ".yml")) or name in WANDB_EXCEPTIONS:
+            continue
+        config = yaml.safe_load((ROOT / name).read_text())
+        tracking = config.get("tracking") if isinstance(config, dict) else None
+        for key, value in WANDB.items():
+            if isinstance(tracking, dict) and key in tracking:
+                assert tracking[key] == value, f"{name}: tracking.{key}"

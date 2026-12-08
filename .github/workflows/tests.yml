@@ -33,3 +33,20 @@ jobs:
       - run: .venv/bin/python -m pytest -q -rs tests
         env:
           PYTHONPATH: src
+
+  conventions:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The commit range needs the base branch history.
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      # Branch names come from the PR author; pass them through env, not shell interpolation.
+      - env:
+          BRANCH: ${{ github.head_ref }}
+          RANGE: ${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}
+        run: python3 scripts/check_git_conventions.py --branch "$BRANCH" --range "$RANGE"

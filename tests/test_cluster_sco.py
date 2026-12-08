@@ -106,3 +106,43 @@ def test_holder_names_end_in_free_and_holding_is_capped_at_three_nodes(monkeypat
     monkeypatch.setattr(sys, "argv", ["acp_holder.py", "--config", "unused.yaml", "--nodes", "4"])
     with pytest.raises(SystemExit):
         holder.main()
+
+
+def test_legacy_prefix_in_tracking_name_is_rejected(tmp_path):
+    keys = dict.fromkeys(cluster.REQUIRED, "x")
+    config = {"cluster": {**keys, "kind": "acp", "mounts": [f"vol:{tmp_path}"]},
+              "task": {"kind": "train"}, "runtime": {"distributed": True},
+              "tracking": {"name": "ASR-zh-demo"}}
+    with pytest.raises(ValueError, match="legacy"):
+        cluster.check(config)
+    config["tracking"]["name"] = "AmphionASR-zh-demo"
+    cluster.check(config)
+
+
+@pytest.mark.parametrize("listing", [(1, "Error: 404 page not found"), (0, ""), (0, "Error: token expired\n")])
+def test_holder_skips_the_round_when_the_job_listing_is_unusable(tmp_path, monkeypatch, listing):
+    # 2026-11-04: a failed listing read as 0 nodes and submitted a third node; 9/9 agent fixes missed the exit-0 cases.
+    import importlib.util
+    import sys
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location("acp_holder", Path(__file__).parents[1] / "scripts/acp_holder.py")
+    holder = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(holder)
+    calls = []
+
+    def run_sco(cluster, *args):
+        calls.append(args)
+        return listing if "list" in args else (0, "|   GPU_NUMBER    |  40  |  32  |  8  |  0 |\n")
+
+    def stop(_):
+        raise StopIteration
+
+    config = tmp_path / "train.yaml"
+    config.write_text('{"cluster": {"workspace": w, "aec2": a}, "runtime": {"python": p}}')
+    monkeypatch.setattr(holder, "run_sco", run_sco)
+    monkeypatch.setattr(holder, "refresh_sco", lambda cluster: False)
+    monkeypatch.setattr(holder.time, "sleep", stop)
+    monkeypatch.setattr(sys, "argv", ["acp_holder.py", "--config", str(config)])
+    with pytest.raises(StopIteration):
+        holder.main()
+    assert not any("create" in args for args in calls)

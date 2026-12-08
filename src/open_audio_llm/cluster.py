@@ -66,6 +66,9 @@ def check(config, attempt=None):
         if python and not os.path.isabs(python):
             # A bare name would resolve inside the image, not to the configured env.
             raise ValueError(f"{section}.python must be an absolute path for cluster jobs")
+    if str(config.get("tracking", {}).get("name", "")).startswith(LEGACY_JOB_PREFIX):
+        raise ValueError(f"tracking.name must not use the legacy {LEGACY_JOB_PREFIX} prefix; "
+                         f"start it with {JOB_PREFIX} or leave the prefix to job_name")
     roots = mount_points(cluster)
     candidates = list(local_paths(config)) + ([str(attempt)] if attempt else [])
     hidden = sorted(
