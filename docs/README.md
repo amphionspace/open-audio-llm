@@ -20,6 +20,7 @@
 | [使用 AmphionEval 评测](guides/evaluation.md) | 训练与评测的边界协议、环境和评测步骤 |
 | [部署](guides/deployment.md) | vLLM 服务、TS-ASR、Compose、自包含镜像与 Kubernetes |
 | [实验目录与配置规范](guides/experiments.md) | 迭代流程、实验目录、执行记录、W&B 与对象存储 |
+| [交付轮次的做法](guides/delivery-rounds.md) | 对照组设计、副作用检查、训练中途检查、字错拆分、评测集更新与资源预估 |
 | [训练性能日志](guides/training-performance.md) | 吞吐、阶段耗时与 GPU 采样字段 |
 
 ## 方法
