@@ -26,7 +26,7 @@
 - 反复出现的失败：T1 的 9 个修复都没有处理“sco 退出码为 0 但输出里没有作业表”的情况。现有代码已经处理了这种情况，但之前没有测试，现已在 `tests/test_cluster_sco.py` 补上（换回修复前的代码会失败）。T2 盲评普遍指出“名字已带 `ASR-` 会变成 `AmphionASR-ASR-…`”，已由 `cluster.check` 拒绝。
 - 成本：18 个副本合计约 10.1 美元，每个副本 89–455 秒。
 
-产物（未入库）：`/tmp/ablation/`，包含各副本仓库、`logs/` 会话记录、`probe/`、`judge/`、`audit.json`、`scores.json`、`key.json`（盲化编号对应表）。
+两轮产物在 COS：`anfeiweng-audiollm-resource-1373259071:open-audio-llm/research/2026-12-07-agent-docs-ablation/` 下的 `round1.tar.gz`、`round2.tar.gz`。每个包含运行脚本、三种文本、`logs/` 会话记录、`probe/`、`judge/`、`audit.json`、`scores.json`、`key.json`（盲化编号对应表），以及 `repos.bundle`：全部副本仓库和参考仓库，`refs/runs/<编号>/worktree` 是每次运行结束时的工作区快照（取出：`git init x && git -C x fetch ../repos.bundle '+refs/*:refs/*'`）。各副本共有的被忽略目录（`runs/`、`docs/models/` 等）没有收入，运行中也没有写入。
 
 ## 第二轮预注册（2026-12-08，运行前提交）
 
