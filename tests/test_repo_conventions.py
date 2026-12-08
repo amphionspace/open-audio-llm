@@ -40,6 +40,13 @@ def test_experiment_roots_hold_only_the_standard_entries():
         assert entries <= EXPERIMENT_ROOT_ENTRIES, f"{root}: {sorted(entries - EXPERIMENT_ROOT_ENTRIES)}"
 
 
+def test_no_build_artifacts_are_tracked():
+    # Run snapshots are force-added, which bypasses .gitignore; tracked bytecode then shows as modified in every
+    # checkout that runs the code. Cleaned in 76de649 (2026-10-19) and force-added again on 10-28 and 10-30.
+    artifacts = [f for f in tracked() if "__pycache__/" in f or f.endswith((".pyc", ".pyo")) or ".egg-info/" in f]
+    assert not artifacts, f"untrack with git rm --cached: {artifacts[:5]} ({len(artifacts)} files)"
+
+
 def test_wandb_runs_go_to_the_project_entity():
     for name in tracked("runs", "examples"):
         if not name.endswith((".yaml", ".yml")) or name in WANDB_EXCEPTIONS:
