@@ -55,3 +55,5 @@
 - 12-07 04:35 UTC：ACP 冒烟（1 节点 60 步）`pt-2of6lv6o` 已提交；启动前已把运行拷贝换成含 `PAIR_MEET` 的版本，所以两种成对样本都在冒烟里。
 - 12-07 05:1x UTC：冒烟在排队（池里空卡分散，凑不出整节点）。
 - 12-07 06:29 UTC 冒烟完成（05:31 起，启动约 55 分钟，60 步 3 分钟，rc=0，存了 step60.pt；显存 18 GB）。仿真流成对占 24%（`train/sim_pair_frac`）。**会议流的负样本比例掉到 12%**：成对抽样把一半抽样占走、而成对都是在场样本。已改：成对只占本来是在场的那部分抽样（概率 `PAIR_MEET × (1 − NEG_PROB)`），单条抽样的负样本概率相应提高到 `NEG_SINGLE`，使负样本仍占抽样的一半；按 80% 的窗有兄弟窗口模拟，负样本占会议样本 44.5%（原 50%），成对占 33%。改动只在抽样概率，不再单独冒烟，正式训练第一个日志点核对 `train/meeting_neg_frac`。
+- 12-07 20:47Z 正式训练 `pt-z2ebgxjy`（2 节点）开跑，12-08 19:09Z 两节点 rc=0 训完，存第 1、2、3 万步（`/workspace/data/ts-overlap-20261119/task38-stage1-paired/pair/ckpt/`）。守门晚排约 7 小时（没有像第十轮那样在启动器里串联守门）。
+- 12-09 02:40Z 起 [launch_t38_gate.sh](../../scripts/launch_t38_gate.sh)：导出三个步数（只换编码器，进 ae 缓存 `ts-overlap-t38-pair-s<步>`）→ 第 3 万步交付组 v2（任务 31 门槛、成对评测、d27 含 ctx-v1 / first-other、阿语、葡语、v17；`gate-t38s30k-dv2/`）→ 跑完自动提交注册依赖白盒（`followwrong/`）。日志 `task38-stage1-paired/gate-launch.log`。
