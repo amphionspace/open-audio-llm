@@ -3,7 +3,7 @@
 # the stack of the 11.17 gate runs). Configs are written to configs/eval-TAG/ from the 11.17-era templates.
 # LANE_MTP_TOKENS=k turns MTP on (a package self-check); the gates run without it.
 # ASR_ONLY=1: suites that only use the plain ASR server; each lane then takes one GPU and starts no TS server.
-# Usage: [LANE_GPU_UTIL=f] [ONE_GPU=1] [TS_ONLY=1] [PACK=DIR] [MODEL_DIR=DIR] [LANE_MTP_TOKENS=k] [ASR_ONLY=1] [TEMPLATES=DIR] [CATALOG=DIR] [ROOTS=FILE] [AE_ENV=DIR] [NO_REUSE=1] eval_lanes.sh CACHE_NAME TAG GPU_BASE PORT_BASE "LANE1 suites" ...
+# Usage: [SERVE_PY=python] [LANE_GPU_UTIL=f] [ONE_GPU=1] [TS_ONLY=1] [PACK=DIR] [MODEL_DIR=DIR] [LANE_MTP_TOKENS=k] [ASR_ONLY=1] [TEMPLATES=DIR] [CATALOG=DIR] [ROOTS=FILE] [AE_ENV=DIR] [NO_REUSE=1] eval_lanes.sh CACHE_NAME TAG GPU_BASE PORT_BASE "LANE1 suites" ...
 # (suite = <template dir>/<name>; TEMPLATES holds the template dirs, CATALOG is the data catalog, default the registry;
 # AE_ENV = a venv made with --system-site-packages on the shared amphion-eval env plus a pinned amphion-eval, for eval
 # sets and scoring newer than that env, e.g. the Arabic sets. Not PYTHONPATH: after-training drops it when it starts the
@@ -12,7 +12,7 @@
 # and options, and its inference identity does not see a runtime change such as the output cap of shared/pack-mtp-cap.
 set -u; umask 000
 NAME=$1; T=$2; GB=$3; PB=$4; shift 4
-ENVS=/workspace/workspace/mingdong/miniconda3/envs; PY=$ENVS/vllm-serving/bin/python
+ENVS=/workspace/workspace/mingdong/miniconda3/envs; PY=${SERVE_PY:-$ENVS/vllm-serving/bin/python}  # SERVE_PY: e.g. vllm-serving-032 for a vLLM 0.32 package
 E=/workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119
 # MODEL_DIR serves a model directory as it is (a delivery package's model/) instead of the ae cache entry of NAME.
 M=${MODEL_DIR:-$(bash /workspace/workspace/mingdong/scratch/acp-dev/ae-models.sh fetch $NAME)} || { echo "fetch $NAME failed"; exit 2; }

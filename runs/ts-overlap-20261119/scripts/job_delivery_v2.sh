@@ -9,7 +9,8 @@
 # unchanged; new parts: <T>-pair, <T>-v17. Three chains on the node, balanced by round 8's durations (about 90 min):
 #   GPU 0-3: d27 (two lanes) -> v17 | Arabic -> Portuguese;  GPU 4-5: asrfull -> pair;  GPU 6-7: meeting -> core -> scene -> es -> ctx-v2.
 # Templates: configs/delivery-v2 (symlinks to the existing template dirs). New languages join when they enter a recipe.
-# usage: job_delivery_v2.sh NAME T [SUB]   (NAME = ae model-cache name, T = tag stem; logs in SUB/gate-T-dv2/logs)
+# usage: [PACK=DIR SERVE_PY=python MODEL_DIR=DIR] job_delivery_v2.sh NAME T [SUB]   (defaults: the vLLM 0.18 gate stack;
+#   a vLLM 0.32 package: PACK=<package> SERVE_PY=<vllm-serving-032 python> MODEL_DIR=<package>/model)   (NAME = ae model-cache name, T = tag stem; logs in SUB/gate-T-dv2/logs)
 set -u; umask 000
 NAME=$1; T=$2; SUB=${3:-delivery-v2}
 E=/workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119; D=/workspace/data/ts-overlap-20261119
@@ -18,7 +19,7 @@ echo "node ip $(hostname -I) $(date -u +%FT%TZ)" > $L/node-0.txt
 AEM=/workspace/workspace/mingdong/scratch/acp-dev/ae-models.sh
 for _ in $(seq 90); do bash $AEM fetch $NAME > /dev/null 2>&1 && break; sleep 60; done
 bash $AEM fetch $NAME > /dev/null 2>&1 || { echo "$NAME not cached $(date -u +%FT%TZ)" >> $L/status.txt; exit 3; }
-export PACK=$E/shared/pack-mtp-cap AE_ENV=$D/ar-baseline/ae-ca7d87f-venv NO_REUSE=1 WB_PROXY=http://10.119.18.112:17922
+export PACK=${PACK:-$E/shared/pack-mtp-cap} AE_ENV=$D/ar-baseline/ae-ca7d87f-venv NO_REUSE=1 WB_PROXY=http://10.119.18.112:17922
 export TEMPLATES=$E/configs/delivery-v2 CATALOG=/workspace/data/registry/catalog
 st() { echo "$1 $(date -u +%FT%TZ)" >> $L/status.txt; }
 run() { local tag=$1 gpu=$2 port=$3; shift 3; bash scripts/eval_lanes.sh $NAME $T-$tag $gpu $port "$@" > $L/eval-$tag.log 2>&1; st "$tag rc=$?"; }
