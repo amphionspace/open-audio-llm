@@ -1,0 +1,35 @@
+tags: &id001
+- en
+- target-speaker
+groups:
+- name: LibriSpeechMix 2mix
+  section: LibriSpeechMix（官方列表）
+  labels:
+  - librispeechmix-test-clean-2mix
+  description: LibriSpeechMix test-clean 2mix：2 人部分重叠，每个说话人轮流当目标，按全集累计词错率
+- name: LibriSpeechMix 3mix
+  section: LibriSpeechMix（官方列表）
+  labels:
+  - librispeechmix-test-clean-3mix
+  description: LibriSpeechMix test-clean 3mix：3 人部分重叠，每个说话人轮流当目标，按全集累计词错率
+sampling_rate: 16000
+enroll_seconds: 5
+evaluation:
+- dataset_id: librispeechmix
+  version: official-test-v1-20261209
+  split: test-clean-2mix
+  task: ts_asr
+  label: librispeechmix-test-clean-2mix
+  display: LibriSpeechMix 2mix
+  description: LibriSpeechMix test-clean 2mix，官方混音；注册为官方 speaker_profile 的 2 句（客户端取前
+    N 秒）
+  tags: *id001
+- dataset_id: librispeechmix
+  version: official-test-v1-20261209
+  split: test-clean-3mix
+  task: ts_asr
+  label: librispeechmix-test-clean-3mix
+  display: LibriSpeechMix 3mix
+  description: LibriSpeechMix test-clean 3mix，官方混音；注册为官方 speaker_profile 的 2 句（客户端取前
+    N 秒）
+  tags: *id001

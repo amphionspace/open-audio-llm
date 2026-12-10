@@ -1,0 +1,23 @@
+# delivery-v3：公开 LibriSpeechMix 2mix/3mix 观察项（amphion-eval-1d 的 diag/at-v18aes-5s.yaml；数据目录见 job_delivery_v3.sh）。
+# 诊断（不发布）：amphionasr-1.7b-v3-v18aes-mtp-candidate-20261117 跑 LSM 2mix/3mix，注册 5 秒
+suite_id: asr-regression-native@1
+model_name: amphionasr-1.7b-v3-v18aes-mtp-candidate-20261117
+evaluator: ts-asr
+data_config: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/delivery-v3/lsm/eval-set-lsm23.yaml
+tsasr_server_url: http://127.0.0.1:18732
+tsasr_served_model: v18aes-public-ts
+worker_timeout: 600
+output_root: /workspace/data/ae-runs/diag-public-ts/v18aes-5s
+parameters:
+  split_group: evaluation
+  samples_per_source: 0
+  batch_size: 32
+  max_new_tokens: 512
+  seed: 42
+  enroll_seconds: 5
+wandb:
+  entity: 1016097967-amphion
+  project: open-audio-llm
+publish:
+  enabled: false
+  model_info: {origin: ours, mode: offline, params: 1.7B, license: internal}
