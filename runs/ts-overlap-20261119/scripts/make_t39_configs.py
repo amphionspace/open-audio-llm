@@ -11,7 +11,12 @@ same start = 12.05 weights, teacher, LR, code-v7) with only the hotword data cha
    Arabic hotword recall dropped), and the zh confusable row takes half of the same dataset's plain asr row weight
    instead of adding ZH_WEIGHT, so the dataset's share of the mix stays at n3k's (arptzh tripled wenetspeech and
    output more on babble / empty audio).
+4. Arms num30 / num50 (--numbers DS@VER [--max-hotwords 50], 12-10, Dingqiao number readout): n3k exactly (no pt / ar
+   swaps) + one Chinese phone / ID readout asr_hotwords row, weight NUM_WEIGHT (half its 22k records), whose
+   metadata.confusable_hotwords are 5-50 police words nobody says; num50 also raises max_hotwords 30 -> 50 (online
+   lists are <= 50; at 30 the confusable list is cut to 30). n3k is the control for both.
 usage: oal-train python -I make_t39_configs.py [--zh DS@VER [--zh-include FILE] [--zh-split] [--no-ar]]
+       oal-train python -I make_t39_configs.py --numbers DS@VER [--max-hotwords 50]
 writes configs/t39-ce-data-<arm>.yaml, t39-replay-data.yaml, train-t39-<arm>.yaml (arm = arpt, arptzh with --zh, ptzh
 with --zh --zh-split --no-ar)"""
 import argparse
@@ -26,6 +31,7 @@ C = E / "configs"
 RANKS = 16
 HWCONF = "-hwconf-v1-20261207"
 ZH_WEIGHT = 13060
+NUM_WEIGHT = 11000
 T37_CE, T35_REPLAY, T37_TRAIN = C / "t37-ce-data-n3k.yaml", C / "t35-replay-data-pt.yaml", C / "train-t37-n3k.yaml"
 EVENTS = ("ts_nonspeech_pool", "events-fsd50k-20261205")
 NAME = "AmphionASR-ts-overlap-t39-{arm}-from-1205r7-t37n3k-hotword-confusables"
@@ -84,22 +90,34 @@ def main():
     ap.add_argument("--zh-include")
     ap.add_argument("--zh-split", action="store_true")
     ap.add_argument("--no-ar", action="store_true")
+    ap.add_argument("--numbers")
+    ap.add_argument("--max-hotwords", type=int, default=30)
     a = ap.parse_args()
     assert a.zh_split == a.no_ar and (a.zh or not a.zh_split), "ptzh = --zh --zh-split --no-ar"
-    arm = "ptzh" if a.zh_split else "arptzh" if a.zh else "arpt"
+    assert not (a.numbers and a.zh) and (a.numbers or a.max_hotwords == 30), "num arms = --numbers [--max-hotwords]"
+    arm = f"num{a.max_hotwords}" if a.numbers else "ptzh" if a.zh_split else "arptzh" if a.zh else "arpt"
 
     replay = yaml.safe_load(T35_REPLAY.read_text())
-    n = swap(replay["train"], ("ar-",))
-    assert n == 3, n
-    if not a.no_ar:
+    if not a.numbers:
+        n = swap(replay["train"], ("ar-",))
+        assert n == 3, n
+    if not (a.no_ar or a.numbers):
         (C / "t39-replay-data.yaml").write_text(
             "# tasks/39 replay stream = configs/t35-replay-data-pt.yaml with the 3 Arabic asr_hotwords rows on their\n"
             f"# {HWCONF[1:]} versions (same ids/weights). Written by scripts/make_t39_configs.py.\n"
             + yaml.safe_dump(replay, allow_unicode=True, sort_keys=False, width=160))
 
     ce = yaml.safe_load(T37_CE.read_text())
-    n = swap(ce["train"], ("pt-",))
-    assert n == 9, n
+    if a.numbers:
+        ds, ver = a.numbers.split("@")
+        assert registered(ds, ver), a.numbers
+        row = {"dataset_id": ds, "version": ver, "split": "train", "task": "asr_hotwords", "weight": NUM_WEIGHT}
+        ce["train"].append(row)
+        assert ce["hotwords"]["max_hotwords"] == 30
+        ce["hotwords"]["max_hotwords"] = a.max_hotwords
+    else:
+        n = swap(ce["train"], ("pt-",))
+        assert n == 9, n
     if a.zh:
         ds, ver = a.zh.split("@")
         assert registered(ds, ver), a.zh
@@ -118,8 +136,10 @@ def main():
     ce["replay"] = {"epoch_samples": epoch, "window_samples": epoch}
     steps = epoch // RANKS
     (C / f"t39-ce-data-{arm}.yaml").write_text(
-        f"# tasks/39 arm {arm}, CE stream = configs/{T37_CE.name} with the 9 Portuguese asr_hotwords rows on their\n"
-        f"# {HWCONF[1:]} versions" + (f" + zh {a.zh} (weight {row['weight']}" + (", taken from its plain asr row" if a.zh_split else "") + ")" if a.zh else "")
+        (f"# tasks/39 arm {arm}, CE stream = configs/{T37_CE.name} + {a.numbers} (weight {NUM_WEIGHT}), max_hotwords "
+         f"{a.max_hotwords}" if a.numbers else
+         f"# tasks/39 arm {arm}, CE stream = configs/{T37_CE.name} with the 9 Portuguese asr_hotwords rows on their\n"
+         f"# {HWCONF[1:]} versions") + (f" + zh {a.zh} (weight {row['weight']}" + (", taken from its plain asr row" if a.zh_split else "") + ")" if a.zh else "")
         + f". Epoch = window = {epoch} = {RANKS} x {steps} steps. Written by scripts/make_t39_configs.py.\n"
         + yaml.safe_dump(ce, allow_unicode=True, sort_keys=False, width=160))
 
@@ -131,7 +151,7 @@ def main():
     reps = [("/workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/t37-ce-data-n3k.yaml",
              f"{here}/t39-ce-data-{arm}.yaml", 2),
             ("/workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/t35-replay-data-pt.yaml",
-             f"{here}/t39-replay-data.yaml" if not a.no_ar else
+             f"{here}/t39-replay-data.yaml" if not (a.no_ar or a.numbers) else
              "/workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/t35-replay-data-pt.yaml", 2),
             ("task37-round9/n3k/checkpoints", f"task39-hotword-confusables/{arm}/checkpoints", 1),
             ("../tasks/37-round9-pt-tsce/attempts-n3k}", f"../tasks/39-hotword-confusables/attempts-{arm}}}", 1),

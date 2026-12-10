@@ -170,3 +170,14 @@
     - numfill 1；
     - owner 混入 14/17。
   - **owner 混入是另一个问题，和热词无关。** 12.05 以来所有模型都是 14–15/17，11.17 只有 1/17。这是目标说话人方向的退步，不在本线的修法里。
+- 12-10 18:2xZ：号码报读数据到了：`police_number_reading_train@hwconf-v1-20261210`，由 audio-data-contract-b3 做，PR #445。
+  - 规模 2.2 万条 / 44.65 h：手机号 8k，身份证 8k，连续相同数字 3k，身份证 + 背景人声 3k。
+  - 全部是 Qwen3-TTS 克隆的合成音。号码与 badcase v4 不重复。
+  - 抽查样例见 `task39-hotword-confusables/numbers-samples-20.md`。
+  - 起了两组对照，都以 n3k 为基线：n3k 配方 + 这份数据（权重 11000），两组只差 max_hotwords。
+    | 组 | ACP 作业 | max_hotwords | 步数 |
+    |---|---|---|---|
+    | num30 | `pt-n8pzu3eu` | 30（同 n3k） | 21,464 |
+    | num50 | `pt-no6pk9h4` | 50（同线上） | 21,464 |
+  - max_hotwords 在 CE 流里全局生效；replay 流仍是 30。
+  - 判法：badcase v4 加平常的守门，对比 n3k。
