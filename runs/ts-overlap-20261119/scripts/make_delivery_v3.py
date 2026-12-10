@@ -1,5 +1,6 @@
 """configs/delivery-v3: the delivery-v2 gate templates moved to the eval sets of the 12-10 benchmark audit (amphion-eval
-84a4540; zh v20, en v3, es/pt/ar v4, crosslingual v2, first-other-pair v2, tdtech/badcase v4). Every old TS set is a label
+84a4540; zh v20, en v4, es/pt/ar v4, crosslingual v2, first-other v4, first-other-pair v2, TS hotwords v2, tdtech/badcase
+v4; en v4, hotwords v2 and first-other v4 are the 12-10 follow-up audit releases, adc #443/#444, amphion-eval !199). Every old TS set is a label
 subset of its replacement, so suites that would now point at the same set are merged (v12 + v17 -> zh; es v1 + v2 -> es;
 ar v1 + v2 -> tsar). The t31-gate lanes that repeated a d27 suite with the same config (core v12/tsen/custts, es esasr/tses,
 scene, asrfull) are dropped: their runs were identical to the d27 ones. New: lsm (public LibriSpeechMix 2mix/3mix, observation).
@@ -10,7 +11,7 @@ E = Path(__file__).resolve().parents[1]
 V2, V3 = E / "configs/delivery-v2", E / "configs/delivery-v3"
 NEW = {
     "open-audio-llm/ts-asr-benchmark@v12-20261022": "asr/ts-asr-benchmark@v20-20261210",
-    "open-audio-llm/ts-asr-benchmark-en@v1-20261031": "asr/ts-asr-benchmark-en@v3-20261210",
+    "open-audio-llm/ts-asr-benchmark-en@v1-20261031": "asr/ts-asr-benchmark-en@v4-20261210",
     "open-audio-llm/ts-asr-benchmark-es@v2-20261111": "asr/ts-asr-benchmark-es@v4-20261210",
     "asr/ts-asr-benchmark-ar@v2-20261127": "asr/ts-asr-benchmark-ar@v4-20261210",
     "asr/ts-asr-benchmark-pt@v2-20261117": "asr/ts-asr-benchmark-pt@v4-20261210",
@@ -21,6 +22,11 @@ NEW = {
     "asr/ts-asr-crosslingual-pt@v1-20261117": "asr/ts-asr-crosslingual-pt@v2-20261210",
     "open-audio-llm/ts-asr-first-other-pair@v1-20261207": "asr/ts-asr-first-other-pair@v2-20261210",
     "tdtech/badcase@v3-20261104": "tdtech/badcase@v4-20261210",
+    "open-audio-llm/ts-asr-first-other@v3-20261105": "asr/ts-asr-first-other@v4-20261210",
+    "open-audio-llm/ts-asr-hotwords@v1-20261102": "asr/ts-asr-hotwords@v2-20261210",
+    "open-audio-llm/ts-asr-hotwords-es@v1-20261111": "asr/ts-asr-hotwords-es@v2-20261210",
+    "asr/ts-asr-hotwords-pt@v1-20261117": "asr/ts-asr-hotwords-pt@v2-20261210",
+    "asr/ts-asr-hotwords-ar@v1-20261127": "asr/ts-asr-hotwords-ar@v2-20261210",
 }
 # (v3 dir, v3 name) <- (v2 dir, v2 name); None = dropped
 PLAN = {"d27": {"v12": "zh", "ts-en": "en", "ts-es-v1": None, "ts-es-v2": "es"},
