@@ -65,3 +65,4 @@
   - 本轮的对照问题有了答案：阿语背景人声池从 823 段加到 4,796 段，会把模型整体往“不输出”推，b4796 在交付 27 组上有 12 项回退，b823 只有 3 项。后续配方用 823 段。
   - 但第九轮热词评测里 GigaSpeech 多出的不出字不是背景人声池引起的：两个方案几乎一样（b823 6,730、b4796 6,822、第九轮 n6k 6,847，12.05 是 2,269），原因还要另查。
   - b823 剩下的问题：ts-es-v1 / v2、crosslingual-en 漏识小幅回退（听审中；ts-es 的部分条目出在 enroll-short1、stress-office 的坏注册音上，amphiondata-d2 正在修，es 新版 `ts-asr-benchmark-es@v3`，发版后按 ID 重算），以及阿语 k50_no_gold 线边 +0.56。
+- 12-10 04:4xZ 数据侧已登记修好的版本 `ts_asr_benchmark@es-v1-enroll-fix-20261209` 等（重做了 enroll-short1、enroll-lead_silence、stress-office 三类子集）；评测集 `ts-asr-benchmark-es@v3` 还没发。先把这三类子集从 b823 对 12.05 的漏识比较中排除：ts-es-v1 仍是 2.40% → 3.07%（+0.67，新增 47 条、修好 3 条），v2 是 2.07% → 2.72%（+0.65）。仍超过 0.5 的余量，所以修测试集不改变 b823“没达标”的判定。
