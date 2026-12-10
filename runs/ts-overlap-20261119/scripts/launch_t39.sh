@@ -5,12 +5,12 @@
 # 2. 800 steps before the end, queue the final gate of the last checkpoint:
 #    fix: task 31 gates (incl. asrfull for the blank-stratum gate), Arabic suites, the 27 delivery suites;
 #    pt:  the same plus the Portuguese suites.
-# usage (dev machine, background): launch_t39.sh arpt|arptzh   (log: task39-hotword-confusables/launch-<arm>.log)
+# usage (dev machine, background): launch_t39.sh arpt|arptzh|ptzh   (log: task39-hotword-confusables/launch-<arm>.log)
 set -u; umask 002
 ARM=$1; SMOKE=${2:-}
 E=/workspace/workspace/mingdong/repo/oal-hotword-conf/runs/ts-overlap-20261119; G=/workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119; K=/workspace/data/ts-overlap-20261119/task39-hotword-confusables
 PY=/workspace/workspace/mingdong/miniconda3/envs/oal-train/bin/python
-case $ARM in arpt|arptzh) PARTS="t31gates ar pt d27" ;; *) echo "arm arpt|arptzh"; exit 2 ;; esac
+case $ARM in arpt|arptzh|ptzh) PARTS="t31gates ar pt d27" ;; *) echo "arm arpt|arptzh|ptzh"; exit 2 ;; esac
 if [ "$SMOKE" = smoke ]; then CFG=smoke-acp-train-t39-$ARM.yaml; AD=attempts-smoke-acp-$ARM; else CFG=train-t39-$ARM.yaml; AD=attempts-$ARM; fi
 N=$(grep -oE '^  steps: [0-9]+' $E/configs/$CFG | grep -oE '[0-9]+'); Q=$((N - 800)); CK=$K/$ARM/checkpoints
 log() { echo "$1 $(date -u +%FT%TZ)"; }
