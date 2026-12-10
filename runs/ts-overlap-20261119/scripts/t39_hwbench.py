@@ -6,8 +6,9 @@ usage: python3 -I t39_hwbench.py BASE_RUN_DIR ARM_RUN_DIR [--name ARM]
 import argparse
 import collections
 import json
-import random
 from pathlib import Path
+
+import numpy as np
 
 FIELDS = ("hits", "gold_total", "fa", "errors", "units")
 
@@ -21,26 +22,34 @@ def load(run):
     return rows
 
 
-def boot(pairs, stat, n=2000):
-    rng = random.Random(0)
-    vals = sorted(stat([pairs[rng.randrange(len(pairs))] for _ in pairs]) for _ in range(n))
-    return vals[int(0.025 * n)], vals[int(0.975 * n) - 1]
+def summarize(pairs, n=2000):
+    """pairs: list of (base, arm) dicts. Returns base/arm values and paired-bootstrap 95% CI of arm - base.
+    Resampling = multinomial utterance weights, so each draw is one matrix product."""
+    X = np.array([[p[i][f] for i in (0, 1) for f in FIELDS] for p in pairs], dtype=float)  # base fields, arm fields
+    rng = np.random.default_rng(0)
+    m = len(pairs)
+    W = np.concatenate([rng.multinomial(m, np.full(m, 1 / m), size=min(50, n - k)) for k in range(0, n, 50)])
+    S = W @ X  # draws x 10 column sums
+    full = X.sum(0)
+    k = len(FIELDS)
+    col = {f: j for j, f in enumerate(FIELDS)}
 
+    def stats(T):
+        b, a = T[..., :k], T[..., k:]
+        r = lambda t, u, v: 100 * t[..., col[u]] / np.maximum(1, t[..., col[v]])
+        return {"recall": (r(b, "hits", "gold_total"), r(a, "hits", "gold_total")),
+                "cer": (r(b, "errors", "units"), r(a, "errors", "units")),
+                "fa": (b[..., col["fa"]], a[..., col["fa"]])}
 
-def rate(num, den):
-    return lambda ps, i=0: 100 * (sum(p[i][num] for p in ps) / max(1, sum(p[i][den] for p in ps)))
-
-
-def summarize(pairs):
-    """pairs: list of (base, arm) tuples of dicts. Returns base/arm values and diff CIs."""
+    point, draws = stats(full), stats(S)
     out = {}
-    for key, num, den in (("recall", "hits", "gold_total"), ("cer", "errors", "units")):
-        b, a = rate(num, den)(pairs, 0), rate(num, den)(pairs, 1)
-        lo, hi = boot(pairs, lambda ps: rate(num, den)(ps, 1) - rate(num, den)(ps, 0))
+    for key in ("recall", "cer", "fa"):
+        b, a = point[key]
+        d = np.sort(draws[key][1] - draws[key][0])
+        lo, hi = d[int(0.025 * n)], d[int(0.975 * n) - 1]
+        if key == "fa":
+            b, a, lo, hi = int(b), int(a), int(lo), int(hi)
         out[key] = (b, a, a - b, lo, hi)
-    b, a = sum(p[0]["fa"] for p in pairs), sum(p[1]["fa"] for p in pairs)
-    lo, hi = boot(pairs, lambda ps: sum(p[1]["fa"] - p[0]["fa"] for p in ps))
-    out["fa"] = (b, a, a - b, lo, hi)
     return out
 
 
