@@ -13,5 +13,5 @@ st() { echo "$1 $(date -u +%FT%TZ)" >> $L/status.txt; }
 cd $E; st "rest start [$LANES]"
 IFS='|' read -ra LS <<< "$LANES"
 for l in "${LS[@]}"; do read -r tag gpu port suites <<< "$l"
-  ( bash scripts/eval_lanes.sh $NAME $T-$tag $gpu $port $suites > $L/eval-$tag-rest.log 2>&1; st "$tag rest rc=$?" ) &
+  ( bash scripts/eval_lanes.sh $NAME $T-$tag $gpu $port "$suites" > $L/eval-$tag-rest.log 2>&1; st "$tag rest rc=$?" ) &
 done; wait; st done
