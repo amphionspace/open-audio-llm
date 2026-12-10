@@ -3,7 +3,8 @@
 # usage: [SPEC=N3lS.Ii.I60.4] [BENCH=v16|v17, default v17] job_v16_submit.sh SUB NAME:T ...   (SPEC: 4-GPU spec when <= 4 models; default whole node)
 set -u
 SUB=$1; shift; E=/workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119
-SCO=/workspace/workspace/mingdong/.claude/tmp/claude-1001/-workspace-workspace-mingdong-repo-open-audio-llm/318bdda7-689c-4e40-984e-5390ca3a2d12/scratchpad/sco.sh
+SCO=/workspace/data/ts-overlap-20261119/sco.sh
+source $(dirname "$0")/acp_guard.sh; acp_no_dup AmphionASR-ts-overlap-$SUB || exit 5
 mkdir -p /workspace/data/ts-overlap-20261119/$SUB/logs && chmod -R 777 /workspace/data/ts-overlap-20261119/$SUB
 timeout 180 bash $SCO acp jobs create --workspace-name=workspace-whai --aec2-name=cluster-whai --job-name=AmphionASR-ts-overlap-$SUB \
   --container-image-url=registry.cn-sh-01.sensecore.cn/ccr-wh/amphion-base:amphion-base-20260923072955 --training-framework=pytorch \

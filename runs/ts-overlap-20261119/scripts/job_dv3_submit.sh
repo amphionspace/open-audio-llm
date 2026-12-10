@@ -3,7 +3,8 @@
 # usage: [PACK=DIR SERVE_PY=python MODEL_DIR=DIR] job_dv3_submit.sh NAME T [SUB]
 set -u
 NAME=$1; T=$2; SUB=${3:-delivery-v3}; E=/workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119
-SCO=/workspace/workspace/mingdong/.claude/tmp/claude-1001/-workspace-workspace-mingdong-repo-open-audio-llm/318bdda7-689c-4e40-984e-5390ca3a2d12/scratchpad/sco.sh
+SCO=/workspace/data/ts-overlap-20261119/sco.sh
+source $(dirname "$0")/acp_guard.sh; acp_no_dup AmphionASR-ts-overlap-dv3-$T || exit 5
 mkdir -p /workspace/data/ts-overlap-20261119/$SUB/gate-$T-dv3/logs && chmod -R 777 /workspace/data/ts-overlap-20261119/$SUB/gate-$T-dv3
 timeout 180 bash $SCO acp jobs create --workspace-name=workspace-whai --aec2-name=cluster-whai --job-name=AmphionASR-ts-overlap-dv3-$T \
   --container-image-url=registry.cn-sh-01.sensecore.cn/ccr-wh/amphion-base:amphion-base-20260923072955 --training-framework=pytorch \

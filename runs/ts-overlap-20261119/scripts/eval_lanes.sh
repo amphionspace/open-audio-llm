@@ -74,5 +74,13 @@ pids=(); i=0
 W=2; [ "${ASR_ONLY:-0}" = 1 ] && W=1
 # ONE_GPU=1: both servers of a lane on one GPU (with LANE_GPU_UTIL, e.g. 0.12 each on a shared dev card), one GPU per lane
 TO=1; [ "${ONE_GPU:-0}" = 1 ] && { W=1; TO=0; }
+# preflight before any server starts: every lane's GPUs exist on this node and every suite has a template. An unquoted
+# lane list splits into one lane per suite and walks past the last GPU (12-10, pt-pt rest rc=1); stop here instead.
+NG=$(nvidia-smi -L 2>/dev/null | grep -c '^GPU'); i=0; bad=0
+for spec in "$@"; do g=$((GB+W*i+TO)); [ $g -lt $NG ] || { echo "preflight: lane $((i+1)) needs GPU $g, node has $NG"; bad=1; }
+  for x in $spec; do [ -f $G/${x%%/*}/after-training-${x##*/}.yaml ] || { echo "preflight: no template for suite $x in $G"; bad=1; }; done
+  i=$((i+1)); done
+[ $bad = 0 ] || { echo "$T preflight failed, nothing started $(date -u +%FT%TZ)"; exit 4; }
+i=0
 for spec in "$@"; do lane $((GB+W*i)) $((GB+W*i+TO)) $((PB+10*i)) $((PB+10*i+1)) $spec & pids+=($!); i=$((i+1)); sleep 60; done
 rc=0; for x in "${pids[@]}"; do wait $x || rc=1; done; echo "$T evals done rc=$rc $(date -u +%FT%TZ)"; exit $rc
