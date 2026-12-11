@@ -17,6 +17,7 @@ from open_audio_llm.registry import audio_tower_registry, connector_registry
 # Register built-ins without making optional encoder dependencies mandatory.
 importlib.import_module("open_audio_llm.audio.base")
 importlib.import_module("open_audio_llm.connectors.mlp_downsample")
+importlib.import_module("open_audio_llm.connectors.ln_mlp")
 importlib.import_module("open_audio_llm.connectors.pooling")
 importlib.import_module("open_audio_llm.connectors.qformer")
 
