@@ -53,4 +53,4 @@
 ## 进展
 
 - 12-11 配置生成（两臂 CE 330,160 = 16 × 20,635 步）。07:50Z 提交：real `pt-3mbmjlk2`（`attempts-real/001`），syn `pt-1tuaqoqc`（`attempts-syn/001`）。启动器 [launch_t41.sh](../../scripts/launch_t41.sh)：第一个存档点自动缓存并提交早检（[job_t41_early.sh](../../scripts/job_t41_early.sh)，4 卡 ACP；开发机的卡被其他会话占满，单卡服务曾在启动时被挤掉显存），离结束 800 步时提交守门 v3（`gate-t41<方案>-s20635-dv3/`）。日志 `task41-round11/launch-<方案>.log`。
-- 早检套件先在 12.05 上复现守门 v3 里的交接、缺席数字（`pt-0vebk0z3`，结果 `task41-round11/early/r1205-*`），复现一致后才用来判方案。
+- 早检套件先在 12.05 上复现守门 v3 里的交接、缺席数字，复现一致后才用来判方案。首次 `pt-0vebk0z3` 交接部分失败（中英两组划分样本 ID 相同，同一个评测集里不允许），已拆成 zh、en 两个套件重交 `pt-ss4eh3tt`（结果 `task41-round11/early/r1205b-*`）。
