@@ -15,8 +15,12 @@ same start = 12.05 weights, teacher, LR, code-v7) with only the hotword data cha
    swaps) + one Chinese phone / ID readout asr_hotwords row, weight NUM_WEIGHT (half its 22k records), whose
    metadata.confusable_hotwords are 5-50 police words nobody says; num50 also raises max_hotwords 30 -> 50 (online
    lists are <= 50; at 30 the confusable list is cut to 30). n3k is the control for both.
+5. Arm n3kseed (--reseed SEED, 12-11 after num30 / num50 / ptzh / arptzh all output more on blank audio than n3k):
+   n3k exactly, only the CE stream's data seed (n3k: 20261106) changes -> another source interleave, per-source order and
+   hotword draws. Measures how far a reshuffled n3k moves on its own (n3k was picked as round 9's best arm).
 usage: oal-train python -I make_t39_configs.py [--zh DS@VER [--zh-include FILE] [--zh-split] [--no-ar]]
        oal-train python -I make_t39_configs.py --numbers DS@VER [--max-hotwords 50]
+       oal-train python -I make_t39_configs.py --reseed SEED
 writes configs/t39-ce-data-<arm>.yaml, t39-replay-data.yaml, train-t39-<arm>.yaml (arm = arpt, arptzh with --zh, ptzh
 with --zh --zh-split --no-ar)"""
 import argparse
@@ -92,16 +96,19 @@ def main():
     ap.add_argument("--no-ar", action="store_true")
     ap.add_argument("--numbers")
     ap.add_argument("--max-hotwords", type=int, default=30)
+    ap.add_argument("--reseed", type=int)
     a = ap.parse_args()
+    assert not (a.reseed and (a.zh or a.numbers or a.max_hotwords != 30)), "n3kseed = --reseed only"
     assert a.zh_split == a.no_ar and (a.zh or not a.zh_split), "ptzh = --zh --zh-split --no-ar"
     assert not (a.numbers and a.zh) and (a.numbers or a.max_hotwords == 30), "num arms = --numbers [--max-hotwords]"
-    arm = f"num{a.max_hotwords}" if a.numbers else "ptzh" if a.zh_split else "arptzh" if a.zh else "arpt"
+    arm = "n3kseed" if a.reseed else f"num{a.max_hotwords}" if a.numbers else "ptzh" if a.zh_split else "arptzh" if a.zh else "arpt"
 
     replay = yaml.safe_load(T35_REPLAY.read_text())
-    if not a.numbers:
+    n3k_streams = a.numbers or a.reseed
+    if not n3k_streams:
         n = swap(replay["train"], ("ar-",))
         assert n == 3, n
-    if not (a.no_ar or a.numbers):
+    if not (a.no_ar or n3k_streams):
         (C / "t39-replay-data.yaml").write_text(
             "# tasks/39 replay stream = configs/t35-replay-data-pt.yaml with the 3 Arabic asr_hotwords rows on their\n"
             f"# {HWCONF[1:]} versions (same ids/weights). Written by scripts/make_t39_configs.py.\n"
@@ -115,6 +122,9 @@ def main():
         ce["train"].append(row)
         assert ce["hotwords"]["max_hotwords"] == 30
         ce["hotwords"]["max_hotwords"] = a.max_hotwords
+    elif a.reseed:
+        assert ce["seed"] == 20261106 != a.reseed, (ce["seed"], a.reseed)
+        ce["seed"] = a.reseed
     else:
         n = swap(ce["train"], ("pt-",))
         assert n == 9, n
@@ -138,6 +148,7 @@ def main():
     (C / f"t39-ce-data-{arm}.yaml").write_text(
         (f"# tasks/39 arm {arm}, CE stream = configs/{T37_CE.name} + {a.numbers} (weight {NUM_WEIGHT}), max_hotwords "
          f"{a.max_hotwords}" if a.numbers else
+         f"# tasks/39 arm {arm}, CE stream = configs/{T37_CE.name} with data seed {a.reseed} (n3k: 20261106)" if a.reseed else
          f"# tasks/39 arm {arm}, CE stream = configs/{T37_CE.name} with the 9 Portuguese asr_hotwords rows on their\n"
          f"# {HWCONF[1:]} versions") + (f" + zh {a.zh} (weight {row['weight']}" + (", taken from its plain asr row" if a.zh_split else "") + ")" if a.zh else "")
         + f". Epoch = window = {epoch} = {RANKS} x {steps} steps. Written by scripts/make_t39_configs.py.\n"
@@ -151,7 +162,7 @@ def main():
     reps = [("/workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/t37-ce-data-n3k.yaml",
              f"{here}/t39-ce-data-{arm}.yaml", 2),
             ("/workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/t35-replay-data-pt.yaml",
-             f"{here}/t39-replay-data.yaml" if not (a.no_ar or a.numbers) else
+             f"{here}/t39-replay-data.yaml" if not (a.no_ar or n3k_streams) else
              "/workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/t35-replay-data-pt.yaml", 2),
             ("task37-round9/n3k/checkpoints", f"task39-hotword-confusables/{arm}/checkpoints", 1),
             ("../tasks/37-round9-pt-tsce/attempts-n3k}", f"../tasks/39-hotword-confusables/attempts-{arm}}}", 1),
