@@ -35,8 +35,14 @@ class DuplexConfig(AudioLLMConfig):
         yield_heads: int = 8,
         ffn_mult: int = 4,
         control_slots: int = 5,
+        # Text loss weights, as in D2 (arXiv 2610.17124): silence is nearly every frame and
+        # opening or closing a reply is one token, so padding is weighted down and the two
+        # turn tokens up. D2's ablation loses turn-taking when either is left at 1.
         pad_loss_weight: float = 0.05,
+        turn_token_loss_weight: float = 20.0,
         yield_loss_weight: float = 1.0,
+        # One frame per interruption is positive; public systems weight such rare events.
+        yield_pos_weight: float = 20.0,
         # The yield head reads a learned null state instead of the Thinker state on
         # this share of frames, and on whole text-writing spans with the span rate.
         yield_hidden_drop_frame: float = 0.3,
@@ -63,7 +69,9 @@ class DuplexConfig(AudioLLMConfig):
         self.ffn_mult = ffn_mult
         self.control_slots = control_slots
         self.pad_loss_weight = pad_loss_weight
+        self.turn_token_loss_weight = turn_token_loss_weight
         self.yield_loss_weight = yield_loss_weight
+        self.yield_pos_weight = yield_pos_weight
         self.yield_hidden_drop_frame = yield_hidden_drop_frame
         self.yield_hidden_drop_span = yield_hidden_drop_span
         self.lm_loss_chunk = lm_loss_chunk

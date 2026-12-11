@@ -137,11 +137,12 @@ class DuplexThinker(PreTrainedModel):
         pad_id = self.config.frame_pad_token_id
         keep = labels != IGNORE
         states, targets = hidden[keep], labels[keep]
-        weights = torch.where(
-            targets == pad_id,
-            torch.as_tensor(self.config.pad_loss_weight, device=targets.device),
-            torch.as_tensor(1.0, device=targets.device),
-        )
+        config = self.config
+        weights = torch.ones(targets.shape, device=targets.device)
+        weights[targets == pad_id] = config.pad_loss_weight
+        for token_id in (config.turn_start_token_id, config.turn_end_token_id):
+            if token_id is not None:
+                weights[targets == token_id] = config.turn_token_loss_weight
 
         def chunk(h, y, w):
             logits = head(h.to(head.weight.dtype)).float()
@@ -239,7 +240,9 @@ class DuplexThinker(PreTrainedModel):
             scope = frame_mask & (yield_targets >= 0)
             if scope.any():
                 yield_loss = F.binary_cross_entropy_with_logits(
-                    yield_logits[scope], yield_targets[scope].float()
+                    yield_logits[scope],
+                    yield_targets[scope].float(),
+                    pos_weight=yield_logits.new_tensor(self.config.yield_pos_weight),
                 )
             else:
                 yield_loss = yield_logits.sum() * 0.0

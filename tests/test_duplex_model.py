@@ -138,7 +138,7 @@ def test_training_forward_backpropagates_through_checkpointed_loss():
     assert model.language_model.transformer.wte.weight.grad.abs().sum() > 0
 
 
-def test_pad_targets_are_down_weighted():
+def test_text_loss_weights_padding_down_and_turn_tokens_up():
     model = tiny_model().eval()
     sequence, _, _ = session()
     features = torch.randn(sequence.frame_slots.shape[0], 16)
@@ -147,10 +147,27 @@ def test_pad_targets_are_down_weighted():
     hidden = model(**batch).hidden[0]
     head = model.language_model.get_output_embeddings()
     keep = sequence.labels != IGNORE
-    losses = F.cross_entropy(head(hidden[keep]), sequence.labels[keep], reduction="none")
-    weights = torch.where(sequence.labels[keep] == PAD, 0.05, 1.0)
+    targets = sequence.labels[keep]
+    losses = F.cross_entropy(head(hidden[keep]), targets, reduction="none")
+    weights = torch.ones(targets.shape)
+    weights[targets == PAD] = 0.05
+    weights[(targets == START) | (targets == END)] = 20.0
+    assert (weights == 20.0).sum() == 3 and (weights == 1.0).sum() > 0
     expected = (losses * weights).sum() / weights.sum()
     assert torch.allclose(model(**batch).loss, expected, atol=1e-5)
+
+
+def test_yield_loss_weights_the_rare_positive_frame():
+    model = tiny_model().eval()
+    sequence, _, _ = session()
+    batch = batch_of(sequence, torch.randn(sequence.frame_slots.shape[0], 16))
+    batch.pop("labels")
+    output = model(**batch)
+    logits, targets = output.yield_logits[0], sequence.yield_targets
+    expected = F.binary_cross_entropy_with_logits(logits, targets, pos_weight=torch.tensor(20.0))
+    assert torch.allclose(output.loss, expected, atol=1e-6)
+    model.config.yield_pos_weight = 1.0
+    assert model(**batch).loss < output.loss
 
 
 def test_stream_matches_teacher_forced_forward():
