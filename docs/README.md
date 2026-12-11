@@ -56,6 +56,7 @@
 
 | 文档 | 内容 |
 | --- | --- |
+| [下一代全双工语音交互模型](research/2026-12-11-fullduplex-next-gen-survey.md) | AmphionLive-1.0 三处缺陷的对症方案、架构流派、Benchmark、数据与路线建议；附 6 份分项笔记（2026-12-11） |
 | [上下文纠偏相关工作](research/2026-11-20-context-correction-related-work.md) | 说字、上下文偏置、RL 奖励、误改控制与合成到真实迁移；对应上下文纠偏线的下一步（2026-11-20） |
 | [会话级上下文 ASR](research/2026-11-04-context-aware-asr-survey.md) | 会话历史作上下文的方法、数据与评测设计（2026-11-04） |
 
