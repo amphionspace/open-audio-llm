@@ -103,3 +103,33 @@ def test_padding_does_not_leak_into_shorter_clips():
             together, _ = model(batch, torch.tensor([15 * MEL_PER_FRAME, 40 * MEL_PER_FRAME]))
         assert torch.isfinite(together).all()
         assert torch.allclose(together[0, :15], alone[0], atol=1e-5), attention
+
+
+def test_chunked_causal_attention_sees_its_own_chunk_and_nothing_later():
+    torch.manual_seed(0)
+    config = AudioTowerConfig(
+        type="streaming_aut", d_model=32, encoder_layers=2, encoder_attention_heads=4,
+        encoder_ffn_dim=64, downsample_hidden_size=8, num_mel_bins=N_MELS,
+        attention="causal", window_frames=10, causal_chunk_frames=2,
+    )
+    model = StreamingAuTTower(config).eval()
+    frames = 20
+    features = torch.randn(1, frames * MEL_PER_FRAME, N_MELS)
+    lengths = torch.tensor([frames * MEL_PER_FRAME])
+
+    def changed_from(frame):
+        other = features.clone()
+        other[:, frame * MEL_PER_FRAME:] = torch.randn(1, (frames - frame) * MEL_PER_FRAME, N_MELS)
+        with torch.no_grad():
+            return model(other, lengths)[0]
+
+    with torch.no_grad():
+        base, _ = model(features, lengths)
+    # frame 9 is the second frame of its chunk (8, 9): frame 8 hears it, frame 7 does not
+    later = changed_from(9)
+    assert torch.allclose(base[:, :8], later[:, :8], atol=1e-6)
+    assert not torch.allclose(base[:, 8], later[:, 8], atol=1e-6)
+    # a change in the next chunk reaches neither frame of this one
+    assert torch.allclose(base[:, :10], changed_from(10)[:, :10], atol=1e-6)
+    with pytest.raises(ValueError):
+        model.new_stream()

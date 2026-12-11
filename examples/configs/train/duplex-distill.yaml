@@ -17,12 +17,17 @@ task:
   arguments:
     --audio_tower_weights: {path: "../../../models/Qwen3-Omni-30B-A3B-Instruct"}
     --audio_tower_window: 96
+    # 1: no look-ahead. 2: the two frames of a chunk see each other (80 ms look-ahead).
+    --audio_tower_chunk_frames: 1
+    --attention_lr: 0.000002
+    --ffn_lr: 0.0001
+    --ffn_lora_rank: 32
+    --train_from_layer: 1
     --bf16: true
     --per_device_train_batch_size: 8
-    --learning_rate: 0.00001
     --max_steps: 30000
-    --lr_scheduler_type: "cosine"
-    --warmup_steps: 300
+    --lr_scheduler_type: "constant"
+    --weight_decay: 0.01
     --max_grad_norm: 1.0
     --dataloader_num_workers: 6
     --save_steps: 2000

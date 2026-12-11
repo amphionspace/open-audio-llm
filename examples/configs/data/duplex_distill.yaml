@@ -1,9 +1,17 @@
 # Audio for distilling the causal AuT encoder (open_audio_llm.duplex.train distill).
-# "compact" reads the user track of EmiliaDuplex-Compact sessions; "manifests" lists
-# JSON-lines files with one {"audio": path} per line (16 kHz), for events, music and noise.
+# Each manifest is a JSON-lines file: {"audio": path, "start": s, "duration": s, "channel": i},
+# only "audio" required. Real recordings only; list speech, sound events, music and noise
+# as separate manifests so the share of each is explicit.
 train:
-  compact:
-    - /workspace/data/datasets/emiliaduplex_compact/source/hf-2886d4dd33b0/data/delegation/p00*/packed-*.parquet
-  manifests: []
+  manifests:
+    - /workspace/data/duplex/distill/speech-zh.jsonl
+    - /workspace/data/duplex/distill/speech-en.jsonl
+    - /workspace/data/duplex/distill/speech-other.jsonl
+    - /workspace/data/duplex/distill/events.jsonl
+    - /workspace/data/duplex/distill/music.jsonl
+    - /workspace/data/duplex/distill/noise.jsonl
   seconds: 30
-  index_cache: /workspace/data/datasets/emiliaduplex_compact/index/distill-train.json
+validation:
+  manifests:
+    - /workspace/data/duplex/distill/validation.jsonl
+  seconds: 30

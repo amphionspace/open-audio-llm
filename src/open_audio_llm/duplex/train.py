@@ -24,7 +24,13 @@ from open_audio_llm.audio.streaming_aut import StreamingAuTTower, load_aut_weigh
 from open_audio_llm.configuration_audio_llm import AudioTowerConfig
 from open_audio_llm.duplex.configuration_duplex import DuplexConfig
 from open_audio_llm.duplex.data import EmiliaDuplexCompact, FrameBudgetSampler, collate
-from open_audio_llm.duplex.distill import EncoderDistiller, WaveDataset, collate_waves
+from open_audio_llm.duplex.distill import (
+    EncoderDistiller,
+    WaveDataset,
+    collate_waves,
+    merged_state,
+    prepare_student,
+)
 from open_audio_llm.duplex.modeling_duplex import (
     DuplexThinker,
     apply_lora,
@@ -44,7 +50,22 @@ class TowerArguments:
     audio_tower_config: str | None = field(
         default=None, metadata={"help": "JSON of AuT sizes when they differ from Qwen3-Omni's"})
     audio_tower_window: int = 96
+    # Frames of a chunk that may see each other in the causal tower; 1 is frame by frame.
+    audio_tower_chunk_frames: int = 1
     storage_sync: str | None = None
+
+
+@dataclass
+class DistillArguments(TowerArguments):
+    # D2's values: attention in full at 2e-6, feed-forward LoRA of rank 32 at 1e-4.
+    attention_lr: float = 2e-6
+    ffn_lr: float = 1e-4
+    ffn_lora_rank: int = 32
+    # Train this layer and the ones above it (numbered from 1); the rest stay as released.
+    train_from_layer: int = 1
+    # Intermediate layers that also match the teacher, and the weight of each.
+    distill_layers: list[int] = field(default_factory=list)
+    distill_layer_weight: float = 0.5
 
 
 @dataclass
@@ -68,7 +89,8 @@ class DuplexArguments(TowerArguments):
 def _tower_config(args: TowerArguments, attention: str) -> dict:
     sizes = json.loads(args.audio_tower_config) if args.audio_tower_config else {}
     return {"type": "streaming_aut", "attention": attention,
-            "window_frames": args.audio_tower_window, **sizes}
+            "window_frames": args.audio_tower_window,
+            "causal_chunk_frames": args.audio_tower_chunk_frames, **sizes}
 
 
 def load_tower(tower: StreamingAuTTower, weights: str | None) -> StreamingAuTTower:
@@ -78,10 +100,7 @@ def load_tower(tower: StreamingAuTTower, weights: str | None) -> StreamingAuTTow
     elif weights:
         from safetensors.torch import load_file
 
-        state = load_file(weights)
-        # A distillation checkpoint stores the student under its own name.
-        state = {k.removeprefix("student."): v for k, v in state.items()}
-        tower.load_state_dict(state, strict=True)
+        tower.load_state_dict(load_file(weights), strict=True)
     return tower
 
 
@@ -271,23 +290,32 @@ def train_duplex(argv: list[str]):
 
 
 def train_distill(argv: list[str]):
-    stage, training = HfArgumentParser((TowerArguments, TrainingArguments)).parse_args_into_dataclasses(argv)
+    stage, training = HfArgumentParser((DistillArguments, TrainingArguments)).parse_args_into_dataclasses(argv)
     data = yaml.safe_load(Path(stage.data_config).read_text())
-    model = EncoderDistiller(_tower(stage, "block"), _tower(stage, "causal"))
+    student = prepare_student(_tower(stage, "causal"), train_from_layer=stage.train_from_layer,
+                              ffn_lora_rank=stage.ffn_lora_rank)
+    model = EncoderDistiller(_tower(stage, "block"), student, tuple(stage.distill_layers),
+                             stage.distill_layer_weight)
 
     def source(section):
         if section not in data:
             return None
-        return WaveDataset(compact=data[section].get("compact"), manifests=data[section].get("manifests"),
-                           seconds=data[section].get("seconds", 30.0),
-                           index_cache=data[section].get("index_cache"), seed=training.seed)
+        return WaveDataset(data[section]["manifests"], seconds=data[section].get("seconds", 30.0),
+                           seed=training.seed)
 
+    training.learning_rate = stage.attention_lr
     trainer = StageTrainer(
         model=model, args=training, train_dataset=source("train"), eval_dataset=source("validation"),
+        learning_rates={"lora_": stage.ffn_lr},
         collate_fn=collate_waves, callbacks=_callbacks(stage, training, None),
     )
     trainer.train(resume_from_checkpoint=training.resume_from_checkpoint)
     trainer.save_model()
+    if trainer.is_world_process_zero():
+        from safetensors.torch import save_file
+
+        # The tower the duplex stage loads: the student with its LoRA folded in.
+        save_file(merged_state(student), str(Path(training.output_dir) / "audio_tower.safetensors"))
 
 
 def main():

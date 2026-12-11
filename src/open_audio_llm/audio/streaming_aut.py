@@ -15,6 +15,10 @@ exactly 12 frames per chunk, one per 80 ms, at positions the encoder saw in pre-
 attention is either `block` (bidirectional inside consecutive windows, the offline
 teacher) or `causal` (each frame sees itself and `window_frames - 1` earlier frames).
 The causal encoder is trained from the offline one by distillation (`duplex.distill`).
+
+`causal_chunk_frames` above 1 lets the frames of one chunk see each other, as in D2
+(arXiv 2610.17124): the output then arrives one chunk at a time, and the look-ahead it
+buys does not grow with depth the way a per-layer look-ahead would.
 """
 
 from __future__ import annotations
@@ -96,6 +100,7 @@ class StreamingAuTTower(AudioTower):
         self.chunk_frames = int(get("chunk_frames", 12))
         self.attention = str(get("attention", "causal"))
         self.window_frames = int(get("window_frames", 96))
+        self.causal_chunk_frames = int(get("causal_chunk_frames", 1))
         if self.attention not in ("causal", "block"):
             raise ValueError("attention must be 'causal' or 'block'")
         self.output_dim = dim
@@ -149,21 +154,25 @@ class StreamingAuTTower(AudioTower):
                 parts.append(F.scaled_dot_product_attention(
                     q[:, :, start:end], k[:, :, start:end], v[:, :, start:end], attn_mask=mask))
         else:
-            lookback = self.window_frames - 1
+            lookback, chunk = self.window_frames - 1, self.causal_chunk_frames
             for start in range(0, frames, _ATTENTION_BLOCK):
                 end = min(start + _ATTENTION_BLOCK, frames)
                 left = max(start - lookback, 0)
-                distance = (
-                    torch.arange(start, end, device=x.device)[:, None]
-                    - torch.arange(left, end, device=x.device)[None, :]
-                )
-                mask = (distance >= 0) & (distance <= lookback)
+                right = min(-(-end // chunk) * chunk, frames)
+                query = torch.arange(start, end, device=x.device)[:, None]
+                key = torch.arange(left, right, device=x.device)[None, :]
+                mask = (key // chunk <= query // chunk) & (query - key <= lookback)
                 parts.append(F.scaled_dot_product_attention(
-                    q[:, :, start:end], k[:, :, left:end], v[:, :, left:end], attn_mask=mask))
+                    q[:, :, start:end], k[:, :, left:right], v[:, :, left:right], attn_mask=mask))
         return attn.merge(torch.cat(parts, dim=2))
 
     def forward(self, features: torch.Tensor, lengths: torch.Tensor):
         """Mel features (B, T_mel, n_mels) -> one `dim` vector per 80 ms frame."""
+        hidden, lengths, _ = self.forward_layers(features, lengths)
+        return hidden, lengths
+
+    def forward_layers(self, features: torch.Tensor, lengths: torch.Tensor, layers=()):
+        """`forward`, also returning the outputs of the 1-based `layers` (before `ln_post`)."""
         lengths = lengths.to(features.device) // MEL_PER_FRAME
         x = self.embed(features)
         frames = x.shape[1]
@@ -175,16 +184,19 @@ class StreamingAuTTower(AudioTower):
                 [~valid[:, start : start + self.window_frames].any(dim=1) for start in starts], dim=1
             )
             valid = valid | empty.repeat_interleave(self.window_frames, dim=1)[:, :frames]
-        for layer in self.layers:
+        taps = {}
+        for number, layer in enumerate(self.layers, 1):
             x = x + self._attend(layer.self_attn, layer.self_attn_layer_norm(x), valid)
             x = layer.feed_forward(x)
-        return self.ln_post(x), lengths
+            if number in layers:
+                taps[number] = x
+        return self.ln_post(x), lengths, taps
 
     # -------------------------------------------------------------- streaming
 
     def new_stream(self) -> StreamState:
-        if self.attention != "causal":
-            raise ValueError("only the causal encoder runs as a stream")
+        if self.attention != "causal" or self.causal_chunk_frames != 1:
+            raise ValueError("only the frame-by-frame causal encoder runs as a stream")
         return StreamState(len(self.layers))
 
     @torch.no_grad()
