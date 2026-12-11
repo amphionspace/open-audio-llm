@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import importlib
 from dataclasses import dataclass
-from typing import Optional
 
 import torch
 import torch.nn.functional as F
@@ -19,13 +18,9 @@ from open_audio_llm.duplex.sequence import IGNORE
 from open_audio_llm.registry import audio_tower_registry, connector_registry
 
 importlib.import_module("open_audio_llm.audio.base")
+importlib.import_module("open_audio_llm.audio.streaming_aut")
 importlib.import_module("open_audio_llm.connectors.ln_mlp")
 importlib.import_module("open_audio_llm.connectors.mlp_downsample")
-for _optional in ("qwen3_asr", "qwen3_omni", "streaming_aut"):
-    try:  # pragma: no cover - optional encoder dependencies
-        importlib.import_module(f"open_audio_llm.audio.{_optional}")
-    except Exception:
-        pass
 
 YIELD_SLOT = 0
 # sigmoid(-6.65) is about 0.0013: yielding is rare, and the released AmphionLive-1.0
@@ -35,12 +30,12 @@ YIELD_BIAS_INIT = -6.65
 
 @dataclass
 class DuplexOutput(ModelOutput):
-    loss: Optional[torch.Tensor] = None
-    text_loss: Optional[torch.Tensor] = None
-    yield_loss: Optional[torch.Tensor] = None
-    hidden: Optional[torch.Tensor] = None
-    yield_logits: Optional[torch.Tensor] = None
-    metrics: Optional[dict] = None
+    loss: torch.Tensor | None = None
+    text_loss: torch.Tensor | None = None
+    yield_loss: torch.Tensor | None = None
+    hidden: torch.Tensor | None = None
+    yield_logits: torch.Tensor | None = None
+    metrics: dict | None = None
 
 
 def _hidden_size(config) -> int:
@@ -202,9 +197,9 @@ class DuplexThinker(PreTrainedModel):
         feature_lens: torch.Tensor,
         frame_slots: torch.LongTensor,
         frame_mask: torch.Tensor,
-        writing: Optional[torch.Tensor] = None,
-        labels: Optional[torch.LongTensor] = None,
-        yield_targets: Optional[torch.Tensor] = None,
+        writing: torch.Tensor | None = None,
+        labels: torch.LongTensor | None = None,
+        yield_targets: torch.Tensor | None = None,
         **kwargs,
     ) -> DuplexOutput:
         """Teacher-forced pass over a batch of sessions.
@@ -301,7 +296,7 @@ class DuplexStream:
         else:
             frame = encoder_frame.to(device)[None, None]
             user, _ = model.connector(frame, torch.ones(1, dtype=torch.long, device=device))
-        flag = lambda value: torch.tensor([[value]], device=device)  # noqa: E731
+        flag = lambda value: torch.tensor([[value]], device=device)
         x, z = model.fuse(ids, user, flag(closed), flag(after_yield), self.fusion_history)
         keep = model.fusion.window_frames - 1
         self.fusion_history = torch.cat([self.fusion_history, z], dim=1)[:, -keep:]
@@ -332,6 +327,10 @@ def apply_lora(model: DuplexThinker, rank: int, alpha: int, dropout: float, targ
 
     config = LoraConfig(r=rank, lora_alpha=alpha, lora_dropout=dropout, target_modules=targets)
     inject_adapter_in_model(config, model.language_model)
+    # Adapters follow the frozen weights' dtype by default; bf16 cannot hold their updates.
+    for name, parameter in model.language_model.named_parameters():
+        if "lora_" in name:
+            parameter.data = parameter.data.float()
     return model
 
 

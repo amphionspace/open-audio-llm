@@ -27,8 +27,9 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
-from .base import AudioTower
 from open_audio_llm.registry import audio_tower_registry
+
+from .base import AudioTower
 
 MEL_PER_FRAME = 8
 _ATTENTION_BLOCK = 128
@@ -88,7 +89,7 @@ class StreamState:
 class StreamingAuTTower(AudioTower):
     def __init__(self, config):
         super().__init__()
-        get = lambda name, default: getattr(config, name, default)  # noqa: E731
+        get = lambda name, default: getattr(config, name, default)
         dim = int(get("d_model", 1280))
         hidden = int(get("downsample_hidden_size", 480))
         self.num_mel_bins = int(get("num_mel_bins", 128))
@@ -226,7 +227,7 @@ def load_aut_weights(tower: StreamingAuTTower, model_dir: str, prefix: str = "th
     state = {}
     for shard in shards:
         with safe_open(str(root / shard), framework="pt") as handle:
-            for key in handle.keys():
+            for key in list(handle.keys()):
                 name = key[len(prefix):] if key.startswith(prefix) else None
                 if name and not name.startswith(("proj1.", "proj2.")):
                     state[name] = handle.get_tensor(key)

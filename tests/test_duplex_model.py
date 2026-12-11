@@ -92,7 +92,7 @@ def test_blocked_window_attention_matches_full_mask():
 
 
 def test_slot_sequence_inputs_follow_the_serving_loop():
-    sequence, kinds, tokens = session()
+    sequence, kinds, _ = session()
     # prompt and inserted text read their own token; frames and out slots read the last written one
     assert sequence.input_ids.tolist() == [
         10, 11, PAD, PAD, PAD, START, 20, 21, 22, PAD, PAD, 30, 31, PAD, PAD, START, 24, END
@@ -245,3 +245,37 @@ def test_lora_leaves_only_adapters_and_duplex_modules_trainable():
     sequence, _, _ = session()
     output = model(**batch_of(sequence, torch.randn(sequence.frame_slots.shape[0], 16)))
     output.loss.backward()
+
+
+def test_model_learns_to_open_a_reply_on_an_audio_cue():
+    """The only way to place the reply is to hear which frame carries the cue."""
+    torch.manual_seed(0)
+    model = tiny_model()
+    cue = torch.randn(16)
+
+    def example(position: int):
+        kinds = ["frame"] * 8
+        tokens = [PAD] * 8
+        tokens[position] = START
+        sequence = build_slot_sequence(
+            kinds, tokens, [True] * 8, [0.0] * 8, pad_id=PAD, turn_start_id=START, turn_end_id=END
+        )
+        features = 0.1 * torch.randn(8, 16)
+        features[position] = cue
+        batch = batch_of(sequence, features)
+        batch.pop("yield_targets")
+        return batch
+
+    optimizer = torch.optim.Adam(model.parameters(), lr=3e-3)
+    model.train()
+    for step in range(150):
+        loss = model(**example(step % 6 + 1)).loss
+        optimizer.zero_grad()
+        loss.backward()
+        optimizer.step()
+    model.eval()
+    head = model.language_model.get_output_embeddings()
+    for position in (2, 5):
+        batch = example(position)
+        written = head(model(**batch).hidden[0]).argmax(-1).tolist()
+        assert written == batch["labels"][0].tolist()

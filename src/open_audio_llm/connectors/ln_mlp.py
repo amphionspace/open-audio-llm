@@ -6,8 +6,9 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
-from .base import Connector
 from open_audio_llm.registry import connector_registry
+
+from .base import Connector
 
 
 @connector_registry.register("ln_mlp")
@@ -20,8 +21,8 @@ class LNMLPConnector(Connector):
 
     def __init__(self, config):
         super().__init__()
-        input_dim = int(getattr(config, "input_dim"))
-        output_dim = int(getattr(config, "output_dim"))
+        input_dim = int(config.input_dim)
+        output_dim = int(config.output_dim)
         self.norm = nn.LayerNorm(input_dim)
         self.fc1 = nn.Linear(input_dim, output_dim)
         self.fc2 = nn.Linear(output_dim, output_dim)
