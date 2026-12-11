@@ -194,3 +194,15 @@
 
   - ptzh 扫描各 k（k=0/5/10/20/30/50）：20/17/15/15/8/9。
   - 中文干扰词数据只用一半权重时，只修好了一小部分。热词一多，号码仍然错得多。
+- 12-11 04:5xZ：ptzh 守门结论：不通过，不合入。报告在 `task39-hotword-confusables/report-ptzh/`。
+  - 空白层不过：普通识别 474 vs 433，热词模式 1131 vs 981。arptzh 是 526 / 1241。
+  - 交付 27 组有 10 项显著回退，arptzh 是 7 项：
+    - babble4 FA +0.89；
+    - asr-benchmark FA +1.27；
+    - crosslingual CER +2.19，crosslingual-en WER +1.00；
+    - ctx-v1 CER +1.12；
+    - customer-hotwords 召回 −6.25、CER +3.58。
+  - 客户热词 builtin 条件：召回 −6.57*，误触发 7→16*，CER +8.02*。arptzh −4.38，arpt −0.73。
+  - badcase v4，按扫描 k=0/5/10/20/30/50：20/17/15/15/8/9。numtts builtin50 21/37，idpause builtin50 11/18，都远低于 11.17。
+  - **结论**：中文 wenetspeech 干扰词数据（`hwconf-v1-20261207`）本身带来空白多出字和客户热词变差，减量也一样，号码只修好一小部分。这份数据退出合入配方。
+  - 号码问题改由号码报读数据解决（num30 / num50）。pt 干扰词（arpt）另议：它只差 customer-asr CER。
