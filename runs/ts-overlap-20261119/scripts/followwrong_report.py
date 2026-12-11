@@ -20,7 +20,8 @@ D = Path(sys.argv[1])
 B = "/workspace/data/ae-runs/"
 BASE = "whitebox-merge-v18a-es116inc"
 MODELS = [("11.17", BASE), ("t29-1万步", "ts-overlap-t29simnegasr-s10000"), ("encreplay-3万步", "ts-overlap-encreplay001-s30000"),
-          ("t31-3万步(阶段1终)", "ts-overlap-t31-dialog-s30000"), ("12.05", "ts-overlap-t32-noctxr7-s19332")]
+          ("t31-3万步(阶段1终)", "ts-overlap-t31-dialog-s30000"), ("12.05", "ts-overlap-t32-noctxr7-s19332"),
+          ("t38-3万步(成对)", "ts-overlap-t38-pair-s30000")]  # tasks/38; absent dirs are skipped
 BINS = [("全部", lambda l: True), ("目标相似度<0.4", lambda l: l["target_sim"] < 0.4),
         ("0.4–0.6", lambda l: 0.4 <= l["target_sim"] < 0.6), ("≥0.6", lambda l: l["target_sim"] >= 0.6),
         ("差<0.1", lambda l: l["sim_margin"] < 0.1), ("差≥0.3", lambda l: l["sim_margin"] >= 0.3)]
@@ -40,7 +41,7 @@ def load(cache):
 
 
 def own_run(cache):
-    runs = [r for r in sorted(glob.glob(f"{B}{cache}/runs/run-*")) if "ts-asr-first-other" in open(r + "/run.json").read()
+    runs = [r for r in sorted(glob.glob(f"{B}{cache}/runs/run-*")) if "ts-asr-first-other@v3-20261105" in open(r + "/run.json").read()
             and Path(r + "/predictions.jsonl").exists()]
     return runs[-1] if runs else None
 
