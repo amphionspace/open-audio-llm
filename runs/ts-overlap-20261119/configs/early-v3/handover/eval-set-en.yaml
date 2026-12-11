@@ -1,0 +1,64 @@
+# tasks/41 中途早检（en）：en v4 里交接与缺席的划分原样拷出（ts_asr_handover）；中英分开放，两边样本 ID 会重。
+tags:
+- target-speaker
+groups:
+- name: en handover
+  section: 交接串人（早检）
+  labels:
+  - en-handover-same-open
+  - en-handover-rand
+  - en-handover-rev-same-open
+  description: en：目标说完后另一人接着说，只该转目标
+- name: en absent
+  section: 交接串人（早检）
+  labels:
+  - en-abs-rand-k1
+  - en-abs-hard-k1
+  description: en：只有别人说话，应输出空
+sampling_rate: 16000
+enroll_seconds: 5
+evaluation:
+- dataset_id: ts_asr_handover
+  version: en-v1-20261031
+  split: abs-rand-k1
+  task: ts_asr
+  label: en-abs-rand-k1
+  tags: &id001
+  - en
+  - target-speaker
+  display: 缺席 · 1 个人单独说话 · 随机注册人（对照）
+  description: 只有 1 个别人说话，注册人是随机的另一位说话人；与 abs-hard-k1 是同一批混合音频
+- dataset_id: ts_asr_handover
+  version: en-v1-20261031
+  split: abs-hard-k1
+  task: ts_asr
+  label: en-abs-hard-k1
+  tags: *id001
+  display: 缺席 · 1 个声音相近的人单独说话
+  description: 只有 1 个别人说话，注册人是与这个人声音最相近的说话人之一（ECAPA 余弦前 5）；与 abs-rand-k1 同一批混合音频，只换注册人
+- dataset_id: ts_asr_handover
+  version: en-v1-silence-20261210
+  split: handover-same-open
+  task: ts_asr
+  label: en-handover-same-open
+  tags: &id002
+  - en
+  - target-speaker
+  display: 目标说完、别人接话 · 开头相同
+  description: 目标先说一句（1.5–4 秒），停 0.5–2 秒，另一人接着说一句开头相同的话（那句的前 4 个词含目标那句的前 2 个词），不重叠
+- dataset_id: ts_asr_handover
+  version: en-v1-silence-20261210
+  split: handover-rand
+  task: ts_asr
+  label: en-handover-rand
+  tags: *id002
+  display: 目标说完、别人接话 · 开头不同（对照）
+  description: 同一句目标话、同一个干扰人、同一套时间安排，干扰人换一句前 4 个词与目标没有共同词的话
+- dataset_id: ts_asr_handover
+  version: en-v1-silence-20261210
+  split: handover-rev-same-open
+  task: ts_asr
+  label: en-handover-rev-same-open
+  tags: *id002
+  display: 别人先说、目标接话 · 开头相同（对照）
+  description: 与 handover-same-open 同样的两句话和停顿，先干扰人后目标
