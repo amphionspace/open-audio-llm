@@ -1,0 +1,105 @@
+import pytest
+import torch
+
+from open_audio_llm.audio.streaming_aut import MEL_PER_FRAME, StreamingAuTTower
+from open_audio_llm.configuration_audio_llm import AudioTowerConfig
+
+N_MELS = 16
+
+
+def tower(attention: str, window: int = 96, seed: int = 0) -> StreamingAuTTower:
+    torch.manual_seed(seed)
+    config = AudioTowerConfig(
+        type="streaming_aut", d_model=32, encoder_layers=2, encoder_attention_heads=4,
+        encoder_ffn_dim=64, downsample_hidden_size=8, num_mel_bins=N_MELS,
+        attention=attention, window_frames=window,
+    )
+    return StreamingAuTTower(config).eval()
+
+
+def test_one_frame_per_80_ms():
+    model = tower("causal")
+    features = torch.randn(2, 29 * MEL_PER_FRAME, N_MELS)
+    hidden, lengths = model(features, torch.tensor([29 * MEL_PER_FRAME, 20 * MEL_PER_FRAME]))
+    assert hidden.shape == (2, 29, 32)
+    assert lengths.tolist() == [29, 20]
+
+
+def test_block_attention_matches_the_released_encoder():
+    """Same weights, same chunking: the batched tower equals transformers' AuT encoder."""
+    modeling = pytest.importorskip("transformers.models.qwen3_omni_moe.modeling_qwen3_omni_moe")
+    configuration = pytest.importorskip(
+        "transformers.models.qwen3_omni_moe.configuration_qwen3_omni_moe"
+    )
+    torch.manual_seed(0)
+    reference = modeling.Qwen3OmniMoeAudioEncoder(configuration.Qwen3OmniMoeAudioEncoderConfig(
+        d_model=32, encoder_layers=2, encoder_attention_heads=4, encoder_ffn_dim=64,
+        downsample_hidden_size=8, num_mel_bins=N_MELS, n_window=48, n_window_infer=4800,
+        output_dim=32,
+    )).eval()
+    state = {k: v for k, v in reference.state_dict().items() if not k.startswith(("proj1.", "proj2."))}
+    for name in ("proj1", "act", "proj2"):
+        setattr(reference, name, torch.nn.Identity())
+    model = tower("block", window=4800)
+    model.load_state_dict(state, strict=True)
+    mels = (2 * 12 + 5) * MEL_PER_FRAME  # two full chunks and a partial one
+    features = torch.randn(mels, N_MELS)
+    with torch.no_grad():
+        expected = reference(
+            input_features=features.T.contiguous(), feature_lens=torch.tensor([mels])
+        ).last_hidden_state
+        hidden, _ = model(features[None], torch.tensor([mels]))
+    assert hidden.shape[1] == expected.shape[0] == 29
+    assert torch.allclose(hidden[0], expected, atol=1e-4)
+
+
+def test_causal_frames_do_not_read_later_audio():
+    model = tower("causal", window=10)
+    frames = 30
+    features = torch.randn(1, frames * MEL_PER_FRAME, N_MELS)
+    changed = features.clone()
+    changed[:, 17 * MEL_PER_FRAME:] = torch.randn(1, 13 * MEL_PER_FRAME, N_MELS)
+    lengths = torch.tensor([frames * MEL_PER_FRAME])
+    with torch.no_grad():
+        first, _ = model(features, lengths)
+        second, _ = model(changed, lengths)
+    assert torch.allclose(first[:, :17], second[:, :17], atol=1e-6)
+    assert not torch.allclose(first[:, 17], second[:, 17], atol=1e-6)
+
+
+def test_block_attention_does_read_later_audio():
+    model = tower("block", window=12)
+    features = torch.randn(1, 24 * MEL_PER_FRAME, N_MELS)
+    changed = features.clone()
+    changed[:, 8 * MEL_PER_FRAME:] = torch.randn(1, 16 * MEL_PER_FRAME, N_MELS)
+    lengths = torch.tensor([24 * MEL_PER_FRAME])
+    with torch.no_grad():
+        first, _ = model(features, lengths)
+        second, _ = model(changed, lengths)
+    assert not torch.allclose(first[:, :8], second[:, :8], atol=1e-6)
+
+
+def test_stream_matches_the_parallel_causal_pass():
+    model = tower("causal", window=7)
+    frames = 31  # crosses two chunk boundaries and outgrows the attention window
+    features = torch.randn(2, frames * MEL_PER_FRAME, N_MELS)
+    with torch.no_grad():
+        expected, _ = model(features, torch.full((2,), frames * MEL_PER_FRAME))
+    state = model.new_stream()
+    for frame in range(frames):
+        block = features[:, frame * MEL_PER_FRAME : (frame + 1) * MEL_PER_FRAME]
+        assert torch.allclose(model.step(block, state), expected[:, frame], atol=1e-5), frame
+
+
+def test_padding_does_not_leak_into_shorter_clips():
+    for attention in ("causal", "block"):
+        model = tower(attention, window=12)
+        short = torch.randn(1, 15 * MEL_PER_FRAME, N_MELS)
+        batch = torch.zeros(2, 40 * MEL_PER_FRAME, N_MELS)
+        batch[0, : 15 * MEL_PER_FRAME] = short[0]
+        batch[1] = torch.randn(40 * MEL_PER_FRAME, N_MELS)
+        with torch.no_grad():
+            alone, _ = model(short, torch.tensor([15 * MEL_PER_FRAME]))
+            together, _ = model(batch, torch.tensor([15 * MEL_PER_FRAME, 40 * MEL_PER_FRAME]))
+        assert torch.isfinite(together).all()
+        assert torch.allclose(together[0, :15], alone[0], atol=1e-5), attention
