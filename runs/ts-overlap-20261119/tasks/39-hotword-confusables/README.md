@@ -271,3 +271,6 @@
   - 客户三套集都持平：customer-hotwords 召回 −0.69 [−4.41,+3.47]，customer-asr ±0，customer-ts −3.12（不显著）。arpt 在 customer-asr 上是变差的，num50 没有。
   - 中文热词池：列表里没有正确词时（pool50_no_gold），误出 13,799→14,762*；不给热词时召回 −0.13*。
   - 规律：三组在 CE 流里加了新的中文数据（arptzh、ptzh、num50），都出现“背景人声、空白上多出字 + crosslingual 变差”。只换数据版本、没加新数据源的 arpt 没有出现。原因还没定，等 num30 的空白层结果再决定要不要加跑换种子的对照。
+  - crosslingual 回退的来源：目标说话人说中文，模型把语种判成英文，然后输出拼音、乱拼或英文翻译。例如「这份声明在年会之前提出」输出成 "To have been shown into the anteroom…"。
+  - crosslingual 2,200 条里判成英文的条数：n3k 28、arpt 31、ptzh 40、arptzh 44、num50 68。
+  - 加的是中文数据，判成英文的反而变多，很难用数据内容来解释。所以“加新数据源后训练结果随机波动”这个可能性变大了。
