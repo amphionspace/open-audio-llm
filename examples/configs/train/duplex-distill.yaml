@@ -1,0 +1,46 @@
+# Distil the offline AuT encoder into the causal one that runs frame by frame.
+version: 1
+runtime:
+  python: python
+  cwd: {path: ../../..}
+  pythonpath:
+    - {path: ../../../src}
+  gpus: [0, 1, 2, 3]
+  distributed: {processes: 4, port: 29512}
+  threads: {omp: 4, openblas: 1}
+data:
+  config: {path: ../data/duplex_distill.yaml}
+task:
+  kind: train
+  module: open_audio_llm.duplex.train
+  positional: [distill]
+  arguments:
+    --audio_tower_weights: {path: "../../../models/Qwen3-Omni-30B-A3B-Instruct"}
+    --audio_tower_window: 96
+    --bf16: true
+    --per_device_train_batch_size: 8
+    --learning_rate: 0.00001
+    --max_steps: 30000
+    --lr_scheduler_type: "cosine"
+    --warmup_steps: 300
+    --max_grad_norm: 1.0
+    --dataloader_num_workers: 6
+    --save_steps: 2000
+    --logging_steps: 10
+    --report_to: "none"
+    --output_dir: {path: "{attempt}/artifacts/training"}
+storage:
+  executable: {path: ~/.local/bin/ab}
+  remote: whai:open-audio-llm
+  local_root: {path: ../../..}
+recording:
+  attempts_dir: {path: ../../../runs/duplex-distill/tasks/run/attempts}
+tracking:
+  pythonpath: [{path: ../../../src}]
+  enabled: true
+  python: python
+  credentials_file: {path: ~/.bashrc}
+  entity: 1016097967-amphion
+  project: open-audio-llm
+  name: duplex-distill
+  interval: 5

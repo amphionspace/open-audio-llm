@@ -1,0 +1,17 @@
+# EmiliaDuplex-Compact sessions for the duplex stage (open_audio_llm.duplex.train duplex).
+# Token ids in the data are in the Qwen3.5 vocabulary; --text_model must use that tokenizer.
+train:
+  patterns:
+    - /workspace/data/datasets/emiliaduplex_compact/source/hf-2886d4dd33b0/data/*/p*/packed-*.parquet
+  # Sessions longer than 180 s are left out, as in AmphionLive-1.0.
+  max_frames: 2250
+  index_cache: /workspace/data/datasets/emiliaduplex_compact/index/duplex-train.json
+validation:
+  patterns:
+    - /workspace/data/datasets/emiliaduplex_compact/source/hf-2886d4dd33b0/validation/*/p*/packed-*.parquet
+  max_frames: 2250
+  index_cache: /workspace/data/datasets/emiliaduplex_compact/index/duplex-validation.json
+batch:
+  # Padded 80 ms frames per GPU batch; 9000 frames is 12 minutes of audio.
+  frames: 9000
+  max_sessions: 16

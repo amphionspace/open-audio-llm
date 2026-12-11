@@ -22,6 +22,7 @@
 | [实验目录与配置规范](guides/experiments.md) | 迭代流程、实验目录、执行记录、W&B 与对象存储 |
 | [交付轮次的做法](guides/delivery-rounds.md) | 对照组设计、副作用检查、训练中途检查、字错拆分、评测集更新与资源预估 |
 | [训练性能日志](guides/training-performance.md) | 吞吐、阶段耗时与 GPU 采样字段 |
+| [全双工 Thinker](guides/duplex.md) | 每 80 毫秒决策一次的全双工模型：组成、三段训练、已验证和未验证的部分 |
 
 ## 方法
 

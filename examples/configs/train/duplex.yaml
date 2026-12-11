@@ -1,0 +1,59 @@
+# Duplex stage: LoRA on the Thinker, plus the input fusion and the yield head.
+version: 1
+runtime:
+  python: python
+  cwd: {path: ../../..}
+  pythonpath:
+    - {path: ../../../src}
+  gpus: [0, 1, 2, 3, 4, 5, 6, 7]
+  distributed: {processes: 8, port: 29511}
+  threads: {omp: 4, openblas: 1}
+  environment:
+    TOKENIZERS_PARALLELISM: false
+data:
+  config: {path: ../data/duplex_emilia.yaml}
+task:
+  kind: train
+  module: open_audio_llm.duplex.train
+  positional: [duplex]
+  arguments:
+    # A causal LM with the Qwen3.5 tokenizer, e.g. MiMo-V2.6-Distill-Qwen-9B.
+    --text_model: {path: "../../../models/thinker-llm"}
+    # A Qwen3-Omni checkpoint for the released AuT weights, or the distilled tower file.
+    --audio_tower_weights: {path: "../../../runs/duplex-distill/trained.safetensors"}
+    # The aligned connector from the listening stage.
+    --init_from: {path: "../../../runs/duplex-align/trained.safetensors"}
+    --lora_rank: 64
+    --lora_alpha: 32
+    --lora_lr: 0.00002
+    --head_lr: 0.0001
+    --connector_lr: 0
+    --bf16: true
+    --max_steps: 16000
+    --lr_scheduler_type: "cosine_with_min_lr"
+    --lr_scheduler_kwargs: '{"min_lr_rate": 0.1}'
+    --warmup_steps: 160
+    --max_grad_norm: 1.0
+    --dataloader_num_workers: 6
+    --save_steps: 1000
+    --eval_strategy: "steps"
+    --eval_steps: 1000
+    --logging_steps: 10
+    --report_to: "none"
+    --ddp_find_unused_parameters: false
+    --output_dir: {path: "{attempt}/artifacts/training"}
+storage:
+  executable: {path: ~/.local/bin/ab}
+  remote: whai:open-audio-llm
+  local_root: {path: ../../..}
+recording:
+  attempts_dir: {path: ../../../runs/duplex/tasks/run/attempts}
+tracking:
+  pythonpath: [{path: ../../../src}]
+  enabled: true
+  python: python
+  credentials_file: {path: ~/.bashrc}
+  entity: 1016097967-amphion
+  project: open-audio-llm
+  name: duplex
+  interval: 5
