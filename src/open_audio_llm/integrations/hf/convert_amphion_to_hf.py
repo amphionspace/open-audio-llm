@@ -56,6 +56,7 @@ if str(_SRC_ROOT) not in sys.path:
 
 if __package__:
     from .constants import (
+        CHAT_CONTENT_MACRO,
         DEFAULT_SPEECH_TOKEN,
         END_SPEECH_TOKEN,
         END_TEXT_TOKEN,
@@ -64,6 +65,7 @@ if __package__:
     )
 else:
     from constants import (
+        CHAT_CONTENT_MACRO,
         DEFAULT_SPEECH_TOKEN,
         END_SPEECH_TOKEN,
         END_TEXT_TOKEN,
@@ -80,11 +82,11 @@ logger = logging.getLogger(__name__)
 # {"type": "audio"} in the content list, it renders the special tokens
 # automatically — users never have to write them manually.
 
-CHAT_TEMPLATE_JINJA = """\
+CHAT_TEMPLATE_JINJA = CHAT_CONTENT_MACRO + """\
 {%- if tools %}
     {{- '<|im_start|>system\\n' }}
     {%- if messages[0].role == 'system' %}
-        {{- messages[0].content + '\\n\\n' }}
+        {{- render_content(messages[0].content) + '\\n\\n' }}
     {%- endif %}
     {{- "# Tools\\n\\nYou may call one or more functions to assist with the user query.\\n\\nYou are provided with function signatures within <tools></tools> XML tags:\\n<tools>" }}
     {%- for tool in tools %}
@@ -94,23 +96,11 @@ CHAT_TEMPLATE_JINJA = """\
     {{- "\\n</tools>\\n\\nFor each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:\\n<tool_call>\\n{\\"name\\": <function-name>, \\"arguments\\": <args-json-object>}\\n</tool_call><|im_end|>\\n" }}
 {%- else %}
     {%- if messages[0].role == 'system' %}
-        {{- '<|im_start|>system\\n' + messages[0].content + '<|im_end|>\\n' }}
+        {{- '<|im_start|>system\\n' + render_content(messages[0].content) + '<|im_end|>\\n' }}
     {%- endif %}
 {%- endif %}
 {%- for message in messages %}
-    {%- if message.content is string %}
-        {%- set content = message.content %}
-    {%- else %}
-        {%- set ns = namespace(content='') %}
-        {%- for part in message.content %}
-            {%- if part.type == 'text' %}
-                {%- set ns.content = ns.content + part.text %}
-            {%- elif part.type == 'audio' %}
-                {%- set ns.content = ns.content + '<start_speech><speech><end_speech>' %}
-            {%- endif %}
-        {%- endfor %}
-        {%- set content = ns.content %}
-    {%- endif %}
+    {%- set content = render_content(message.content, message.role == 'user') %}
     {%- if (message.role == "user") or (message.role == "system" and not loop.first) %}
         {{- '<|im_start|>' + message.role + '\\n' + content + '<|im_end|>' + '\\n' }}
     {%- elif message.role == "assistant" %}
