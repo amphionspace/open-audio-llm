@@ -54,6 +54,7 @@ from vllm.model_executor.models.utils import (
 )
 
 from open_audio_llm.audio.qwen3_asr import Qwen3ASRAudioTower
+from open_audio_llm.integrations.hf.processing_amphion_asr import extract_whisper_features
 from open_audio_llm.merge import SlotMerger
 
 _AUDIO_PLACEHOLDER_TOKEN = "<speech>"
@@ -227,20 +228,8 @@ class AmphionASRMultiModalProcessor(
             feats_tf = self._kaldi_fbank(audio_data, sr)
             return feats_tf, feats_tf.shape[0]
 
-        feature_extractor = self.info.get_feature_extractor()
-        short = len(audio_data) <= feature_extractor.n_fft // 2
-        feat_out = feature_extractor(
-            audio_data,
-            sampling_rate=sr,
-            return_tensors="pt",
-            padding=True,
-            pad_to_multiple_of=feature_extractor.n_fft if short else feature_extractor.hop_length,
-            return_attention_mask=True,
-        )
-        feats_btf = feat_out["input_features"].transpose(1, 2)  # (1, T, F)
-        attn = feat_out["attention_mask"]
-        length = int(attn.sum(dim=-1).long().item())
-        return feats_btf[0, :length], length
+        batch = extract_whisper_features(self.info.get_feature_extractor(), audio_data, sr)
+        return batch["input_features"][0], int(batch["feature_lens"][0])
 
     def _call_hf_processor(
         self,
