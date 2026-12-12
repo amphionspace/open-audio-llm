@@ -80,6 +80,7 @@ Qwen3-ASR（`--model_type amphion_asr_1.7b`）用 `--reward_funcs qwen3_asr_accu
     - `task`、`target_empty`：任务和参考是否为空；
     - 在线混音时另有 `enrollment`（时长、污染用的片段）和 `mixture`。`mixture` 包括类型（`absent`/`present`/`nonspeech`/`scene-*`）、时长、前后留白、干扰片段及其是否取自相似说话人表（`lookalike`）、其他人说话总时长。
 - `objective.presence_contrast: true`：一组采样全部判错“该不该出字”时，组内最后一条换成参考答案。否则这组优势全为 0，得不到梯度。
+  - 如果每卡一次生成的样本数（`per_device_train_batch_size × steps_per_generation`）不能被 `num_generations` 整除，同一组会跨卡。各卡按 rank 顺序汇总输出文本、参考答案和结束 token，仅最后一条样本所在的卡执行替换。组内没有正常结束的样本时不替换。每卡持有完整组时不额外通信。
 - `rollout: {engine: vllm, gpu_memory_utilization: 0.25, max_model_len: 4096}`：rollout 改由训练进程内的 vLLM 解码。
   - 策略模型自己的音频塔按训练模板算出音频 embedding，vLLM（`Qwen3ASRTargetSOTForVLLM`）只解码文本；每次优化器步后同步文本权重。
   - 普通 ASR 全参策略可使用 vLLM 0.32.0、Transformers 5.19 和 ms-swift 4.6.2。按[安装说明](../get-started/installation.md#qwen3-asr-普通语音训练)转换旧 checkpoint，将 `--model` 指向新目录，保留 `--model_type amphion_asr_1.7b` 和 `register_qwen3_asr.py`。使用原生音频塔，不开启旧版音频并行、批处理、Liger 或联合 MTP 扩展。
