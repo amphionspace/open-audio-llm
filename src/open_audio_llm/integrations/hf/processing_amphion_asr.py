@@ -17,6 +17,7 @@ from typing import List, Optional, Tuple, Union
 import numpy as np
 import torch
 from transformers import AutoTokenizer, WhisperFeatureExtractor
+from transformers.feature_extraction_utils import BatchFeature
 from transformers.processing_utils import ProcessorMixin
 from transformers.utils import CONFIG_NAME, cached_file
 
@@ -98,6 +99,27 @@ TASK_PROMPTS = {
     "ser": "Classify the emotion of the following audio:{speech}",
     "sec": "Describe the emotion of the following audio:{speech}",
 }
+
+
+def extract_whisper_features(extractor, audio, sampling_rate, padding=True):
+    """Keep the last STFT window in zero padding and return only valid frames."""
+    if isinstance(audio, (list, tuple)) and audio and not np.isscalar(audio[0]):
+        sizes = [len(waveform) for waveform in audio]
+    else:
+        sizes = [np.shape(audio)[-1]]
+    if min(sizes) == 0:
+        raise ValueError("Cannot extract features from empty audio")
+    if not padding and min(sizes) != max(sizes):
+        raise ValueError("Unequal audio lengths require padding=True")
+    batch = extractor(
+        audio, sampling_rate=sampling_rate, padding="max_length",
+        max_length=min(max(sizes) + extractor.n_fft, extractor.n_samples),
+        pad_to_multiple_of=extractor.hop_length, return_attention_mask=True, return_tensors="pt",
+    )
+    batch["feature_lens"] = batch.pop("attention_mask").sum(-1).long()
+    frames = int(batch["feature_lens"].max())
+    batch["input_features"] = batch["input_features"][..., :frames].transpose(1, 2).contiguous()
+    return batch
 
 
 class AmphionASRProcessor(ProcessorMixin):
@@ -216,15 +238,11 @@ class AmphionASRProcessor(ProcessorMixin):
         # --- Audio features ---------------------------------------------------
         if audio is not None:
             if self.feature_extractor_type == "kaldi_fbank":
-                input_features, feature_lens = self._extract_kaldi_fbank(
+                result["input_features"], result["feature_lens"] = self._extract_kaldi_fbank(
                     audio, sampling_rate
                 )
             else:
-                input_features, feature_lens = self._extract_whisper(
-                    audio, sampling_rate, return_tensors, padding
-                )
-            result["input_features"] = input_features  # (B, T, F)
-            result["feature_lens"] = feature_lens
+                result.update(extract_whisper_features(self.feature_extractor, audio, sampling_rate, padding))
 
         # --- Text tokenisation ------------------------------------------------
         if text is None:
@@ -249,33 +267,9 @@ class AmphionASRProcessor(ProcessorMixin):
         result["input_ids"] = tok_out["input_ids"]
         result["attention_mask"] = tok_out["attention_mask"]
 
-        return result
+        return BatchFeature(data=result, tensor_type=return_tensors).data
 
     # --- Feature extraction backends -----------------------------------------
-
-    def _extract_whisper(
-        self, audio, sampling_rate, return_tensors, padding
-    ) -> Tuple[torch.Tensor, torch.Tensor]:
-        if isinstance(audio, (list, tuple)) and audio and not np.isscalar(audio[0]):
-            sizes = [len(waveform) for waveform in audio]
-        else:
-            sizes = [np.shape(audio)[-1]]
-        if min(sizes) == 0:
-            raise ValueError("Cannot extract features from empty audio")
-        short = max(sizes) <= self.feature_extractor.n_fft // 2
-        multiple = self.feature_extractor.n_fft if short else self.feature_extractor.hop_length
-        feat_out = self.feature_extractor(
-            audio,
-            sampling_rate=sampling_rate,
-            return_tensors=return_tensors,
-            padding=padding,
-            pad_to_multiple_of=multiple if padding else None,
-            return_attention_mask=True,
-        )
-        input_features = feat_out["input_features"]  # (B, n_mels, T)
-        attn_mask = feat_out["attention_mask"]  # (B, T)
-        feature_lens = attn_mask.sum(dim=-1).long()
-        return input_features[..., :int(feature_lens.max())].transpose(1, 2), feature_lens
 
     def _extract_kaldi_fbank(
         self, audio, sampling_rate

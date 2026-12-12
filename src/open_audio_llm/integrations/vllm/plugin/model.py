@@ -25,6 +25,9 @@ from vllm.multimodal.processing import (
     PromptReplacement,
 )
 
+from open_audio_llm.integrations.hf.processing_amphion_asr import (
+    extract_whisper_features,
+)
 from open_audio_llm.integrations.vllm.processor import estimate_audio_tokens
 from open_audio_llm.merge import SlotMerger
 from open_audio_llm.modeling_audio_llm import audio_tower_registry, connector_registry
@@ -66,17 +69,7 @@ class AudioLLMDummyInputs(BaseDummyInputsBuilder[AudioLLMProcessingInfo]):
 class AudioLLMProcessor(BaseMultiModalProcessor[AudioLLMProcessingInfo]):
     def _call_hf_processor(self, hf_data, hf_kwargs):
         extractor = self.info.extractor
-        audios = hf_data["audio"]
-        padded_samples = max(map(len, audios)) + extractor.n_fft
-        batch = extractor(
-            audios, sampling_rate=extractor.sampling_rate,
-            max_length=min(padded_samples, extractor.n_samples), pad_to_multiple_of=extractor.hop_length,
-            return_attention_mask=True, return_tensors="pt",
-        )
-        batch["feature_lens"] = batch.pop("attention_mask").sum(-1).long()
-        frames = int(batch["feature_lens"].max())
-        batch["input_features"] = batch["input_features"][..., :frames].transpose(1, 2).contiguous()
-        return batch
+        return extract_whisper_features(extractor, hf_data["audio"], extractor.sampling_rate)
 
     def _get_mm_fields_config(self, hf_inputs, hf_processor_mm_kwargs):
         return {key: MultiModalFieldConfig.batched("audio") for key in ("input_features", "feature_lens")}

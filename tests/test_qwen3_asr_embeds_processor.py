@@ -62,12 +62,15 @@ def test_amphion_whisper_handles_short_audio_without_counting_padding():
     processor = object.__new__(AmphionASRMultiModalProcessor)
     extractor = WhisperFeatureExtractor(feature_size=128)
     processor.info = SimpleNamespace(get_feature_extractor=lambda: extractor)
+    generator = np.random.default_rng(2718)
     for samples, frames in [(160, 1), (200, 2), (201, 2), (1281, 9), (3200, 20), (16001, 101)]:
-        audio = np.zeros(samples, dtype=np.float32)
+        audio = generator.standard_normal(samples, dtype=np.float32)
         features, length = processor._extract_features_single(audio, 16000, "whisper")
         assert length == frames
         assert features.shape == (frames, 128)
         assert torch.isfinite(features).all()
+        reference = extractor(audio, sampling_rate=16000, return_tensors="pt")
+        torch.testing.assert_close(features, reference.input_features[0, :, :frames].T)
     with pytest.raises(ValueError, match="empty audio"):
         processor._extract_features_single(np.zeros(0, dtype=np.float32), 16000, "whisper")
     with pytest.raises(ValueError, match="too short"):

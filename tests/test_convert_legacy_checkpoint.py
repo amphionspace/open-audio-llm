@@ -156,12 +156,19 @@ def test_amphion_processor_batches_default_prompts_and_preserves_explicit_slots(
     output = _export_amphion(tmp_path, monkeypatch)
     processor = AmphionASRProcessor.from_pretrained(output, trust_remote_code=True, local_files_only=True)
     speech_id = json.loads((output / "config.json").read_text())["default_speech_token_id"]
-    audio = [np.zeros(samples, dtype=np.float32) for samples in (3200, 16001)]
+    generator = np.random.default_rng(2718)
+    audio = [generator.standard_normal(samples, dtype=np.float32) for samples in (3200, 16001)]
     batch = processor(audio=audio)
     assert batch["input_ids"].shape[0] == 2
     assert (batch["input_ids"] == speech_id).sum(-1).tolist() == [1, 1]
     assert batch["feature_lens"].tolist() == [20, 101]
     assert batch["input_features"].shape == (2, 101, mel_bins)
+    single = processor(audio=audio[0])
+    torch.testing.assert_close(single["input_features"], batch["input_features"][:1, :20])
+    unpadded = processor(audio=audio[1], padding=False)
+    torch.testing.assert_close(unpadded["input_features"], batch["input_features"][1:])
+    with pytest.raises(ValueError, match="padding=True"):
+        processor(audio=audio, padding=False)
     combined = processor(audio=audio, text=processor.build_speech_placeholder() * 2)
     assert (combined["input_ids"] == speech_id).sum(-1).tolist() == [2]
     short = processor(audio=np.zeros(160, dtype=np.float32))
@@ -183,6 +190,20 @@ def test_amphion_zipformer_processor_uses_kaldi_fbank(tmp_path, monkeypatch):
     assert batch["input_ids"].shape[0] == 2
     assert batch["feature_lens"].tolist() == [20, 100]
     assert batch["input_features"].shape == (2, 100, 80)
+
+
+@pytest.mark.parametrize("backend", ["whisper", "kaldi_fbank"])
+def test_amphion_processor_returns_numpy_for_audio_and_text(tmp_path, backend):
+    _save_text_model(tmp_path / "base", 16, False)
+    processor = AmphionASRProcessor(
+        tokenizer=AutoTokenizer.from_pretrained(tmp_path / "base"), feature_extractor_type=backend,
+    )
+    audio = np.ones(3200, dtype=np.float32)
+    tensors = processor(audio=audio, text="a")
+    arrays = processor(audio=audio, text="a", return_tensors="np")
+    for name, tensor in tensors.items():
+        assert isinstance(arrays[name], np.ndarray)
+        np.testing.assert_array_equal(arrays[name], tensor.numpy())
 
 
 @pytest.mark.parametrize("override, expected", [([], 80), (["--feature-size", "128"], 128)])
