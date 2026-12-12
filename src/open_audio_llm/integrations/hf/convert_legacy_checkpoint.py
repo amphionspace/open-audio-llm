@@ -200,6 +200,30 @@ def _load_legacy_hf_state(model_dir: Path, encoder_type: str) -> dict:
     return combined
 
 
+def _align_vocabulary(text_config, weights, tokenizer_size):
+    with torch.device("meta"):
+        model = AutoModelForCausalLM.from_config(text_config)
+    embeddings = model.get_input_embeddings()
+    head = model.get_output_embeddings()
+    names = {module: f"language_model.{name}" for name, module in model.named_modules()}
+    input_key = f"{names[embeddings]}.weight"
+    output_key = f"{names[head]}.weight"
+    bias_key = f"{names[head]}.bias"
+    if (
+        input_key in weights and output_key in weights and input_key != output_key
+        and weights[input_key].data_ptr() == weights[output_key].data_ptr()
+    ):
+        del weights[output_key]
+    keys = [key for key in (input_key, output_key, bias_key) if key in weights]
+    size = max(text_config.vocab_size, tokenizer_size, *(weights[key].shape[0] for key in keys))
+    text_config.vocab_size = size
+    for key in keys:
+        tensor = weights[key]
+        missing = size - tensor.shape[0]
+        if missing:
+            weights[key] = torch.cat((tensor, tensor.new_zeros(missing, *tensor.shape[1:])))
+
+
 def _write_remote_code_wrappers(out_dir: Path) -> None:
     (out_dir / "configuration_audio_llm.py").write_text(
         "from open_audio_llm.configuration_audio_llm import AudioLLMConfig\n",
@@ -305,10 +329,11 @@ def convert_checkpoint(args: argparse.Namespace) -> Path:
         args.end_speech_token_id = tokenizer.convert_tokens_to_ids(END_SPEECH_TOKEN)
 
     config = build_config(args)
+    combined = _build_combined_state(args)
+    _align_vocabulary(config.text_config, combined, len(tokenizer))
     config.save_pretrained(out_dir)
     patch_config_auto_map(out_dir)
 
-    combined = _build_combined_state(args)
     if combined:
         save_file(combined, out_dir / "model.safetensors")
 
