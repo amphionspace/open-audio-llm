@@ -37,13 +37,14 @@ def native_language(language: str) -> str:
     }.get(language.lower(), language)
 
 
-def _wav_bytes(waveform, sampling_rate):
+def float_wav_bytes(waveform, sampling_rate):
     from io import BytesIO
 
-    import soundfile as sf
+    import numpy as np
+    from scipy.io import wavfile
 
     buffer = BytesIO()
-    sf.write(buffer, waveform, sampling_rate, format="WAV", subtype="FLOAT")
+    wavfile.write(buffer, sampling_rate, np.asarray(waveform, dtype=np.float32))
     return buffer.getvalue()
 
 
@@ -85,7 +86,7 @@ def prepare_ts_clips(audios, sampling_rate):
     mixture = np.pad(mixture, (0, -len(mixture) % hop))
     if enroll_array and mix_array:
         return enrollment, mixture
-    return _wav_bytes(enrollment, sampling_rate), _wav_bytes(mixture, sampling_rate)
+    return float_wav_bytes(enrollment, sampling_rate), float_wav_bytes(mixture, sampling_rate)
 
 
 def native_messages(record: AudioRecord, hotwords: str, think: str | None = None) -> list[dict[str, str]]:

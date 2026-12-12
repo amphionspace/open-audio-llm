@@ -909,7 +909,7 @@ class CatalogSwiftDataset(OnlineAudioDataset):
         return self.think.choose(self._source_keys[source], record, seed)
 
     def _resolve_audio(self, resolved, rng):
-        import soundfile as sf
+        from .qwen3_asr import float_wav_bytes
 
         result = {}
         plan = resolved.record.metadata.get("meeting_plan") if self.training else None
@@ -922,9 +922,7 @@ class CatalogSwiftDataset(OnlineAudioDataset):
                 if self.collect_metrics:
                     self._sample_metrics["wave_augment_s"] += time.perf_counter() - started
                     self._sample_metrics["audio_seconds"] += len(audio) / self.sampling_rate
-                buffer = BytesIO()
-                sf.write(buffer, audio, self.sampling_rate, format="WAV", subtype="FLOAT")
-                result[slot.name] = buffer.getvalue()
+                result[slot.name] = float_wav_bytes(audio, self.sampling_rate)
                 continue
             release = self._lance_release(ref.dataset_id, ref.version, ref.split)
             if release is None:
@@ -991,9 +989,7 @@ class CatalogSwiftDataset(OnlineAudioDataset):
                 audio = limit_peak(audio)
                 if online and slot.name != "enrollment" and self._clean is not None:
                     self._clean = self._level_like_mixture(resolved.record, self._clean, unleveled, audio)
-                buffer = BytesIO()
-                sf.write(buffer, audio, self.sampling_rate, format="WAV", subtype="FLOAT")
-                result[slot.name] = buffer.getvalue()
+                result[slot.name] = float_wav_bytes(audio, self.sampling_rate)
             else:
                 result[slot.name] = np.ascontiguousarray(audio, dtype=np.float32)
         return result
