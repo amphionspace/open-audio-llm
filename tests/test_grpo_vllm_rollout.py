@@ -12,6 +12,7 @@ from open_audio_llm.integrations.ms_swift.grpo_vllm_rollout import (
     VllmAudioRolloutEngine,
     collapse_audio_pads,
     group_prompts,
+    install_vllm_rollout,
     policy_weights,
 )
 
@@ -105,6 +106,35 @@ def test_weight_sync_checks_coverage_before_resetting_prefix_cache():
     assert events == ["load", "reset"]
 
 
+def test_rollout_syncs_once_per_step_and_retries_a_failed_sync():
+    events = []
+    trainer = SimpleNamespace(
+        args=SimpleNamespace(per_device_train_batch_size=2), accelerator=SimpleNamespace(process_index=0),
+        model=SimpleNamespace(model_dir="model"), engine=object(), state=SimpleNamespace(global_step=0),
+        _rollout_samples=lambda inputs: events.append(("rollout", inputs)),
+    )
+
+    def sync(model):
+        assert model is trainer.model
+        events.append(("sync", trainer.state.global_step))
+        if len(events) == 4:
+            raise RuntimeError("load failed")
+
+    with patch("open_audio_llm.integrations.ms_swift.grpo_vllm_rollout.VllmAudioRolloutEngine") as constructor:
+        constructor.return_value = SimpleNamespace(synced_step=None, sync_weights=sync)
+        install_vllm_rollout(trainer, {"engine": "vllm"})
+    trainer._rollout_samples("first")
+    trainer._rollout_samples("repeat")
+    trainer.state.global_step = 1
+    with pytest.raises(RuntimeError, match="load failed"):
+        trainer._rollout_samples("failed")
+    trainer._rollout_samples("retry")
+    assert events == [
+        ("sync", 0), ("rollout", "first"), ("rollout", "repeat"),
+        ("sync", 1), ("sync", 1), ("rollout", "retry"),
+    ]
+
+
 def test_rollout_worker_can_unpickle_external_plugin_metadata():
     swift_model = pytest.importorskip("swift.model")
     from swift.template import TEMPLATE_MAPPING
@@ -155,15 +185,26 @@ def test_vllm_gpu_rollout_reloads_text_weights(monkeypatch):
     not os.environ.get("OAL_TEST_QWEN3_ASR_HF_DIR"),
     reason="requires a native Transformers Qwen3-ASR checkpoint and CUDA",
 )
-def test_native_policy_training_and_rollout_share_audio_and_weights(monkeypatch):
+def test_native_policy_training_and_rollout_share_audio_and_weights(monkeypatch, tmp_path):
     import numpy as np
-    from swift.infer_engine import TransformersEngine
-    from swift.infer_engine.protocol import RequestConfig
+    from accelerate.utils.other import get_free_port
+
+    monkeypatch.setenv("OPEN_AUDIO_LLM_TARGET_SOT_VLLM", "1")
+    monkeypatch.setenv("VLLM_ENABLE_V1_MULTIPROCESSING", "0")
+    if "RANK" not in os.environ:
+        monkeypatch.setenv("MASTER_ADDR", "127.0.0.1")
+        monkeypatch.setenv("MASTER_PORT", str(get_free_port()))
+        monkeypatch.setenv("WORLD_SIZE", "1")
+        monkeypatch.setenv("LOCAL_RANK", "0")
+        monkeypatch.setenv("RANK", "0")
+
     from swift.model import get_model_processor
+    from swift.rlhf_trainers import GRPOConfig, GRPOTrainer
     from swift.template import get_template
     from swift.utils import to_device
 
     from open_audio_llm.integrations.ms_swift import register_qwen3_asr
+    from open_audio_llm.integrations.ms_swift.grpo_prompts import prepare_grpo_prompt
 
     model_dir = os.environ["OAL_TEST_QWEN3_ASR_HF_DIR"]
     assert register_qwen3_asr.NATIVE_ASR
@@ -187,28 +228,45 @@ def test_native_policy_training_and_rollout_share_audio_and_weights(monkeypatch)
     model.train()
     output = model(**batch, use_cache=False)
     output.loss.backward()
-    gradient = model.model.language_model.norm.weight.grad
+    weight = model.model.language_model.norm.weight
+    gradient = weight.grad
     assert torch.isfinite(gradient).all() and gradient.abs().sum() > 0
-    model.zero_grad(set_to_none=True)
-    model.eval()
-    monkeypatch.setenv("OPEN_AUDIO_LLM_TARGET_SOT_VLLM", "1")
-    monkeypatch.setenv("VLLM_ENABLE_V1_MULTIPROCESSING", "0")
-    engine = VllmAudioRolloutEngine(
-        TransformersEngine(model, template=template), model_dir,
-        gpu_memory_utilization=0.15, max_model_len=1024, max_num_seqs=4,
-        seed=42, external_launcher=False,
-    )
-    (embedding,) = engine._audio_embeddings([item])
-    torch.testing.assert_close(embedding, output.audio_hidden_states.detach())
-    with torch.no_grad():
-        model.model.language_model.norm.weight[0] = 0.25
-    assert engine.sync_weights(model) > 0
-    assert engine.llm.apply_model(lambda decoder: decoder.language_model.model.norm.weight[0].item()) == [0.25]
-    request = {
+    request = prepare_grpo_prompt({
         "messages": [{"role": "user", "content": "<audio>"}],
         "audios": [np.zeros(112 * 160, dtype=np.float32)],
-    }
-    responses = engine.infer([request, request], RequestConfig(temperature=0.7, max_tokens=1))
+    }, sampling_rate=16000)
+    trainer = GRPOTrainer(
+        model=model, template=template, train_dataset=[request], reward_funcs=["format"],
+        args=GRPOConfig(
+            output_dir=str(tmp_path), report_to="none", check_model=False, bf16=True, beta=0.0,
+            per_device_train_batch_size=2, num_generations=2, max_completion_length=1, temperature=0.7,
+        ),
+    )
+    engine = install_vllm_rollout(trainer, {"engine": "vllm", "gpu_memory_utilization": 0.15, "max_model_len": 1024})
+    (embedding,) = engine._audio_embeddings([item])
+    torch.testing.assert_close(embedding, output.audio_hidden_states.detach())
+
+    def decoder_weight():
+        return engine.llm.apply_model(lambda decoder: decoder.language_model.model.norm.weight.detach().clone())[0]
+
+    before = weight.detach().clone()
+    with patch.object(engine, "sync_weights", wraps=engine.sync_weights) as sync:
+        trainer._rollout_samples([request, request])
+        assert torch.equal(decoder_weight(), before)
+        trainer._rollout_samples([request, request])
+        sync.assert_called_once_with(model)
+        optimizer = torch.optim.SGD([weight], lr=0.03125 / gradient.abs().max().item())
+        optimizer.step()
+        model.zero_grad(set_to_none=True)
+        assert not torch.equal(weight, before)
+        trainer.state.global_step += 1
+        samples = trainer._rollout_samples([request, request])
+        assert sync.call_count == 2
+        assert torch.equal(decoder_weight(), weight)
+    assert len(samples) == 2
+    for sample in samples:
+        assert len(sample.response_token_ids) == len(sample.rollout_logprobs[0]) == 1
+    responses = engine.infer([request, request], trainer.request_config)
     assert len(responses) == 2
     prompt = item["input_ids"][:next(index for index, label in enumerate(item["labels"]) if label != -100)]
     for response in responses:

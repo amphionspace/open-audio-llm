@@ -23,6 +23,20 @@ def read_mined(path) -> list[dict]:
     return [json.loads(line) for line in Path(path).read_text().splitlines() if line.strip()]
 
 
+def prepare_grpo_prompt(sample: dict, *, sampling_rate: int) -> dict:
+    """Keep audio and template inputs intact across ms-swift's typed rollout requests."""
+    mix = sample.pop("mix_wav", None)
+    if mix is not None:
+        sample["chat_template_kwargs"] = {**(sample.get("chat_template_kwargs") or {}), "mix_wav": mix}
+    sample.pop("ts_activity", None)
+    sample["audios"] = [
+        audio if isinstance(audio, str) else base64.b64encode(
+            audio if isinstance(audio, bytes) else _wav_bytes(audio, sampling_rate)).decode()
+        for audio in sample["audios"]
+    ]
+    return sample
+
+
 class GRPOPromptPlan(Dataset):
     """A fixed list of ``(epoch, record, occurrence)`` draws.
 
@@ -100,11 +114,6 @@ class GRPOPromptPlan(Dataset):
         if expected is not None and self.dataset.records[record].record.id != expected:
             raise ValueError(f"record {record} is not the mined record {expected}")
         sample = self.dataset[tuple(self.plan[index])]
-        # ms-swift forwards only chat_template_kwargs from dataset columns to rollout and loss encoding.
-        mix = sample.pop("mix_wav", None)
-        if mix is not None:
-            sample["chat_template_kwargs"] = {**(sample.get("chat_template_kwargs") or {}), "mix_wav": mix}
-        sample.pop("ts_activity", None)
         # One JSON string per prompt (every sample carries it, as ms-swift's gathered log columns need), for
         # completions.jsonl / the W&B table: where the prompt came from and how its audio was built.
         source = self._source_keys[bisect_right(self._source_starts, record) - 1]
@@ -117,10 +126,4 @@ class GRPOPromptPlan(Dataset):
             **({"context_targets": targets} if targets else {}),
             **(sample.pop("online_mix_info", None) or {}),
         }, ensure_ascii=False)
-        # Rollout requests type-check audios as strings: send decoded clips as base64 float WAV.
-        sample["audios"] = [
-            audio if isinstance(audio, str) else base64.b64encode(
-                audio if isinstance(audio, bytes) else _wav_bytes(audio, self.dataset.sampling_rate)).decode()
-            for audio in sample["audios"]
-        ]
-        return sample
+        return prepare_grpo_prompt(sample, sampling_rate=self.dataset.sampling_rate)
