@@ -70,9 +70,11 @@ CUDA_VISIBLE_DEVICES=0 OAL_TEST_QWEN3_ASR_HF_DIR=/path/to/Qwen3-ASR-0.6B-hf \
 ```
 
 转换已在 0.6B 单文件、1.7B 分片模型上验证。0.6B 重载后全部 612 个张量与原件
-一致，单卡合成音频测试覆盖训练前向、反向、策略与 rollout 音频向量对齐、vLLM
-文本权重同步及同一 prompt 的两次单 token 采样，检查返回的 prompt 和 logprob 数量。
-不代表识别效果或完整 GRPO 训练已验证。TRL 0.29.1 仍会提示
+一致。单卡合成音频测试覆盖训练前向、反向、策略与 rollout 音频向量对齐，以及同一
+prompt 的两次单 token 采样和 logprob 返回。测试通过 `GRPOTrainer` 触发 rollout，
+确认同一步只同步一次；用 SGD 更新文本模型末层归一化权重并推进 `global_step` 后，
+下一次 rollout 从 vLLM 读回的权重与策略模型逐元素相等。
+测试未运行完整 GRPO 训练，也不衡量识别效果。TRL 0.29.1 仍会提示
 vLLM 0.32 不在其支持列表中。含 SEP 的 TS-ASR、Target SOT 仍使用旧训练环境，
 转换器不会丢弃这些模型的 SEP 权重。
 
