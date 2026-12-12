@@ -10,8 +10,10 @@ E=/workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119;
 L=$D/$SUB/gate-$T-dv3/logs; mkdir -p $L
 echo "node ip $(hostname -I) $(date -u +%FT%TZ)" > $L/node-0.txt
 AEM=/workspace/workspace/mingdong/scratch/acp-dev/ae-models.sh
-for _ in $(seq 90); do bash $AEM fetch $NAME > /dev/null 2>&1 && break; sleep 60; done
-bash $AEM fetch $NAME > /dev/null 2>&1 || { echo "$NAME not cached $(date -u +%FT%TZ)" >> $L/status.txt; exit 3; }
+if [ -z "${MODEL_DIR:-}" ]; then  # MODEL_DIR is served as is (eval_lanes.sh), no cache entry needed
+  for _ in $(seq 90); do bash $AEM fetch $NAME > /dev/null 2>&1 && break; sleep 60; done
+  bash $AEM fetch $NAME > /dev/null 2>&1 || { echo "$NAME not cached $(date -u +%FT%TZ)" >> $L/status.txt; exit 3; }
+fi
 export PACK=${PACK:-$E/shared/pack-mtp-cap} AE_ENV=$D/ae-84a4540-venv NO_REUSE=1 WB_PROXY=http://10.119.18.112:17922
 export TEMPLATES=$E/configs/delivery-v3 CATALOG=$D/delivery-v3-catalog  # registry catalog 12-10 + tdtech_badcase v4 (not yet in the registry)
 st() { echo "$1 $(date -u +%FT%TZ)" >> $L/status.txt; }
