@@ -219,22 +219,28 @@ class AmphionASRMultiModalProcessor(
 
         Returns (feats_tf, length) where feats_tf is (T, F) and length is T.
         """
+        if not len(audio_data):
+            raise ValueError("Cannot extract features from empty audio")
         if feat_type == "kaldi_fbank":
+            if len(audio_data) < int(sr * 0.025):
+                raise ValueError("Audio is too short for a 25 ms Kaldi frame")
             feats_tf = self._kaldi_fbank(audio_data, sr)
             return feats_tf, feats_tf.shape[0]
 
         feature_extractor = self.info.get_feature_extractor()
+        short = len(audio_data) <= feature_extractor.n_fft // 2
         feat_out = feature_extractor(
             audio_data,
             sampling_rate=sr,
             return_tensors="pt",
             padding=True,
+            pad_to_multiple_of=feature_extractor.n_fft if short else feature_extractor.hop_length,
             return_attention_mask=True,
         )
         feats_btf = feat_out["input_features"].transpose(1, 2)  # (1, T, F)
         attn = feat_out["attention_mask"]
         length = int(attn.sum(dim=-1).long().item())
-        return feats_btf.squeeze(0), length
+        return feats_btf[0, :length], length
 
     def _call_hf_processor(
         self,
@@ -335,14 +341,12 @@ class AmphionASRMultiModalProcessor(
             return None
 
         def get_replacement(item_idx: int):
-            embed_len = get_embed_len(item_idx)
-            if embed_len is not None:
-                return [speech_token_id] * embed_len
-            raw_mel_len = int(audio_lens[item_idx].item()) if audio_lens.numel() > 0 else 100
-            encoder_out_len = self._encoder_output_lengths(
-                raw_mel_len, encoder_type,
-            )
-            token_len = encoder_out_len // downsample_rate
+            token_len = get_embed_len(item_idx)
+            if token_len is None:
+                raw_mel_len = int(audio_lens[item_idx].item()) if audio_lens.numel() > 0 else 100
+                token_len = self._encoder_output_lengths(raw_mel_len, encoder_type) // downsample_rate
+            if token_len < 1:
+                raise ValueError(f"Audio at index {item_idx} is too short for the configured encoder and projector")
             return [speech_token_id] * token_len
 
         return [
