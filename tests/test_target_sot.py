@@ -288,6 +288,9 @@ def test_full_forward_and_checkpoint_round_trip(tmp_path):
 def test_vllm_request_uses_same_segment_embeddings(monkeypatch):
     import sys
 
+    monkeypatch.setitem(sys.modules, "open_audio_llm.data.target_sot", None)
+    monkeypatch.setitem(sys.modules, "open_audio_llm.data.sot", None)
+
     from transformers import WhisperFeatureExtractor
 
     from open_audio_llm.audio.target_sot import (
@@ -300,7 +303,6 @@ def test_vllm_request_uses_same_segment_embeddings(monkeypatch):
     calls = []
     engine = SimpleNamespace(generate=lambda prompts, params, **kwargs: (
         calls.append(prompts) or [SimpleNamespace(outputs=[SimpleNamespace(text="", finish_reason="stop")])]))
-    monkeypatch.setitem(sys.modules, "vllm", SimpleNamespace(SamplingParams=lambda **kwargs: kwargs))
     wavs = {"ref": np.ones(16000, dtype=np.float32), "mixture": np.zeros(32000, dtype=np.float32)}
     monkeypatch.setattr(module, "read_waveform", lambda p: wavs[p])
     runner = object.__new__(module.TargetSOTVLLM)
@@ -312,10 +314,11 @@ def test_vllm_request_uses_same_segment_embeddings(monkeypatch):
         encode=lambda text: [1] * 20)
     runner.processor = SimpleNamespace(feature_extractor=extractor, tokenizer=tokenizer)
     runner.engine, runner.backend, runner.max_model_len = engine, "vllm", 16384
-    result = runner.transcribe("mixture", ["ref"], "targets_only")
-    assert result == {"prediction": "", "finish_reason": "stop", "backend": "vllm", "duration": 2}
     features, lengths = extract_segments(extractor, list(wavs.values()))
     expected = encode_segments(runner.tower, features[0], lengths)
+    monkeypatch.setitem(sys.modules, "vllm", SimpleNamespace(SamplingParams=lambda **kwargs: kwargs))
+    result = runner.transcribe("mixture", ["ref"], "targets_only")
+    assert result == {"prediction": "", "finish_reason": "stop", "backend": "vllm", "duration": 2}
     request = calls[0][0]
     torch.testing.assert_close(request["multi_modal_data"]["audio"]["audio_embeds"], expected.unsqueeze(0), rtol=0, atol=0)
     assert request["prompt"].startswith(target_prompt(1, "targets_only"))
