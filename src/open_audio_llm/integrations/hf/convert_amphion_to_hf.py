@@ -304,6 +304,7 @@ def main():
             AmphionASRProjectorConfig,
             ZipformerAudioEncoderConfig,
         )
+        from .vocabulary import align_vocabulary
     else:
         from configuration_amphion_asr import (
             AmphionASRAudioEncoderConfig,
@@ -311,6 +312,7 @@ def main():
             AmphionASRProjectorConfig,
             ZipformerAudioEncoderConfig,
         )
+        from vocabulary import align_vocabulary
 
     import torch
     from safetensors.torch import save_file
@@ -370,7 +372,6 @@ def main():
             START_SPEECH_TOKEN, END_SPEECH_TOKEN,
         ]
     })
-    llm.resize_token_embeddings(len(tokenizer))
 
     # ------------------------------------------------------------------
     # 3. Load encoder config
@@ -492,35 +493,7 @@ def main():
     # ------------------------------------------------------------------
     # 6b. Reconcile embedding / lm_head vocab sizes
     # ------------------------------------------------------------------
-    embed_key = "language_model.model.embed_tokens.weight"
-    lm_head_key = "language_model.lm_head.weight"
-
-    if embed_key in combined and lm_head_key in combined:
-        embed_vocab = combined[embed_key].shape[0]
-        head_vocab = combined[lm_head_key].shape[0]
-        if embed_vocab != head_vocab:
-            target_vocab = max(embed_vocab, head_vocab)
-            hidden = combined[embed_key].shape[1]
-            logger.info(
-                "Reconciling vocab mismatch: embed_tokens=%d, lm_head=%d → %d",
-                embed_vocab, head_vocab, target_vocab,
-            )
-            if embed_vocab < target_vocab:
-                padded = torch.zeros(target_vocab, hidden, dtype=combined[embed_key].dtype)
-                padded[:embed_vocab] = combined[embed_key]
-                combined[embed_key] = padded
-            if head_vocab < target_vocab:
-                padded = torch.zeros(target_vocab, hidden, dtype=combined[lm_head_key].dtype)
-                padded[:head_vocab] = combined[lm_head_key]
-                combined[lm_head_key] = padded
-    elif embed_key in combined:
-        target_vocab = combined[embed_key].shape[0]
-    elif lm_head_key in combined:
-        target_vocab = combined[lm_head_key].shape[0]
-    else:
-        target_vocab = len(tokenizer)
-
-    actual_vocab_size = target_vocab
+    actual_vocab_size = align_vocabulary(llm, combined, len(tokenizer))
 
     # ------------------------------------------------------------------
     # 7. Build AmphionASRConfig
