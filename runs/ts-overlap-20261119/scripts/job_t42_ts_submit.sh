@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Submit job_t42_ts.sh (two cached models) as a 1-node 8-GPU ACP job (run through task37-round9/plainenv.sh).
-# usage: job_t42_attr_submit.sh NAME1 T1 NAME2 T2
+# usage: job_t42_ts_submit.sh NAME1 T1 NAME2 T2
 set -u
 E=/workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119; SCO=/workspace/data/ts-overlap-20261119/sco.sh
 J=AmphionASR-ts-overlap-t42ts-$2-$4
