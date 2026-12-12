@@ -48,6 +48,15 @@ class CatalogArgumentsMixin:
         self.split_dataset_ratio = 0
         self.lazy_tokenize = True
         super().__post_init__()
+        if self.resume_from_checkpoint and not (self.resume_only_model or self.deepspeed or self.fsdp):
+            checkpoint = Path(self.resume_from_checkpoint)
+            required = ("trainer_state.json", "optimizer.pt", "scheduler.pt")
+            missing = [name for name in required if not (checkpoint / name).is_file()]
+            if missing:
+                raise ValueError(
+                    f"Incomplete --resume_from_checkpoint {checkpoint}, missing {', '.join(missing)}. "
+                    "Use a full checkpoint or start a new run with --model for weights only."
+                )
         if (
             self.packing
             or self.padding_free
