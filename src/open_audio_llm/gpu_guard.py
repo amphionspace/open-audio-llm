@@ -64,7 +64,7 @@ def policy(hostname=None):
 
 
 def guarded_gpus(gpus, rule):
-    return sorted(set(int(g) for g in gpus) & set(rule["gpus"])) if rule else []
+    return sorted({int(g) for g in gpus} & set(rule["gpus"])) if rule else []
 
 
 def _query(kind, fields):
@@ -144,10 +144,10 @@ def preflight(gpus, need_mib, rule=None, root=None):
     if not guarded:
         return []
     if not need_mib:
-        return [
+        return [(
             f"GPUs {guarded} on this host have a {rule['cap_mib']} MiB budget per card: declare the job's measured "
             "per-card peak (runtime.gpu_memory_mib, or --need-mib); a server memory setting is not a peak"
-        ]
+        )]
     try:
         state = cards()
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
@@ -219,7 +219,7 @@ class Watchdog:
     def terminate(self, grace=10.0):
         """SIGTERM, then SIGKILL, the job's process tree (every process seen under the root, not reused PIDs)."""
         self.seen.update(descendants(self.root))
-        alive = lambda: [p for p, s in self.seen.items() if _alive(p, s) and p != os.getpid()]  # noqa: E731
+        alive = lambda: [p for p, s in self.seen.items() if _alive(p, s) and p != os.getpid()]
         for sig in (signal.SIGTERM, signal.SIGKILL):
             for pid in alive():
                 try:

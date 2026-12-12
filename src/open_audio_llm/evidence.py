@@ -147,7 +147,7 @@ def _clustered(diffs, units=None, seed=0):
     keys = sorted(groups)
     if not keys:
         return 0.0, (0.0, 0.0)
-    value = lambda sample: sum(groups[k][0] for k in sample) / max(sum(groups[k][1] for k in sample), 1e-9)  # noqa: E731
+    value = lambda sample: sum(groups[k][0] for k in sample) / max(sum(groups[k][1] for k in sample), 1e-9)
     rng = random.Random(seed)
     stats = sorted(value([keys[rng.randrange(len(keys))] for _ in keys]) for _ in range(RESAMPLES))
     return value(keys), (stats[int(0.025 * RESAMPLES)], stats[int(0.975 * RESAMPLES) - 1])
@@ -331,8 +331,8 @@ def launch_problems(config):
         return []
     evidence = config.get("evidence")
     if not isinstance(evidence, dict) or not (evidence.get("record") or evidence.get("waiver")):
-        return ["training needs evidence: {record: <evidence.yaml>} (open-audio-llm evidence check) or "
-                "{waiver: <why this round needs none>} -- see docs/guides/experiments.md"]
+        return [("training needs evidence: {record: <evidence.yaml>} (open-audio-llm evidence check) or "
+                 "{waiver: <why this round needs none>} -- see docs/guides/experiments.md")]
     if evidence.get("record"):
         return check_record(evidence["record"])
     if len(str(evidence["waiver"]).strip()) < 10:
