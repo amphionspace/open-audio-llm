@@ -47,6 +47,18 @@ def normalize_audio_sample(row: dict[str, Any]) -> AudioLLMSample:
     )
 
 
+def whisper_window_samples(extractor, audios, *, truncate):
+    """Use aligned Mel widths to avoid small-matrix rounding changes on CPU."""
+    samples = max(map(len, audios))
+    hop = extractor.hop_length
+    for frames in (384, 768, 1536):
+        if samples + extractor.n_fft <= frames * hop <= extractor.n_samples:
+            return frames * hop
+    if truncate:
+        return extractor.n_samples
+    return max(extractor.n_samples, ((samples + hop - 1) // hop) * hop)
+
+
 class AudioLLMTemplate(Template):
     """ms-swift template that extracts audio features for AudioLLM models."""
 
@@ -120,6 +132,7 @@ class AudioLLMTemplate(Template):
         audio_inputs = self.feature_extractor(
             audios,
             sampling_rate=self.sampling_rate,
+            max_length=whisper_window_samples(self.feature_extractor, audios, truncate=True),
             return_attention_mask=True,
             return_tensors="pt",
         )

@@ -100,14 +100,26 @@ def test_encode_rejects_empty_audio_alongside_valid_audio(audio_template, monkey
         template._encode(inputs)
 
 
-@pytest.mark.parametrize("n_samples", [3200, 1281, 16001, 16000 * 31 + 1])
+@pytest.mark.parametrize("n_samples, chunk_length, computed_frames", [
+    (160, 1, 100), (3200, 1, 100), (1281, 1, 100), (15999, 1, 100),
+    (16001, 1, None), (16000 * 31 + 1, 1, None),
+    (160, 30, 384), (1281, 30, 384), (3200, 30, 384),
+    (79001, 30, 768), (142001, 30, 1536),
+])
 def test_encode_preserves_extractor_values_and_decodes_once(
-    audio_template, monkeypatch, n_samples
+    audio_template, monkeypatch, n_samples, chunk_length, computed_frames
 ):
     from transformers import WhisperFeatureExtractor
 
     module, template = audio_template
-    extractor = WhisperFeatureExtractor(feature_size=128, chunk_length=1)
+
+    class MeasuredExtractor(WhisperFeatureExtractor):
+        def __call__(self, *args, **kwargs):
+            output = super().__call__(*args, **kwargs)
+            self.computed_frames = output["input_features"].shape[-1]
+            return output
+
+    extractor = MeasuredExtractor(feature_size=128, chunk_length=chunk_length)
     template._feature_extractor = extractor
     wav = np.random.default_rng(42).normal(size=n_samples).astype(np.float32)
     decoded = []
@@ -128,6 +140,8 @@ def test_encode_preserves_extractor_values_and_decodes_once(
     monkeypatch.setattr(module.Template, "_encode", encode)
     inputs = SimpleNamespace(audios=["sample.wav"])
     result = template._encode(inputs)
+    if computed_frames is not None:
+        assert extractor.computed_frames == computed_frames
     extraction = {}
     if module is not generic:
         extraction = dict(truncation=False, padding='max_length',
