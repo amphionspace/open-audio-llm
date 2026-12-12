@@ -126,6 +126,11 @@ class Qwen3ASRAudioEncoder(Qwen3OmniMoeAudioEncoder):
 
 
 class Qwen3ASRProcessingInfo(NativeQwen3ASRProcessingInfo):
+    def get_supported_mm_limits(self) -> Mapping[str, int | None]:
+        if tsasr_sep_enabled():
+            return {"audio": 1}
+        return super().get_supported_mm_limits()
+
     def get_hf_processor(self, **kwargs: object):
         # Per-request split point; consumed by the multimodal processor, not HF.
         kwargs.pop("enroll_seconds", None)
@@ -150,9 +155,9 @@ class Qwen3ASRMultiModalProcessor(NativeQwen3ASRMultiModalProcessor):
         hf_kwargs: Mapping[str, object],
     ) -> BatchFeature:
         hf_kwargs = dict(hf_kwargs)
-        seconds = hf_kwargs.pop("enroll_seconds", None)
+        requested_seconds = hf_kwargs.pop("enroll_seconds", None)
         if not tsasr_sep_enabled():
-            if seconds is not None:
+            if requested_seconds is not None:
                 raise ValueError("enroll_seconds needs the TS-ASR service (AMPHION_TSASR_INSERT_SEP=1)")
             return super()._call_hf_processor(hf_data, hf_kwargs)
         audios = hf_data.get("audio") or []
@@ -162,8 +167,11 @@ class Qwen3ASRMultiModalProcessor(NativeQwen3ASRMultiModalProcessor):
             raise ValueError("a TS-ASR prompt takes exactly one [enrollment | mixture] audio")
         # Every TS request carries its own split, so all items in a batch have
         # enroll_feature_lengths; requests without it use the server default.
-        seconds = configured_enroll_sec() if seconds is None else float(seconds)
-        if not 0 < seconds <= MAX_ENROLL_SECONDS:
+        try:
+            seconds = configured_enroll_sec() if requested_seconds is None else float(requested_seconds)
+        except (TypeError, ValueError, OverflowError) as error:
+            raise ValueError("enroll_seconds must be a number") from error
+        if isinstance(requested_seconds, bool) or not 0 < seconds <= MAX_ENROLL_SECONDS:
             raise ValueError(f"enroll_seconds must be in (0, {MAX_ENROLL_SECONDS}]")
         # The enrollment must end on a Mel hop: the mixture is extracted from the
         # next sample, and vLLM pads only the whole clip. Clients zero-pad the
@@ -171,6 +179,8 @@ class Qwen3ASRMultiModalProcessor(NativeQwen3ASRMultiModalProcessor):
         feature_extractor = self.info.get_feature_extractor()
         hop_seconds = feature_extractor.hop_length / feature_extractor.sampling_rate
         hops = seconds / hop_seconds
+        if round(hops) == 0:
+            raise ValueError(f"enroll_seconds must span at least one {hop_seconds} s Mel hop")
         if abs(hops - round(hops)) > 1e-6:
             raise ValueError(
                 f"enroll_seconds={seconds} is not a multiple of {hop_seconds} s; "
