@@ -306,6 +306,40 @@ def test_string_false_does_not_enable_stream_or_expose_logprobs(threshold):
     assert response["choices"][0]["logprobs"] is None
 
 
+@pytest.mark.parametrize("complete", [True, False])
+def test_fragmented_audio_upload_respects_disconnect_and_body_length(threshold, complete):
+    body = json.dumps({"messages": AUDIO, "stream": True}).encode()
+    headers = [(b"content-length", str(len(body)).encode()), (b"x-request-id", b"abc")]
+    scope = {"type": "http", "method": "POST", "path": gate.PATH, "headers": headers}
+    messages = [{"type": "http.request", "body": body[:12], "more_body": True}]
+    if complete:
+        messages.append({"type": "http.request", "body": body[12:]})
+    messages.append({"type": "http.disconnect"})
+    sent = []
+
+    async def receive():
+        return messages.pop(0)
+
+    async def send(message):
+        sent.append(message)
+
+    async def upstream(upstream_scope, receive, send):
+        assert complete
+        message = await receive()
+        assert not message["more_body"]
+        assert json.loads(message["body"])["messages"] == AUDIO
+        expected = [(b"content-length", str(len(message["body"])).encode()), (b"x-request-id", b"abc")]
+        assert upstream_scope["headers"] == expected
+        assert (await receive())["type"] == "http.disconnect"
+        await send({"type": "http.response.start", "status": 499})
+        await send({"type": "http.response.body", "body": b""})
+
+    asyncio.run(gate.ConfidenceGate(upstream)(scope, receive, send))
+    assert not messages
+    assert dict(scope["headers"])[b"content-length"] == str(len(body)).encode()
+    assert bool(sent) == complete
+
+
 def test_upstream_errors_are_forwarded(threshold):
     _, _, body = run(gate.ConfidenceGate(FakeVLLM({"error": {"message": "bad audio"}}, status=400)),
                      {"model": "asr", "messages": AUDIO, "stream": True})

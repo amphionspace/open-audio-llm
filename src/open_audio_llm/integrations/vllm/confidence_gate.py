@@ -218,7 +218,7 @@ class ConfidenceGate:
         while more:
             message = await receive()
             if message["type"] != "http.request":
-                return await self.app(scope, _replay(b"".join(chunks), receive), send)
+                return
             chunks.append(message.get("body", b""))
             more = message.get("more_body", False)
         body = b"".join(chunks)
@@ -239,7 +239,15 @@ class ConfidenceGate:
             upstream["top_logprobs"] = 0
         if transcript_prefix(request) is not None and request.get("prompt_logprobs") is None:
             upstream["prompt_logprobs"] = 0
-        status, headers, payload = await _call(self.app, scope, _replay(json.dumps(upstream).encode(), receive))
+        upstream_body = json.dumps(upstream).encode()
+        length = str(len(upstream_body)).encode()
+        upstream_headers = [
+            (key, length if key.lower() == b"content-length" else value)
+            for key, value in scope.get("headers", ())
+        ]
+        status, headers, payload = await _call(
+            self.app, {**scope, "headers": upstream_headers}, _replay(upstream_body, receive),
+        )
         if status != 200:
             return await _respond(send, status, headers, payload)
         response = json.loads(payload)
