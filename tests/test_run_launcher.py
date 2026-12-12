@@ -247,10 +247,20 @@ def test_http_evaluation_checks_server_without_importing_local_model_runtime(
     monkeypatch.setattr(
         subprocess, "run", lambda *a, **k: pytest.fail("local model runtime imported")
     )
-    monkeypatch.setattr(
-        urllib.request, "urlopen", lambda *a, **k: io.BytesIO(b'{"version":"0.18.0"}')
-    )
-    assert backend_preflight(loaded, {})["version"] == "0.18.0"
+    versions = iter(["0.32.0+cu129", "0.18.0", None])
+
+    def probe(url, timeout):
+        assert url == "http://localhost:8000/version"
+        return io.BytesIO(json.dumps({"version": next(versions)}).encode())
+
+    monkeypatch.setattr(urllib.request, "urlopen", probe)
+    assert backend_preflight(loaded, {}) == {
+        "backend": "vllm", "server": "http://localhost:8000", "version": "0.32.0+cu129"
+    }
+    with pytest.raises(ValueError, match="0.18.0"):
+        backend_preflight(loaded, {})
+    with pytest.raises(ValueError, match="runtime version"):
+        backend_preflight(loaded, {})
 
 
 def test_missing_data_input_is_recorded_as_failed_startup(tmp_path):
