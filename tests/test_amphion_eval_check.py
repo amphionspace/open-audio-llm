@@ -53,6 +53,7 @@ def test_trainer_receives_the_check_report(tmp_path):
         "task": {"kind": "train", "module": "trainer"},
         "evaluation": {"python": {"path": "eval/bin/python"}, "config": {"path": "after-training.yaml"}},
         "tracking": {"enabled": True},
+        "evidence": {"waiver": "unit test of the trainer arguments only"},
     }))
     cmd = command(load_config(tmp_path / "train.yaml"), tmp_path / "001" / "effective.yaml")
     assert cmd[cmd.index("--amphion_eval_check") + 1] == str(tmp_path / "001" / "amphion-eval-check.json")

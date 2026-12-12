@@ -137,6 +137,13 @@ def load_config(path, attempt=None):
         "enabled"
     ):
         raise ValueError("Training and evaluation require W&B tracking")
+    if task["kind"] == "train":
+        # Evidence gate (docs/guides/experiments.md): a training round names checked evidence or states a waiver.
+        from .evidence import launch_problems
+
+        problems = launch_problems(config)
+        if problems:
+            raise ValueError("Evidence gate: " + "; ".join(problems))
     if "storage" in config:
         from .storage import check
 
@@ -299,8 +306,16 @@ def preview(config, effective_file=None):
             "config": config,
             "cluster_submit_command": submit_command(config, attempt),
         }
+    from .gpu_guard import guarded_gpus, policy
+
+    rule = policy()
     return {
         "config": config,
+        "gpu_cap": (
+            {**rule, "guarded": guarded_gpus(config["runtime"].get("gpus", []), rule),
+             "declared_peak_mib": config["runtime"].get("gpu_memory_mib")}
+            if rule and guarded_gpus(config["runtime"].get("gpus", []), rule) else None
+        ),
         "command": command(config, effective_file),
         "shell_command": shlex.join(command(config, effective_file)),
         "runtime_settings": runtime_environment(config),
