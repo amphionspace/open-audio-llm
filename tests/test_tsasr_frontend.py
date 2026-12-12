@@ -29,7 +29,7 @@ def extract(extractor, audio):
     )
 
 
-@pytest.mark.parametrize("mix_samples", [1281, 16000, 16001, 431999])
+@pytest.mark.parametrize("mix_samples", [1, 160, 1281, 16000, 16001, 431999])
 def test_native_and_vllm_prepadding_produce_identical_mel(ts_extractor, mix_samples):
     wav = np.random.default_rng(7).normal(0, 0.1, 48000 + mix_samples).astype(np.float32)
     # vLLM 0.18's Qwen3-Omni processor pads the entire concat waveform first.
@@ -96,6 +96,23 @@ def test_request_enrollment_length_moves_the_split(ts_extractor, monkeypatch):
 def test_default_split_keeps_the_native_outputs(ts_extractor):
     wav = np.random.default_rng(17).normal(0, 0.1, 64000).astype(np.float32)
     assert "enroll_feature_lengths" not in extract(ts_extractor, [wav])
+
+
+@pytest.mark.parametrize("mix_samples", [1, 160, 1281])
+def test_training_preserves_short_and_partial_mixture_frames(ts_extractor, monkeypatch, mix_samples):
+    from open_audio_llm.tsasr.sep_token import extract_enroll_mix_mel
+
+    generator = np.random.default_rng(91)
+    enroll = generator.standard_normal(48000, dtype=np.float32)
+    mix = generator.standard_normal(mix_samples, dtype=np.float32)
+    monkeypatch.setenv("AMPHION_TSASR_INSERT_SEP", "0")
+    features, mask, boundary = extract_enroll_mix_mel(ts_extractor, enroll, mix)
+    assert boundary == 300
+    assert features.shape[-1] == mask.sum().item() == 300 + (mix_samples + 159) // 160
+    monkeypatch.setenv("AMPHION_TSASR_INSERT_SEP", "1")
+    served = extract(ts_extractor, [np.concatenate([enroll, mix])])
+    torch.testing.assert_close(features, served["input_features"], rtol=0, atol=0)
+    assert torch.equal(mask, served["attention_mask"])
 
 
 @pytest.mark.parametrize("enroll_samples, mix_samples", [(68301, 160001), (116800, 32159)])
