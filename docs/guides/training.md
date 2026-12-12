@@ -85,6 +85,7 @@ Qwen3-ASR（`--model_type amphion_asr_1.7b`）用 `--reward_funcs qwen3_asr_accu
   - 普通 ASR 全参策略可使用 vLLM 0.32.0、Transformers 5.19 和 ms-swift 4.6.2。按[安装说明](../get-started/installation.md#qwen3-asr-普通语音训练)转换旧 checkpoint，将 `--model` 指向新目录，保留 `--model_type amphion_asr_1.7b` 和 `register_qwen3_asr.py`。使用原生音频塔，不开启旧版音频并行、批处理、Liger 或联合 MTP 扩展。
   - TS-ASR、Target SOT 的 SEP 路径仍依赖 `qwen-asr==0.0.6` 和 Transformers 4.57.6，不能在该旧训练栈启用进程内 vLLM。独立 server 示例使用通用 Audio-LLM 后端，不等同于此处的策略音频塔路径。
   - `--use_vllm` 保持 `false`。
+  - 进程内 vLLM 使用 `--seed` 加全局 rank 作为随机种子。`--temperature` 取值为 `0.01` 到 `2.0`（含边界）；温度为零时无法成组随机采样，更小的正温度会被 vLLM 0.32 调高，与训练计算概率时的温度不一致。
   - 建议加 `--log_rollout_offpolicy_metrics true`，记录 rollout 与策略的偏离。
   - 默认的 transformers rollout 在 Qwen3-ASR 上以 `use_cache=False` 生成，因为模型配置里 `text_config.use_cache=false`。
   - 2026-11-02 的检查：
