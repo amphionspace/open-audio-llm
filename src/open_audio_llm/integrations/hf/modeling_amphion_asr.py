@@ -95,16 +95,26 @@ class AudioEncoderWrapper(nn.Module):
 
 
 class Qwen3AudioEncoderWrapper(AudioEncoderWrapper):
-    """Wrapper for encoder_type ``qwen3asr`` (Qwen3-AuT via ``qwen_asr``)."""
+    """Unprojected Qwen3-ASR encoder for native Transformers and qwen_asr."""
 
     def __init__(self, config_dict: dict):
         super().__init__()
-        from qwen_asr.core.transformers_backend.modeling_qwen3_asr import (
-            Qwen3ASRAudioEncoder,
-        )
-        cfg = Qwen3ASRAudioEncoder.config_class(**config_dict)
-        self.encoder = Qwen3ASRAudioEncoder(cfg)
-        self._strip_proj()
+        try:
+            from transformers.models.qwen3_asr.modeling_qwen3_asr import (
+                Qwen3ASREncoder as Encoder,
+            )
+            self._native = True
+        except ModuleNotFoundError as exc:
+            if exc.name != "transformers.models.qwen3_asr":
+                raise
+            from qwen_asr.core.transformers_backend.modeling_qwen3_asr import (
+                Qwen3ASRAudioEncoder as Encoder,
+            )
+            self._native = False
+        config_dict.setdefault("n_window", 50)
+        self.encoder = Encoder(Encoder.config_class(**config_dict))
+        if not self._native:
+            self._strip_proj()
 
     def _strip_proj(self):
         for attr in ("proj1", "act", "proj2"):
@@ -114,6 +124,19 @@ class Qwen3AudioEncoderWrapper(AudioEncoderWrapper):
     def forward(
         self, features_btf: torch.Tensor, feature_lens: torch.Tensor,
     ) -> Tuple[torch.Tensor, torch.Tensor]:
+        if self._native:
+            width = features_btf.shape[1]
+            feature_lens = feature_lens.clamp(max=width)
+            padding = -width % (2 * self.encoder.n_window)
+            valid = torch.arange(width + padding, device=features_btf.device) < feature_lens[:, None]
+            padded = nn.functional.pad(features_btf.transpose(1, 2), (0, padding))
+            encoded = self.encoder(
+                input_features=padded.masked_fill(~valid[:, None, :], 0),
+                input_features_mask=valid,
+            ).last_hidden_state
+            lengths = self.get_output_lengths(feature_lens)
+            return pad_sequence(encoded.split(lengths.tolist()), batch_first=True), lengths
+
         seqs: List[torch.Tensor] = []
         lens: List[int] = []
         with torch.set_grad_enabled(self.encoder.training):
@@ -684,9 +707,6 @@ class AmphionASRForConditionalGeneration(AmphionASRPreTrainedModel):
 
     def set_output_embeddings(self, new_embeddings):
         self.language_model.set_output_embeddings(new_embeddings)
-
-    def tie_weights(self):
-        return self.language_model.tie_weights()
 
     def resize_token_embeddings(self, new_num_tokens=None, pad_to_multiple_of=None):
         return self.language_model.resize_token_embeddings(
