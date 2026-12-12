@@ -118,6 +118,35 @@ def test_tsasr_validates_each_requests_enrollment_before_extraction(monkeypatch)
     assert processor.info.get_supported_mm_limits() == {"audio": None}
 
 
+def test_tsasr_profile_reserves_enrollment_and_mixture(monkeypatch):
+    pytest.importorskip("vllm")
+    from transformers import WhisperFeatureExtractor
+    from vllm.multimodal.parse import AudioProcessorItems, MultiModalDataParser
+
+    from open_audio_llm.tsasr import vllm_backend as backend
+
+    extractor = WhisperFeatureExtractor(feature_size=128)
+    parser = MultiModalDataParser(target_sr=extractor.sampling_rate)
+    processor = object.__new__(backend.Qwen3ASRMultiModalProcessor)
+    processor.info = SimpleNamespace(
+        ctx=SimpleNamespace(tokenizer=None),
+        get_hf_processor=lambda: SimpleNamespace(audio_token="<audio>"),
+        get_feature_extractor=lambda: extractor,
+        parse_mm_data=lambda data, validate: parser.parse_mm_data(data),
+    )
+    processor.dummy_inputs = backend.Qwen3ASRDummyInputsBuilder(processor.info)
+    for enabled, options, samples, kwargs in [
+        ("1", {}, 960000, {"enroll_seconds": 30.0}),
+        ("1", {"audio": SimpleNamespace(length=96000)}, 96000, {"enroll_seconds": 3.0}),
+        ("0", {}, 480000, {}),
+    ]:
+        monkeypatch.setenv("AMPHION_TSASR_INSERT_SEP", enabled)
+        inputs = processor.get_dummy_inputs(8192, {"audio": 1}, options)
+        waveform = inputs.mm_data_items.get_items("audio", AudioProcessorItems).get(0)
+        assert len(waveform) == samples
+        assert inputs.hf_processor_mm_kwargs == kwargs
+
+
 def test_rollout_preserves_whisper_frames_with_bounded_padding():
     pytest.importorskip("vllm")
     from open_audio_llm.integrations.vllm.plugin.model import (
