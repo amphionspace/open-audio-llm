@@ -11,12 +11,14 @@ Feature extraction strategy depends on the encoder type:
 
 from __future__ import annotations
 
+import json
 from typing import List, Optional, Tuple, Union
 
 import numpy as np
 import torch
 from transformers import AutoTokenizer, WhisperFeatureExtractor
 from transformers.processing_utils import ProcessorMixin
+from transformers.utils import CONFIG_NAME, cached_file
 
 from .constants import (
     DEFAULT_SPEECH_TOKEN,
@@ -114,6 +116,19 @@ class AmphionASRProcessor(ProcessorMixin):
     @classmethod
     def get_attributes(cls):
         return cls.attributes
+
+    @classmethod
+    def from_pretrained(cls, pretrained_model_name_or_path, **kwargs):
+        config_path = cached_file(
+            pretrained_model_name_or_path, CONFIG_NAME, _raise_exceptions_for_missing_entries=False, **kwargs
+        )
+        if config_path is not None:
+            with open(config_path, encoding="utf-8") as config_file:
+                backend = json.load(config_file).get("feature_extractor_type")
+            if backend == "kaldi_fbank":
+                tokenizer = AutoTokenizer.from_pretrained(pretrained_model_name_or_path, **kwargs)
+                return cls.from_args_and_dict([None, tokenizer], {"feature_extractor_type": backend}, **kwargs)
+        return super().from_pretrained(pretrained_model_name_or_path, **kwargs)
 
     def __init__(
         self,
