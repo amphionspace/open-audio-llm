@@ -267,6 +267,45 @@ def test_requests_without_audio_and_other_routes_pass_through(threshold):
     assert len(fake.bodies) == 2
 
 
+@pytest.mark.parametrize("options", [
+    {"stream": True, "stream_options": "invalid"},
+    {"stream": True, "stream_options": {"include_usage": "invalid"}},
+    {"stream_options": {"include_usage": True}},
+    {"stream": True, "prompt_logprobs": 1},
+    {"top_logprobs": 2},
+    {"logprob_token_ids": [1]},
+])
+def test_invalid_options_reach_vllm_validation_unchanged(threshold, options):
+    request = {"messages": AUDIO, **options}
+    fake = FakeVLLM({"error": {"message": "bad options"}}, status=400)
+    status, _, body = run(gate.ConfidenceGate(fake), request)
+    assert fake.bodies == [json.dumps(request).encode()]
+    assert status == 400 and json.loads(body) == fake.response
+
+
+@pytest.mark.parametrize("include_usage", [True, "false"])
+def test_continuous_usage_follows_stream_options(threshold, include_usage):
+    fake = FakeVLLM(completion(HEADER + ["好"], [0, 0, 0, -0.2]))
+    options = {"include_usage": include_usage, "continuous_usage_stats": True}
+    _, _, body = run(gate.ConfidenceGate(fake), {"messages": AUDIO, "stream": True, "stream_options": options})
+    chunks = events(body)
+    if include_usage is True:
+        assert chunks[0]["usage"] == {"prompt_tokens": 50, "completion_tokens": 0, "total_tokens": 50}
+        assert all(chunk["usage"] == fake.response["usage"] for chunk in chunks[1:])
+        assert chunks[-1]["choices"] == []
+    else:
+        assert all("usage" not in chunk for chunk in chunks)
+
+
+def test_string_false_does_not_enable_stream_or_expose_logprobs(threshold):
+    fake = FakeVLLM(completion(HEADER + ["好"], [0, 0, 0, -0.2]))
+    request = {"messages": AUDIO, "stream": "false", "logprobs": "false"}
+    _, _, body = run(gate.ConfidenceGate(fake), request)
+    response = json.loads(body)
+    assert not response["amphion_confidence"]["rejected"]
+    assert response["choices"][0]["logprobs"] is None
+
+
 def test_upstream_errors_are_forwarded(threshold):
     _, _, body = run(gate.ConfidenceGate(FakeVLLM({"error": {"message": "bad audio"}}, status=400)),
                      {"model": "asr", "messages": AUDIO, "stream": True})

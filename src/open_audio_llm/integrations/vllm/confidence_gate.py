@@ -148,7 +148,7 @@ def sse(objects):
     return b"".join(b"data: " + json.dumps(o, ensure_ascii=False).encode() + b"\n\n" for o in objects) + b"data: [DONE]\n\n"
 
 
-def as_stream(response, report, include_usage):
+def as_stream(response, report, include_usage, continuous_usage):
     """The chunks a streaming client receives, rebuilt from the full response."""
     choice = response["choices"][0]
     base = {"id": response["id"], "object": "chat.completion.chunk", "created": response["created"], "model": response["model"]}
@@ -166,8 +166,40 @@ def as_stream(response, report, include_usage):
         final["stop_reason"] = choice["stop_reason"]
     chunks.append({**base, "choices": [final], "amphion_confidence": report})
     if include_usage and response.get("usage"):
+        if continuous_usage:
+            prompt_tokens = response["usage"]["prompt_tokens"]
+            chunks[0]["usage"] = {"prompt_tokens": prompt_tokens, "completion_tokens": 0, "total_tokens": prompt_tokens}
+            for chunk in chunks[1:]:
+                chunk["usage"] = response["usage"]
         chunks.append({**base, "choices": [], "usage": response["usage"]})
     return sse(chunks)
+
+
+def _boolean(value):
+    if isinstance(value, str):
+        value = value.lower()
+    if value in (True, "1", "on", "t", "true", "y", "yes"):
+        return True
+    if value in (None, False, "0", "off", "f", "false", "n", "no"):
+        return False
+    return None
+
+
+def _gate_options(request):
+    """Leave invalid combinations intact for vLLM to validate before decoding."""
+    options = request.get("stream_options")
+    if options is None:
+        options = {}
+    stream = _boolean(request.get("stream"))
+    logprobs = _boolean(request.get("logprobs"))
+    if not isinstance(options, dict) or (options and not stream):
+        return None
+    if stream and request.get("prompt_logprobs") not in (None, 0):
+        return None
+    if not logprobs and (request.get("top_logprobs") not in (None, 0) or request.get("logprob_token_ids")):
+        return None
+    flags = (stream, logprobs, _boolean(options.get("include_usage")), _boolean(options.get("continuous_usage_stats")))
+    return None if None in flags else flags
 
 
 class ConfidenceGate:
@@ -197,8 +229,14 @@ class ConfidenceGate:
         if not isinstance(request, dict) or request.get("n") not in (None, 1) or not has_audio(request.get("messages")):
             return await self.app(scope, _replay(body, receive), send)
 
+        options = _gate_options(request)
+        if options is None:
+            return await self.app(scope, _replay(body, receive), send)
+        stream, logprobs, include_usage, continuous_usage = options
         upstream = {k: v for k, v in request.items() if k not in ("stream", "stream_options")}
-        upstream.update(stream=False, logprobs=True, top_logprobs=request.get("top_logprobs") or 0)
+        upstream.update(stream=False, logprobs=True)
+        if upstream.get("top_logprobs") is None:
+            upstream["top_logprobs"] = 0
         if transcript_prefix(request) is not None and request.get("prompt_logprobs") is None:
             upstream["prompt_logprobs"] = 0
         status, headers, payload = await _call(self.app, scope, _replay(json.dumps(upstream).encode(), receive))
@@ -216,14 +254,13 @@ class ConfidenceGate:
             logger.info("ASR output rejected: rule=%s score=%s head_tokens=%d prefix=%s completion_tokens=%s",
                         report["rule"], report["score"], report["head_tokens"], report["prefix"],
                         (response.get("usage") or {}).get("completion_tokens"))
-        if not request.get("logprobs") or rejected:
+        if not logprobs or rejected:
             choice["logprobs"] = None
         if request.get("prompt_logprobs") is None:
             response.pop("prompt_logprobs", None)
         response["amphion_confidence"] = report
-        if request.get("stream"):
-            include_usage = bool((request.get("stream_options") or {}).get("include_usage"))
-            return await _respond(send, 200, headers, as_stream(response, report, include_usage),
+        if stream:
+            return await _respond(send, 200, headers, as_stream(response, report, include_usage, continuous_usage),
                                   b"text/event-stream; charset=utf-8")
         return await _respond(send, 200, headers, json.dumps(response, ensure_ascii=False).encode(), b"application/json")
 
