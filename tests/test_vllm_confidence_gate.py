@@ -92,6 +92,25 @@ def test_unconfident_head_becomes_no_speech(threshold):
     assert response["amphion_confidence"]["score"] == pytest.approx(-1.5667, abs=1e-4)
 
 
+@pytest.mark.parametrize("part", [
+    {"type": "audio_embeds", "audio_embeds": "frames"},
+    {"type": "audio_url", "audio_url": {"url": "file:///sample.wav"}},
+    {"audio_url": "file:///sample.wav"},
+    {"audio_embeds": None, "uuid": "cached"},
+    {"input_audio": {"data": "UklGRg==", "format": "wav"}},
+])
+def test_vllm_audio_parts_share_confidence_gate(threshold, part):
+    fake = FakeVLLM(completion(HEADER + ["字"], [0, 0, 0, -1.5]))
+    messages = [{"role": "user", "content": [part]}]
+    _, _, body = run(gate.ConfidenceGate(fake), {"messages": messages, "n": None, "stream": True})
+    upstream = json.loads(fake.bodies[0])
+    assert upstream["messages"] == messages
+    assert upstream["logprobs"] and not upstream["stream"]
+    chunks = events(body)
+    assert chunks[-1]["amphion_confidence"]["rejected"]
+    assert chunks[1]["choices"][0]["delta"]["content"] == gate.NO_SPEECH
+
+
 def test_head_window_ignores_later_confident_loop(threshold):
     tokens = HEADER + ["那", "我", "就"] * 4 + ["对"] * 200
     logprobs = [0, 0, 0] + [-1.6] * 12 + [-0.01] * 200  # head mean (12 x -1.6 + 4 x -0.01) / 16 = -1.2

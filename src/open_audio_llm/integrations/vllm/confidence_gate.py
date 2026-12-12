@@ -52,6 +52,7 @@ HEAD_TOKENS = 16
 LOOP = re.compile(r"(.{1,4}?)\1{7,}")
 THRESHOLD_ENV = "AMPHION_CONFIDENCE_THRESHOLD"
 PATH = "/v1/chat/completions"
+AUDIO_PARTS = ("input_audio", "audio_url", "audio_embeds")
 
 logger = logging.getLogger("vllm.confidence_gate")
 
@@ -60,7 +61,10 @@ def has_audio(messages):
     for message in messages if isinstance(messages, list) else ():
         content = message.get("content") if isinstance(message, dict) else None
         for part in content if isinstance(content, list) else ():
-            if isinstance(part, dict) and part.get("type") in ("input_audio", "audio_url"):
+            if not isinstance(part, dict):
+                continue
+            part_type = part.get("type")
+            if part_type in AUDIO_PARTS or (part_type is None and any(key in part for key in AUDIO_PARTS)):
                 return True
     return False
 
@@ -183,7 +187,7 @@ class ConfidenceGate:
             request = json.loads(body)
         except ValueError:
             request = None
-        if not isinstance(request, dict) or request.get("n", 1) != 1 or not has_audio(request.get("messages")):
+        if not isinstance(request, dict) or request.get("n") not in (None, 1) or not has_audio(request.get("messages")):
             return await self.app(scope, _replay(body, receive), send)
 
         upstream = {k: v for k, v in request.items() if k not in ("stream", "stream_options")}
