@@ -12,8 +12,7 @@ audio 路径与 Triton embedding 路径输出一致。
   `audio_embeds`，需要目标仓库 plugin 覆盖注册。
 - 中风险：Triton `PROJECTOR_OUT` 必须已经是 LLM hidden size 维度的
   post-projector frames。当前 Amphion-1.7B 验证样本为 `(T, 2048)`。
-- 低风险：验证客户端可在 `triton` 环境运行；该环境已有 `tritonclient`、
-  `soundfile` 和 vLLM 的 tensor serialization helper。
+- 验证客户端使用 `vllm-serving-032` 环境，依赖 `tritonclient`、`soundfile` 和 vLLM 的 tensor serialization helper。
 
 ## 实现入口
 
@@ -55,7 +54,7 @@ vLLM、Torch、Transformers 或 CUDA wheel。
 
 ```bash
 source /path/to/miniconda3/etc/profile.d/conda.sh
-conda activate triton
+conda activate vllm-serving-032
 cd /path/to/open-audio-llm
 python -m pip install -e .
 ```

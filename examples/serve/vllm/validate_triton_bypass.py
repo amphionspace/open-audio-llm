@@ -20,7 +20,7 @@ from open_audio_llm.integrations.vllm.triton_audio_embed import (
     tensor_to_vllm_audio_embeds_block,
 )
 from open_audio_llm.tsasr.concat_audio import pack_ts_transport_b64
-from open_audio_llm.tsasr.ts_prompt import TS_CONCAT_SYSTEM
+from open_audio_llm.tsasr.ts_prompt import ts_system
 
 
 def _wav_base64(path: str) -> str:
@@ -38,13 +38,12 @@ def _build_qwen3_asr_messages(
     enrollment_b64: str | None,
     hotwords: list[str],
 ) -> list[dict]:
-    sys_lines: list[str] = []
+    words = ",".join(hotwords)
+    system = f"Hotwords: {words}" if words else ""
     user_audio = audio_b64
     if enrollment_b64:
-        sys_lines.append(TS_CONCAT_SYSTEM)
+        system = ts_system(words)
         user_audio = pack_ts_transport_b64(enrollment_b64, audio_b64)
-    if hotwords:
-        sys_lines.append(f"Hotwords: {','.join(hotwords)}")
     user_content = [
         {
             "type": "input_audio",
@@ -52,7 +51,7 @@ def _build_qwen3_asr_messages(
         }
     ]
     return [
-        {"role": "system", "content": "\n".join(sys_lines)},
+        {"role": "system", "content": system},
         {"role": "user", "content": user_content},
     ]
 

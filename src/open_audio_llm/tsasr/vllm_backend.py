@@ -42,7 +42,11 @@ from vllm.multimodal.parse import AudioProcessorItems, MultiModalDataItems
 from vllm.multimodal.processing import PromptReplacement, PromptUpdate
 
 from open_audio_llm.integrations.vllm.processor import prepare_qwen3_waveforms
-from open_audio_llm.tsasr.concat_audio import configured_enroll_sec, enroll_n_samples
+from open_audio_llm.tsasr.concat_audio import (
+    MAX_ENROLL_SECONDS,
+    configured_enroll_sec,
+    transport_split_samples,
+)
 from open_audio_llm.tsasr.sep_token import (
     REQUEST_ENROLL_SEC,
     AudioSepToken,
@@ -58,10 +62,6 @@ from open_audio_llm.tsasr.sep_token import (
 )
 
 install_independent_mel_fe()
-
-
-# One Whisper window; the enrollment is extracted as its own clip.
-MAX_ENROLL_SECONDS = 30.0
 
 
 def _audio_pad_count(mel_len: int, enroll: int | None = None) -> int:
@@ -191,26 +191,11 @@ class Qwen3ASRMultiModalProcessor(NativeQwen3ASRMultiModalProcessor):
             raise ValueError("a TS-ASR prompt takes exactly one [enrollment | mixture] audio")
         # Every TS request carries its own split, so all items in a batch have
         # enroll_feature_lengths; requests without it use the server default.
-        try:
-            seconds = configured_enroll_sec() if requested_seconds is None else float(requested_seconds)
-        except (TypeError, ValueError, OverflowError) as error:
-            raise ValueError("enroll_seconds must be a number") from error
-        if isinstance(requested_seconds, bool) or not 0 < seconds <= MAX_ENROLL_SECONDS:
-            raise ValueError(f"enroll_seconds must be in (0, {MAX_ENROLL_SECONDS}]")
-        # The enrollment must end on a Mel hop: the mixture is extracted from the
-        # next sample, and vLLM pads only the whole clip. Clients zero-pad the
-        # enrollment to a multiple of the hop (at most 10 ms), which leaves its Mel unchanged.
+        seconds = configured_enroll_sec() if requested_seconds is None else requested_seconds
         feature_extractor = self.info.get_feature_extractor()
-        hop_seconds = feature_extractor.hop_length / feature_extractor.sampling_rate
-        hops = seconds / hop_seconds
-        if round(hops) == 0:
-            raise ValueError(f"enroll_seconds must span at least one {hop_seconds} s Mel hop")
-        if abs(hops - round(hops)) > 1e-6:
-            raise ValueError(
-                f"enroll_seconds={seconds} is not a multiple of {hop_seconds} s; "
-                "zero-pad the enrollment to whole hops"
-            )
-        split = enroll_n_samples(seconds, feature_extractor.sampling_rate)
+        split = transport_split_samples(
+            seconds, sr=feature_extractor.sampling_rate, hop_length=feature_extractor.hop_length,
+        )
         if audios and len(audios[0]) - split > feature_extractor.n_samples:
             raise ValueError(
                 f"TS-ASR mixture exceeds {feature_extractor.n_samples / feature_extractor.sampling_rate:g} seconds "
