@@ -116,7 +116,7 @@ from swift.utils import get_env_args, get_logger
 
 from open_audio_llm.data.augment import augment_features
 from open_audio_llm.data.think import THINK_OPEN
-from open_audio_llm.integrations.hf.processing_amphion_asr import (
+from open_audio_llm.integrations.ms_swift.template import (
     whisper_window_samples,
 )
 
@@ -633,7 +633,7 @@ class Qwen3ASRTemplate(Template):
             return_attention_mask=True,
             return_tensors='pt',
             padding='max_length',
-            max_length=whisper_window_samples(self.feature_extractor, max(map(len, audios)), truncate=False),
+            max_length=whisper_window_samples(self.feature_extractor, audios, truncate=False),
             truncation=False,
             device=self._feature_device,
         )

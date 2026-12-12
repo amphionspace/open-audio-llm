@@ -101,15 +101,6 @@ TASK_PROMPTS = {
 }
 
 
-def whisper_window_samples(extractor, samples, *, truncate):
-    """Retain one window of trailing silence within the original extraction limit."""
-    hop = extractor.hop_length
-    window = min(samples + extractor.n_fft, extractor.n_samples)
-    if not truncate:
-        window = max(window, samples)
-    return ((window + hop - 1) // hop) * hop
-
-
 def extract_whisper_features(extractor, audio, sampling_rate, padding=True):
     """Keep the last STFT window in zero padding and return only valid frames."""
     if isinstance(audio, (list, tuple)) and audio and not np.isscalar(audio[0]):
@@ -122,8 +113,8 @@ def extract_whisper_features(extractor, audio, sampling_rate, padding=True):
         raise ValueError("Unequal audio lengths require padding=True")
     batch = extractor(
         audio, sampling_rate=sampling_rate, padding="max_length",
-        max_length=whisper_window_samples(extractor, max(sizes), truncate=True),
-        return_attention_mask=True, return_tensors="pt",
+        max_length=min(max(sizes) + extractor.n_fft, extractor.n_samples),
+        pad_to_multiple_of=extractor.hop_length, return_attention_mask=True, return_tensors="pt",
     )
     batch["feature_lens"] = batch.pop("attention_mask").sum(-1).long()
     frames = int(batch["feature_lens"].max())

@@ -10,9 +10,6 @@ import torch
 import torch.nn.functional as F
 
 from open_audio_llm.data.augment import augment_features
-from open_audio_llm.integrations.hf.processing_amphion_asr import (
-    whisper_window_samples,
-)
 from open_audio_llm.merge.special_tokens import token_id_is_set
 
 try:  # pragma: no cover - optional ms-swift dependency
@@ -48,6 +45,18 @@ def normalize_audio_sample(row: dict[str, Any]) -> AudioLLMSample:
         solution=row.get("solution"),
         candidate_hotwords=row.get("candidate_hotwords"),
     )
+
+
+def whisper_window_samples(extractor, audios, *, truncate):
+    """Use aligned Mel widths to avoid small-matrix rounding changes on CPU."""
+    samples = max(map(len, audios))
+    hop = extractor.hop_length
+    for frames in (384, 768, 1536):
+        if samples + extractor.n_fft <= frames * hop <= extractor.n_samples:
+            return frames * hop
+    if truncate:
+        return extractor.n_samples
+    return max(extractor.n_samples, ((samples + hop - 1) // hop) * hop)
 
 
 class AudioLLMTemplate(Template):
@@ -123,7 +132,7 @@ class AudioLLMTemplate(Template):
         audio_inputs = self.feature_extractor(
             audios,
             sampling_rate=self.sampling_rate,
-            max_length=whisper_window_samples(self.feature_extractor, max(map(len, audios)), truncate=True),
+            max_length=whisper_window_samples(self.feature_extractor, audios, truncate=True),
             return_attention_mask=True,
             return_tensors="pt",
         )
