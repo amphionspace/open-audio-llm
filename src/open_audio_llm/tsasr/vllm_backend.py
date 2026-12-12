@@ -10,7 +10,7 @@ learned SEP embedding joins them before the shared audio transformer (``sep_toke
 Per request, ``mm_processor_kwargs.enroll_seconds`` sets where the enrollment ends.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, NamedTuple
 
 import torch
@@ -88,7 +88,7 @@ class Qwen3ASRAudioEncoder(Qwen3OmniMoeAudioEncoder):
 
     def __init__(self, config, prefix: str = ""):
         super().__init__(config, prefix=prefix)
-        self.sep_token = AudioSepToken(config.d_model)
+        self.sep_token = AudioSepToken(config.d_model) if tsasr_sep_enabled() else None
 
     def forward(
         self,
@@ -307,6 +307,18 @@ class Qwen3ASRForConditionalGeneration(NativeQwen3ASRForConditionalGeneration):
         self.make_empty_intermediate_tensors = (
             self.language_model.make_empty_intermediate_tensors
         )
+
+    def load_weights(self, weights: Iterable[tuple[str, torch.Tensor]]) -> set[str]:
+        if self.audio_tower.sep_token is None:
+            weights = (
+                (name, value) for name, value in weights
+                if name not in {
+                    "thinker.audio_tower.sep_token.weight",
+                    "model.audio_tower.sep_token.weight",
+                    "audio_tower.sep_token.weight",
+                }
+            )
+        return super().load_weights(weights)
 
     def _parse_and_validate_multimodal_inputs(self, **kwargs: object) -> dict:
         enroll_lens = kwargs.pop("enroll_feature_lengths", None)
