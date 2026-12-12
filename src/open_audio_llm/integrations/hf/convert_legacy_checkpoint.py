@@ -244,6 +244,8 @@ def build_config(args: argparse.Namespace) -> AudioLLMConfig:
         audio_output_dim = int(
             encoder_config.get("output_dim", encoder_config.get("d_model", audio_output_dim))
         )
+        if args.audio_tower_type in {"qwen3asr", "qwen3omni", "qwen3omni_captioner"}:
+            audio_output_dim = int(encoder_config.get("d_model", audio_output_dim))
     if projector_config:
         audio_output_dim = int(projector_config.get("encoder_dim", audio_output_dim))
         args.llm_dim = int(projector_config.get("llm_dim", args.llm_dim))

@@ -23,9 +23,10 @@ class Qwen3OmniAudioTower(AudioTower):
 
         cfg_dict = config.to_dict() if hasattr(config, "to_dict") else dict(config)
         cfg_dict.pop("type", None)
+        cfg_dict.setdefault("n_window", 50)
         cfg = Qwen3OmniMoeAudioEncoderConfig(**cfg_dict)
         self.encoder = Qwen3OmniMoeAudioEncoder(cfg)
-        self.output_dim = int(getattr(cfg, "output_dim", getattr(cfg, "d_model", 0)))
+        self.output_dim = cfg.d_model
         self._strip_projection()
 
     def _strip_projection(self):
