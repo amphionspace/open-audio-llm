@@ -41,7 +41,7 @@ from vllm.multimodal.inputs import MultiModalFieldConfig, MultiModalKwargsItems
 from vllm.multimodal.parse import AudioProcessorItems, MultiModalDataItems
 from vllm.multimodal.processing import PromptReplacement, PromptUpdate
 
-from open_audio_llm.tsasr.concat_audio import configured_enroll_sec
+from open_audio_llm.tsasr.concat_audio import configured_enroll_sec, enroll_n_samples
 from open_audio_llm.tsasr.sep_token import (
     REQUEST_ENROLL_SEC,
     AudioSepToken,
@@ -207,6 +207,12 @@ class Qwen3ASRMultiModalProcessor(NativeQwen3ASRMultiModalProcessor):
             raise ValueError(
                 f"enroll_seconds={seconds} is not a multiple of {hop_seconds} s; "
                 "zero-pad the enrollment to whole hops"
+            )
+        split = enroll_n_samples(seconds, feature_extractor.sampling_rate)
+        if audios and len(audios[0]) - split > feature_extractor.n_samples:
+            raise ValueError(
+                f"TS-ASR mixture exceeds {feature_extractor.n_samples / feature_extractor.sampling_rate:g} seconds "
+                f"after {seconds:g} seconds of enrollment"
             )
         token = REQUEST_ENROLL_SEC.set(seconds)
         try:

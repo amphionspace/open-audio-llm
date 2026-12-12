@@ -139,6 +139,12 @@ def test_tsasr_validates_each_requests_enrollment_before_extraction(monkeypatch)
         batch = processor._call_hf_processor(data, options)
         assert batch["enroll_feature_lengths"].tolist() == [frames]
         assert backend.REQUEST_ENROLL_SEC.get() is None
+    for options, split in [({}, 48000), ({"enroll_seconds": 0.01}, 160), ({"enroll_seconds": 30}, 480000)]:
+        audio = np.zeros(split + extractor.n_samples + 1, dtype=np.float32)
+        with pytest.raises(ValueError, match="mixture exceeds 30 seconds"):
+            processor._call_hf_processor({"audio": [audio]}, options)
+        batch = processor._call_hf_processor({"audio": [audio[:-1]]}, options)
+        assert batch["attention_mask"].sum().item() == split // extractor.hop_length + 3000
     monkeypatch.setenv("AMPHION_TSASR_INSERT_SEP", "0")
     assert processor.info.get_supported_mm_limits() == {"audio": None}
 
