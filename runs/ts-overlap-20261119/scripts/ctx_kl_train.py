@@ -45,7 +45,10 @@ resists drift.
   more in every run, and a KL to stage 1 could at best return to stage 1's own 166 drops (gate <= 154), so CE on the
   exact concatenated labels. Synthetic only (the real clips carry MOSS pseudo labels). A rank adds one dialogue CE
   micro-batch on the steps where (step + rank) % every == 0, loss weight `weight` (divided by grad_accum as CE).
-  Off when absent.
+  Off when absent. dialog_ce.ts_share (tasks/42, README "修法"): after each built dialogue, with that probability, the
+  same audio again as a TS sample: TS system prompt, a 5 s enrollment from another utterance of one participant, answer
+  only that participant's texts; ts_absent of these take a speaker outside the dialogue instead and answer None. 0 when
+  absent (rounds 5-7 unchanged).
 - parameters.kl_teacher_text_rules (tasks/32 sixth round, README "第六轮"): the teacher's distribution in the replay KL
   is corrected to the training-text spec before the KL, in transcripts with Hanzi (text_rule_bits): where a space would
   break rule 7 (no space next to a Hanzi / full-width mark) or rule 5 (spaced single capitals) and the gold token has
@@ -192,8 +195,28 @@ class Dialogues(torch.utils.data.IterableDataset):
     """ft_enc_replay.py's Dialogues without the real clips: built dialogues from `speakers` (the simulator's "mixed" train
     pool), encoded as plain ASR "language Chinese<asr_text>" + every utterance's text in time order."""
 
-    def __init__(self, speakers, read_audio, encode, seed, rank):
+    def __init__(self, speakers, read_audio, encode, seed, rank, ts_share=0.0, ts_absent=0.0):
         self.speakers, self.read_audio, self.encode, self.seed, self.rank = speakers, read_audio, encode, seed, rank
+        self.ts_share, self.ts_absent = ts_share, ts_absent
+
+    def ts_twin(self, rng, who, kept, used, mixture):
+        """The dialogue `mixture` as a TS sample (see dialog_ce.ts_share), or None when no enrollment is left."""
+        from open_audio_llm.data.qwen3_asr import prepare_ts_clips
+        from open_audio_llm.tsasr.ts_prompt import TS_SYSTEM
+
+        absent = rng.random() < self.ts_absent
+        x = rng.choice([s for s in sorted(self.speakers) if s not in who] if absent else who)
+        spare = [u for u in self.speakers[x] if u.path not in used]
+        if not spare:
+            return None
+        e = self.read_audio(rng.choice(spare).path)
+        e = np.pad(e[: 5 * 16000], (0, max(0, 5 * 16000 - len(e)))).astype(np.float32)
+        e *= 0.05 / float(np.sqrt(np.mean(np.square(e, dtype=np.float64)) + 1e-12))
+        texts = "" if absent else "".join(t for s, t in kept if s == x)
+        e1, m1 = prepare_ts_clips([e, mixture], 16000)
+        content = "language Chinese<asr_text>" + texts if texts else "language None<asr_text>"
+        return self.encode({"messages": [{"role": "system", "content": TS_SYSTEM}, {"role": "user", "content": "<audio>"},
+                                         {"role": "assistant", "content": content}], "audios": [e1], "mix_wav": m1})
 
     def __iter__(self):
         info = torch.utils.data.get_worker_info()
@@ -214,7 +237,7 @@ class Dialogues(torch.utils.data.IterableDataset):
                         break
                 first = False
                 cur = rng.choice([x for x in who if x != cur])
-            parts, texts = [], []
+            parts, texts, kept = [], [], []
             for x, u in utts:
                 w = self.read_audio(u.path)
                 r = float(np.sqrt(np.mean(np.square(w, dtype=np.float64)) + 1e-12))
@@ -222,6 +245,7 @@ class Dialogues(torch.utils.data.IterableDataset):
                     continue
                 parts += [w * (level[x] / r), np.zeros(int(rng.uniform(*DIALOG_GAP) * 16000), np.float32)]
                 texts.append(u.text)
+                kept.append((x, u.text))
             if not texts:
                 continue
             a = np.concatenate(parts[:-1]).astype(np.float32)
@@ -235,6 +259,10 @@ class Dialogues(torch.utils.data.IterableDataset):
             yield self.encode({"messages": [{"role": "system", "content": ""}, {"role": "user", "content": "<audio>"},
                                             {"role": "assistant", "content": "language Chinese<asr_text>" + "".join(texts)}],
                                "audios": [buf.getvalue()]})
+            if self.ts_share and rng.random() < self.ts_share:
+                twin = self.ts_twin(rng, who, kept, {u.path for _, u in utts}, a)
+                if twin is not None:
+                    yield twin
 
 
 def main():
@@ -317,7 +345,8 @@ def main():
         sys.path.insert(0, str(Path(dialog["tse_runtime"]) / "tse"))
         import tse_data  # the task 31 runtime copy (gen/, stems_lib.py beside it; SHA256SUMS there)
         pools = tse_data.setup(dialog["pools"])[1]
-        dialog_set = Dialogues(pools["mixed"]["speakers"], tse_data.build.read_audio, template.encode, int(dialog["seed"]), rank)
+        dialog_set = Dialogues(pools["mixed"]["speakers"], tse_data.build.read_audio, template.encode, int(dialog["seed"]), rank,
+                               float(dialog.get("ts_share", 0.0)), float(dialog.get("ts_absent", 0.0)))
         dialog_every, dialog_weight = int(dialog["every"]), float(dialog["weight"])
         assert dialog_every >= 1
     per_epoch = torch.tensor([len(ce_sampler)], device=dev)
