@@ -33,7 +33,7 @@ from vllm.multimodal.inputs import (
     MultiModalKwargsItems,
 )
 from vllm.multimodal.parse import (
-    DictEmbeddingItems,
+    AudioEmbeddingItems,
     ModalityDataItems,
     MultiModalDataItems,
     MultiModalDataParser,
@@ -45,26 +45,6 @@ def _qwen3asr_embed_field_config(hf_inputs: Mapping[str, torch.Tensor]):
     fields = _qwen3asr_field_config(hf_inputs)
     fields["audio_embeds"] = MultiModalFieldConfig.batched("audio")
     return fields
-
-
-def _audio_embed_lengths(audio_embeds) -> list[int]:
-    if audio_embeds is None:
-        return []
-    if isinstance(audio_embeds, torch.Tensor):
-        if audio_embeds.ndim == 4:
-            return [int(item.squeeze(0).shape[-2]) for item in audio_embeds]
-        if audio_embeds.ndim == 3:
-            return [int(item.shape[-2]) for item in audio_embeds]
-        if audio_embeds.ndim == 2:
-            return [int(audio_embeds.shape[0])]
-        return []
-    lengths: list[int] = []
-    for item in audio_embeds:
-        if isinstance(item, torch.Tensor):
-            if item.ndim == 3 and item.shape[0] == 1:
-                item = item.squeeze(0)
-            lengths.append(int(item.shape[-2]))
-    return lengths
 
 
 def _split_audio_embeds(audio_embeds) -> list[torch.Tensor]:
@@ -90,21 +70,24 @@ class Qwen3ASREmbedMultiModalDataParser(Qwen3ASRMultiModalDataParser):
         self,
         data: dict[str, torch.Tensor] | ModalityData[AudioItem],
     ) -> ModalityDataItems[Any, Any] | None:
-        if isinstance(data, torch.Tensor):
-            return DictEmbeddingItems(
-                {"audio_embeds": data},
-                modality="audio",
-                required_fields={"audio_embeds"},
-                fields_factory=_qwen3asr_embed_field_config,
-            )
         if isinstance(data, dict) and "audio_embeds" in data:
-            return DictEmbeddingItems(
-                data,
-                modality="audio",
-                required_fields={"audio_embeds"},
-                fields_factory=_qwen3asr_embed_field_config,
-            )
-        return super()._parse_audio_data(data)
+            embeds = data["audio_embeds"]
+        elif (isinstance(data, torch.Tensor) and data.ndim >= 2) or self.is_embeddings(data):
+            embeds = data
+        else:
+            return super()._parse_audio_data(data)
+
+        if isinstance(embeds, torch.Tensor):
+            if embeds.ndim == 2:
+                embeds = embeds.unsqueeze(0)
+            elif embeds.ndim == 4 and embeds.shape[1] == 1:
+                embeds = embeds.squeeze(1)
+        else:
+            embeds = _split_audio_embeds(embeds)
+        items = AudioEmbeddingItems(embeds, self.expected_hidden_size)
+        if not items.get_count() or any(items.get_feature_size(index) == 0 for index in range(items.get_count())):
+            raise ValueError("Cannot use empty audio embeddings")
+        return items
 
 
 class Qwen3ASREmbedProcessingInfo(Qwen3ASRProcessingInfo):
@@ -142,14 +125,14 @@ class Qwen3ASREmbedMultiModalProcessor(Qwen3ASRMultiModalProcessor):
     ) -> Sequence[PromptUpdate]:
         out_mm_data = out_mm_kwargs.get_data()
         audio_embeds = out_mm_data.get("audio_embeds")
-        embed_lens = _audio_embed_lengths(audio_embeds)
-        if not embed_lens:
+        if audio_embeds is None:
             return super()._get_prompt_updates(
                 mm_items,
                 hf_processor_mm_kwargs,
                 out_mm_kwargs,
             )
 
+        embed_lens = [len(clip) for clip in _split_audio_embeds(audio_embeds)]
         processor = self.info.get_hf_processor(**hf_processor_mm_kwargs)
         tokenizer = self.info.get_tokenizer()
         audio_token_id = tokenizer.get_vocab()[processor.audio_token]
