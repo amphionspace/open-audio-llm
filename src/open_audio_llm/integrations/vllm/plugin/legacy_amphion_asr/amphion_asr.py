@@ -300,7 +300,11 @@ class AmphionASRMultiModalProcessor(
         input_lengths: int, encoder_type: str,
     ) -> int:
         if encoder_type == "zipformer":
-            return ((input_lengths - 7) // 2) // 2
+            from open_audio_llm.integrations.hf.modeling_amphion_asr import (
+                ZipformerAudioEncoderWrapper,
+            )
+
+            return ZipformerAudioEncoderWrapper.get_output_lengths(input_lengths)
         # qwen3asr / qwen3omni / qwen3omni_captioner
         leave = input_lengths % 100
         feat = (leave - 1) // 2 + 1

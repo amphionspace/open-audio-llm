@@ -235,7 +235,7 @@ class ZipformerAudioEncoderWrapper(AudioEncoderWrapper):
 
     @staticmethod
     def get_output_lengths(input_lengths):
-        return ((input_lengths - 7) // 2) // 2
+        return ((input_lengths - 7) // 2 + 1) // 2
 
 
 # ---------------------------------------------------------------------------
