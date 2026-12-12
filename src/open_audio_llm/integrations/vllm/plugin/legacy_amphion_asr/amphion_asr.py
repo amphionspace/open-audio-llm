@@ -235,20 +235,10 @@ class AmphionASRMultiModalProcessor(
 
     def _call_hf_processor(
         self,
-        prompt: str,
-        mm_data: Mapping[str, object],
-        mm_kwargs: Mapping[str, object],
-        tok_kwargs: Mapping[str, object],
+        hf_data: Mapping[str, object],
+        hf_kwargs: Mapping[str, object],
     ) -> BatchFeature:
-        tokenizer = self.info.get_tokenizer()
-
-        audios = mm_data.get("audios", []) or []
-        if not audios:
-            prompt_ids = tokenizer.encode(prompt, add_special_tokens=False)
-            prompt_ids = self._apply_hf_processor_tokens_only(prompt_ids)
-            return BatchFeature(dict(input_ids=[prompt_ids]), tensor_type="pt")
-
-        assert isinstance(audios, list) and len(audios) > 0
+        audios = hf_data["audio"]
         feat_type = self.info._get_feat_type()
 
         feats_list = []
@@ -277,11 +267,8 @@ class AmphionASRMultiModalProcessor(
         input_features = torch.stack(padded, dim=0)  # (N, T_max, F)
         feature_lens = torch.tensor(lens_list, dtype=torch.long)
 
-        prompt_ids = tokenizer.encode(prompt, add_special_tokens=False)
-
         return BatchFeature(
             dict(
-                input_ids=[prompt_ids],
                 audio_features=input_features,
                 audio_lens=feature_lens,
             ),
@@ -358,7 +345,7 @@ class AmphionASRMultiModalProcessor(
         return [
             PromptReplacement(
                 modality="audio",
-                target=_AUDIO_PLACEHOLDER_TOKEN,
+                target=[speech_token_id],
                 replacement=get_replacement,
             ),
         ]

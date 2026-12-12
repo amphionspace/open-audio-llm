@@ -19,15 +19,18 @@ import logging
 import os
 from collections import OrderedDict
 from contextlib import contextmanager
+from importlib.metadata import version
 
 import torch
+
+from open_audio_llm.integrations.vllm import require_vllm_version
 
 logger = logging.getLogger(__name__)
 
 AUDIO_PAD = "<|audio_pad|>"
 AUDIO_TOKENS = ("<|audio_start|>", "<|audio_end|>", AUDIO_PAD)  # never valid in a completion
 # The vLLM decoder never runs the audio tower: embeddings come from the policy.
-AUDIO_PREFIX = "thinker.audio_tower."
+AUDIO_PREFIXES = ("thinker.audio_tower.", "model.audio_tower.", "model.multi_modal_projector.")
 # Activation-checkpoint wrappers rename parameters; vLLM expects checkpoint names.
 WRAPPER_PREFIXES = ("_checkpoint_wrapped_module.",)
 
@@ -51,6 +54,10 @@ def prompt_key(encoded: dict) -> str:
     features = encoded.get("input_features")
     if features is not None:
         digest.update(features.detach().cpu().contiguous().float().numpy().tobytes())
+    for key in ("feature_attention_mask", "enrollment_lengths"):
+        if encoded.get(key) is not None:
+            digest.update(key.encode())
+            digest.update(torch.as_tensor(encoded[key]).cpu().numpy().tobytes())
     digest.update(str(int(encoded.get("enroll_n_frames") or 0)).encode())
     return digest.hexdigest()
 
@@ -68,8 +75,13 @@ def policy_weights(model):
         for prefix in WRAPPER_PREFIXES:
             name = name.replace(prefix, "")
         # The joint MTP module (joint_mtp.py) is not part of the served policy.
-        if not name.startswith(AUDIO_PREFIX) and not name.startswith("mtp."):
-            yield name, param.detach()
+        if name.startswith(AUDIO_PREFIXES) or name.startswith("mtp."):
+            continue
+        if name.startswith("model.language_model."):
+            name = "thinker.model." + name.removeprefix("model.language_model.")
+        elif name.startswith("lm_head."):
+            name = "thinker." + name
+        yield name, param.detach()
 
 
 @contextmanager
@@ -86,6 +98,7 @@ def _expandable_segments(enabled: bool):
 class VllmAudioRolloutEngine:
     def __init__(self, hf_engine, model_dir: str, *, gpu_memory_utilization: float, max_model_len: int,
                  max_num_seqs: int, seed: int, external_launcher: bool = True):
+        require_vllm_version(version("vllm"))
         os.environ["OPEN_AUDIO_LLM_TARGET_SOT_VLLM"] = "1"
         # Weight sync reaches the model through the in-process executor.
         os.environ["VLLM_ENABLE_V1_MULTIPROCESSING"] = "0"
@@ -130,23 +143,24 @@ class VllmAudioRolloutEngine:
         # ms-swift reads engine.model in a few places; it is the policy, not vLLM's copy.
         return self.hf_engine.model
 
-    def _vllm_model(self):
-        return self.llm.llm_engine.model_executor.driver_worker.worker.model_runner.model
-
     @torch.no_grad()
     def sync_weights(self, model) -> int:
-        vllm_model = self._vllm_model()
-        loaded = vllm_model.load_weights(policy_weights(model))
-        if self.synced_step is None:
-            # The first load must cover every text-model parameter, or vLLM would silently
-            # decode with its own startup copy of what was not loaded.
-            expected = {name for name, _ in vllm_model.named_parameters() if not name.startswith("audio_tower.")}
-            missing = expected - set(loaded)
-            if missing:
-                raise ValueError(f"policy weights did not cover vLLM parameters: {sorted(missing)[:10]}")
-            logger.warning("vLLM rollout: first weight sync loaded %d tensors", len(loaded))
+        first_sync = self.synced_step is None
+
+        def load(vllm_model):
+            loaded = vllm_model.load_weights(policy_weights(model))
+            if first_sync:
+                expected = {name for name, _ in vllm_model.named_parameters() if not name.startswith("audio_tower.")}
+                missing = expected - set(loaded)
+                if missing:
+                    raise ValueError(f"policy weights did not cover vLLM parameters: {sorted(missing)[:10]}")
+            return len(loaded)
+
+        (count,) = self.llm.apply_model(load)
+        if first_sync:
+            logger.warning("vLLM rollout: first weight sync loaded %d tensors", count)
         self.llm.reset_prefix_cache()
-        return len(loaded)
+        return count
 
     @torch.no_grad()
     def _audio_embeddings(self, encoded: list[dict]) -> list[torch.Tensor]:
@@ -156,11 +170,25 @@ class VllmAudioRolloutEngine:
         template = self.hf_engine.template
         batch = to_device(template.data_collator([dict(item) for item in encoded]), model.device)
         thinker = model.thinker if hasattr(model, "thinker") else model
-        kwargs = {"feature_attention_mask": batch["feature_attention_mask"]}
-        if "enroll_n_frames" in batch:
-            kwargs["enroll_n_frames"] = batch["enroll_n_frames"]
-        flat = thinker.get_audio_features(batch["input_features"].to(model.dtype), **kwargs)
+        features = batch["input_features"].to(model.dtype)
         counts = [list(item["input_ids"]).count(self.pad_id) for item in encoded]
+        if "enrollment_lengths" in batch:
+            from open_audio_llm.audio.target_sot import encode_enrollment_batch
+
+            outputs = encode_enrollment_batch(
+                thinker.audio_tower, features, batch["feature_attention_mask"].sum(-1).tolist(),
+                batch["enrollment_lengths"],
+            )
+            if [len(output) for output in outputs] != counts:
+                raise ValueError("Audio placeholder count does not match segment encoding")
+            return outputs
+        if "input_features_mask" in batch:
+            flat = model.get_audio_features(features, batch["input_features_mask"], return_dict=True).pooler_output
+        else:
+            kwargs = {"feature_attention_mask": batch["feature_attention_mask"]}
+            if "enroll_n_frames" in batch:
+                kwargs["enroll_n_frames"] = batch["enroll_n_frames"]
+            flat = thinker.get_audio_features(features, **kwargs)
         if sum(counts) != flat.shape[0]:
             raise ValueError(f"encoder produced {flat.shape[0]} frames for {sum(counts)} audio pads")
         return list(flat.split(counts))
@@ -188,7 +216,7 @@ class VllmAudioRolloutEngine:
         firsts = [indices[0] for indices in groups.values()]
         embeddings = self._audio_embeddings([encoded[i] for i in firsts])
         prompts, params = [], []
-        max_model_len = self.llm.llm_engine.model_config.max_model_len
+        max_model_len = self.llm.model_config.max_model_len
         for first, embedding, indices in zip(firsts, embeddings, groups.values()):
             ids = collapse_audio_pads(list(encoded[first]["input_ids"]), self.pad_id, len(embedding))
             # One audio item of shape (1, frames, hidden); a 2-D tensor would count every frame as an item.

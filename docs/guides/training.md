@@ -12,6 +12,8 @@ SFT 的冻结范围通过 `task.arguments` 中的 `--freeze_vit`、`--freeze_ali
 
 GRPO 使用普通 Catalog 配方，不支持 SFT 的 samples/reps、动态 batch 或 SpecAugment；示例显式使用 vLLM server。先启动 [rollout 配置](../../examples/configs/rollout/vllm.yaml)，两者使用不同 GPU。验证全局 batch 必须能被 `--num_generations` 整除。
 
+独立 server 使用[统一的 vLLM 0.32 环境](../get-started/installation.md#vllm-serving-环境)和 `ms-swift==4.6.2`。`prepare_rollout` 将架构改为 `TransformersForCausalLM`，因此保留 `--model_type audio_llm` 以选择对应的 ms-swift 模板。默认仅监听 `127.0.0.1`。已用小型 Audio-LLM（单层 Qwen3、identity 音频塔）验证单卡启动、`/health` 和 `/get_engine_type/`，未验证真实音频请求或端到端 GRPO 训练。
+
 ```bash
 open-audio-llm rollout --config examples/configs/rollout/vllm.yaml
 open-audio-llm model --config examples/configs/model/merge-lora.yaml
@@ -80,7 +82,8 @@ Qwen3-ASR（`--model_type amphion_asr_1.7b`）用 `--reward_funcs qwen3_asr_accu
 - `objective.presence_contrast: true`：一组采样全部判错“该不该出字”时，组内最后一条换成参考答案。否则这组优势全为 0，得不到梯度。
 - `rollout: {engine: vllm, gpu_memory_utilization: 0.25, max_model_len: 4096}`：rollout 改由训练进程内的 vLLM 解码。
   - 策略模型自己的音频塔按训练模板算出音频 embedding，vLLM（`Qwen3ASRTargetSOTForVLLM`）只解码文本；每次优化器步后同步文本权重。
-  - 训练环境须装 `vllm==0.18.0`，torch 和 Transformers 版本与训练环境一致。
+  - 普通 ASR 全参策略可使用 vLLM 0.32.0、Transformers 5.19 和 ms-swift 4.6.2。按[安装说明](../get-started/installation.md#qwen3-asr-普通语音训练)转换旧 checkpoint，将 `--model` 指向新目录，保留 `--model_type amphion_asr_1.7b` 和 `register_qwen3_asr.py`。使用原生音频塔，不开启旧版音频并行、批处理、Liger 或联合 MTP 扩展。
+  - TS-ASR、Target SOT 的 SEP 路径仍依赖 `qwen-asr==0.0.6` 和 Transformers 4.57.6，不能在该旧训练栈启用进程内 vLLM。独立 server 示例使用通用 Audio-LLM 后端，不等同于此处的策略音频塔路径。
   - `--use_vllm` 保持 `false`。
   - 建议加 `--log_rollout_offpolicy_metrics true`，记录 rollout 与策略的偏离。
   - 默认的 transformers rollout 在 Qwen3-ASR 上以 `use_cache=False` 生成，因为模型配置里 `text_config.use_cache=false`。
@@ -99,7 +102,7 @@ Qwen3-ASR（`--model_type amphion_asr_1.7b`）用 `--reward_funcs qwen3_asr_accu
 - 交付包带 `model/mtp/`，服务默认开投机解码（EAGLE 提议器，`num_speculative_tokens` 2）。部署 checkpoint 的评测用同一服务配置。
 - 校验是贪心的，分数不应改变。交付前要实测接受长度，明显低于来源模型时补训 MTP。
 
-`--joint_mtp_weight` 训出的 checkpoint 带 `mtp/`，它本身就是 vLLM 服务（0.32，0.18 同样可用）的草稿目录（`save_mtp` 写入一层 Qwen3 的配置，架构 `EagleQwen3ASRMTP`，类在 `src/open_audio_llm/tsasr/vllm_mtp.py`，插件注册）。旧 checkpoint 先用 `write_vllm_config` 补配置。服务加：
+`--joint_mtp_weight` 训出的 checkpoint 带 `mtp/`，它本身就是 vLLM 0.32 服务的草稿目录（`save_mtp` 写入一层 Qwen3 的配置，架构 `EagleQwen3ASRMTP`，类在 `src/open_audio_llm/tsasr/vllm_mtp.py`，插件注册）。旧 checkpoint 先用 `write_vllm_config` 补配置。服务加：
 
 ```
 --speculative-config '{"method": "eagle", "model": "<checkpoint>/mtp", "num_speculative_tokens": 2}'

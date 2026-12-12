@@ -62,7 +62,7 @@ flowchart LR
 | Connector | `mlp_downsample`、`mean_pool` | `qformer`（目前与 `mlp_downsample` 相同，占位） |
 | LLM | `AutoModelForCausalLM`（需支持 `inputs_embeds`） | 其他 LM 需 adapter |
 | 训练 | ms-swift SFT / GRPO，全参 / LoRA，DeepSpeed | — |
-| 推理 | vLLM 0.32（serving 与部署评测，CUDA 12.9）；GRPO 训练内 rollout 仍为 0.18 | HF `generate` |
+| 推理 | vLLM 0.32.0（推理、部署及 GRPO rollout，CUDA 12.9） | HF `generate` |
 | 任务 | ASR、热词偏置 ASR、目标说话人 ASR、多说话人 SOT 日志转写 | — |
 
 完整说明见 [兼容矩阵](docs/reference/compatibility-matrix.md)。默认路径不依赖 `k2`。
@@ -80,8 +80,11 @@ cd open-audio-llm
 # 训练 / 数据 / 开发
 pip install -e ".[hf,swift,data,dev]"
 
-# vLLM 推理（必须带 constraints，固定 CUDA 12.8 的 PyTorch）
-pip install -e ".[vllm]" -c constraints/vllm-cu128.txt
+# vLLM 推理（独立 Python 3.11 环境，CUDA 12.9）
+pip install -e ".[vllm]" -c constraints/vllm-serving.txt \
+  --extra-index-url https://wheels.vllm.ai/0.32.0/cu129 \
+  --extra-index-url https://download.pytorch.org/whl/cu129 \
+  --extra-index-url https://download.pytorch.org/whl/cpu
 ```
 
 > [!IMPORTANT]

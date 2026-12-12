@@ -76,6 +76,23 @@ def encode_segments(tower, packed, lengths):
     return tower.proj2(tower.act(tower.proj1(hidden)))
 
 
+def encode_enrollment_batch(tower, input_features, lengths, enrollment_lengths):
+    rows = enrollment_lengths.tolist()
+    if len(rows) != len(lengths) or len(rows) != len(input_features):
+        raise ValueError("Enrollment metadata batch mismatch")
+    outputs = []
+    for features, total, row in zip(input_features, lengths, rows):
+        if len(row) != 3 or any(n < 0 for n in row) or any(
+            row[index] > 0 and row[index - 1] == 0 for index in (1, 2)
+        ):
+            raise ValueError("Enrollment lengths require 1--3 positive entries then zeros")
+        enroll = [frames for frames in row if frames > 0]
+        if sum(enroll) >= total:
+            raise ValueError("Enrollment consumes the mixture")
+        outputs.append(encode_segments(tower, features, [*enroll, total - sum(enroll)]))
+    return outputs
+
+
 def checkpoint_tensors(path, prefix):
     """Read only required tensors from local safetensors checkpoints."""
     from safetensors import safe_open
@@ -118,19 +135,7 @@ def enable_target_audio(model, model_dir=None):
         if enrollment_lengths is not None and input_features is not None:
             lengths = (feature_attention_mask.sum(-1) if feature_attention_mask is not None
                        else audio_feature_lengths).tolist()
-            rows = enrollment_lengths.tolist()
-            if len(rows) != len(lengths) or len(rows) != len(input_features):
-                raise ValueError("Enrollment metadata batch mismatch")
-            outputs = []
-            for features, total, row in zip(input_features, lengths, rows):
-                if len(row) != 3 or any(n < 0 for n in row) or any(
-                    row[i] > 0 and row[i - 1] == 0 for i in (1, 2)
-                ):
-                    raise ValueError("Enrollment lengths require 1--3 positive entries then zeros")
-                enroll = [n for n in row if n > 0]
-                if sum(enroll) >= total:
-                    raise ValueError("Enrollment consumes the mixture")
-                outputs.append(encode_segments(self.audio_tower, features, [*enroll, total - sum(enroll)]))
+            outputs = encode_enrollment_batch(self.audio_tower, input_features, lengths, enrollment_lengths)
             audio = torch.cat(outputs)
             if inputs_embeds is None:
                 inputs_embeds = self.get_input_embeddings()(input_ids)
