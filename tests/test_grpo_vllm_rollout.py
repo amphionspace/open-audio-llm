@@ -106,10 +106,30 @@ def test_weight_sync_checks_coverage_before_resetting_prefix_cache():
     assert events == ["load", "reset"]
 
 
+@pytest.mark.parametrize("temperature", [0.0, 0.001, 2.1, float("nan")])
+def test_rollout_rejects_incompatible_temperatures_before_engine_init(temperature):
+    trainer = SimpleNamespace(args=SimpleNamespace(temperature=temperature))
+    with pytest.raises(ValueError, match="--temperature"):
+        install_vllm_rollout(trainer, {"engine": "vllm"})
+
+
+@pytest.mark.parametrize("seed,rank,temperature", [(42, 0, 0.01), (123, 0, 0.7), (123, 1, 2.0)])
+def test_rollout_uses_the_training_seed_per_rank(seed, rank, temperature):
+    trainer = SimpleNamespace(
+        args=SimpleNamespace(per_device_train_batch_size=2, seed=seed, temperature=temperature),
+        accelerator=SimpleNamespace(process_index=rank), model=SimpleNamespace(model_dir="model"),
+        engine=object(), _rollout_samples=None,
+    )
+    with patch("open_audio_llm.integrations.ms_swift.grpo_vllm_rollout.VllmAudioRolloutEngine") as constructor:
+        install_vllm_rollout(trainer, {"engine": "vllm"})
+    assert constructor.call_args.kwargs["seed"] == seed + rank
+
+
 def test_rollout_syncs_once_per_step_and_retries_a_failed_sync():
     events = []
     trainer = SimpleNamespace(
-        args=SimpleNamespace(per_device_train_batch_size=2), accelerator=SimpleNamespace(process_index=0),
+        args=SimpleNamespace(per_device_train_batch_size=2, seed=42, temperature=0.7),
+        accelerator=SimpleNamespace(process_index=0),
         model=SimpleNamespace(model_dir="model"), engine=object(), state=SimpleNamespace(global_step=0),
         _rollout_samples=lambda inputs: events.append(("rollout", inputs)),
     )

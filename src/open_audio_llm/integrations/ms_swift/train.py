@@ -125,12 +125,33 @@ class CatalogRLHFArguments(CatalogArgumentsMixin, RLHFArguments):
     joint_mtp_lr: float | None = None
 
 
-class DatasetEpochCallback(TrainerCallback):
-    def __init__(self, dataset):
+class GRPOTrainingCallback(TrainerCallback):
+    def __init__(self, trainer, dataset):
+        self.trainer = trainer
         self.dataset = dataset
 
+    def on_train_begin(self, args, state, control, train_dataloader, **kwargs):
+        if not state.global_step or args.ignore_data_skip:
+            return
+
+        from trl.trainer.utils import RepeatSampler
+
+        batches = len(train_dataloader)
+        accumulation = args.gradient_accumulation_steps
+        updates_per_epoch = (batches + accumulation - 1) // accumulation
+        epochs, updates = divmod(state.global_step, updates_per_epoch)
+        self.trainer._step = epochs * batches + updates * accumulation
+        self.trainer._buffered_inputs = None
+
+        batch_sampler = train_dataloader.batch_sampler
+        sampler = getattr(batch_sampler, "batch_sampler", batch_sampler).sampler
+        if isinstance(sampler, RepeatSampler) and sampler.shuffle:
+            for _ in range(epochs):
+                torch.randperm(sampler.num_samples, generator=sampler.generator)
+
     def on_epoch_begin(self, args, state, control, **kwargs):
-        self.dataset.set_epoch(int(state.epoch or 0))
+        if self.dataset is not None:
+            self.dataset.set_epoch(int(state.epoch or 0))
 
 
 class ReadableCheckpointCallback(TrainerCallback):
@@ -277,8 +298,8 @@ class CatalogTrainingMixin:
                     "Catalog mux/duration batching is SFT-only; GRPO uses its generation-group sampler"
                     " (replay-weighted prompts need a grpo section)"
                 )
-            if config.get("grpo") is None:
-                trainer.add_callback(DatasetEpochCallback(trainer.train_dataset))
+            dataset = trainer.train_dataset if config.get("grpo") is None else None
+            trainer.add_callback(GRPOTrainingCallback(trainer, dataset))
             if config.get("objective", {}).get("presence_contrast"):
                 from .grpo_contrast import install_presence_contrast
 

@@ -281,6 +281,9 @@ def install_vllm_rollout(trainer, options: dict) -> VllmAudioRolloutEngine:
     if unknown or options.get("engine") != "vllm":
         raise ValueError(f"rollout supports engine=vllm, gpu_memory_utilization, max_model_len; got {options}")
     args = trainer.args
+    if not 0.01 <= args.temperature <= 2.0:
+        raise ValueError("GRPO with in-process vLLM 0.32 requires --temperature in [0.01, 2.0] "
+                         "so sampling and policy logprobs use the same temperature")
     per_rank = args.per_device_train_batch_size * getattr(args, "steps_per_generation", 1)
     engine = VllmAudioRolloutEngine(
         trainer.engine,
@@ -288,7 +291,7 @@ def install_vllm_rollout(trainer, options: dict) -> VllmAudioRolloutEngine:
         gpu_memory_utilization=float(options.get("gpu_memory_utilization", 0.25)),
         max_model_len=int(options.get("max_model_len", 4096)),
         max_num_seqs=max(per_rank, 8),
-        seed=trainer.accelerator.process_index,
+        seed=args.seed + trainer.accelerator.process_index,
     )
     trainer.engine = engine
     logger.warning("vLLM rollout engine ready on rank %d", trainer.accelerator.process_index)
