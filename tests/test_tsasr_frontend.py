@@ -1,9 +1,32 @@
+import base64
+import io
+
 import numpy as np
 import pytest
+import soundfile as sf
 import torch
 from transformers import WhisperFeatureExtractor
 
+from open_audio_llm.tsasr.concat_audio import pack_ts_transport_b64
 from open_audio_llm.tsasr.sep_token import install_independent_mel_fe
+
+
+@pytest.mark.parametrize("enrollment_samples", [16000, 64000])
+def test_transport_downmixes_before_trimming_or_padding_enrollment(enrollment_samples):
+    def encode(samples, channels):
+        buffer = io.BytesIO()
+        sf.write(buffer, np.tile(channels, (samples, 1)), 16000, format="WAV")
+        return base64.b64encode(buffer.getvalue()).decode()
+
+    enrollment = encode(enrollment_samples, [0.25, 0.75])
+    mixture = encode(32000, [-0.25, 0.0])
+    packed = pack_ts_transport_b64(enrollment, mixture)
+    audio, rate = sf.read(io.BytesIO(base64.b64decode(packed)))
+    assert rate == 16000 and audio.shape == (80000,)
+    boundary = min(enrollment_samples, 48000)
+    np.testing.assert_array_equal(audio[:boundary], 0.5)
+    np.testing.assert_array_equal(audio[boundary:48000], 0.0)
+    np.testing.assert_array_equal(audio[48000:], -0.125)
 
 
 @pytest.fixture

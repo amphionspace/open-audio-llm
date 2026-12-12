@@ -203,14 +203,12 @@ def pack_ts_transport_b64(enroll_b64: str, mix_b64: str) -> str:
     The TS-ASR vLLM service accepts one audio per request, so callers send this
     waveform together with ``ts_prompt.TS_SYSTEM``.
     """
-    enroll, enroll_sr = sf.read(io.BytesIO(base64.b64decode(enroll_b64)), dtype="float32")
-    mix, mix_sr = sf.read(io.BytesIO(base64.b64decode(mix_b64)), dtype="float32")
+    enroll, enroll_sr = sf.read(io.BytesIO(base64.b64decode(enroll_b64)), dtype="float32", always_2d=True)
+    mix, mix_sr = sf.read(io.BytesIO(base64.b64decode(mix_b64)), dtype="float32", always_2d=True)
     if int(enroll_sr) != SAMPLE_RATE or int(mix_sr) != SAMPLE_RATE:
         raise ValueError("TS-ASR request audio must already be 16 kHz")
-    enroll = np.asarray(enroll, dtype=np.float32).reshape(-1)
-    mix = np.asarray(mix, dtype=np.float32).reshape(-1)
-    count = int(ENROLL_SEC * SAMPLE_RATE)
-    enroll = enroll[:count] if enroll.shape[0] >= count else np.pad(enroll, (0, count - enroll.shape[0]))
+    enroll = _crop_or_pad(enroll.mean(axis=1), enroll_n_samples())
+    mix = mix.mean(axis=1)
     buf = io.BytesIO()
     sf.write(buf, np.concatenate([enroll, mix]), SAMPLE_RATE, format="WAV", subtype="PCM_16")
     return base64.b64encode(buf.getvalue()).decode("utf-8")
