@@ -642,6 +642,8 @@ class AmphionASRForConditionalGeneration(AmphionASRPreTrainedModel):
             output_hidden_states=output_hidden_states,
             return_dict=return_dict,
         )
+        if not return_dict:
+            return outputs
 
         # Compute token-level accuracy (non-differentiable metric)
         acc = None
@@ -653,16 +655,14 @@ class AmphionASRForConditionalGeneration(AmphionASRPreTrainedModel):
                     correct = (preds[:, :-1][mask] == merged_labels[:, 1:][mask]).float()
                     acc = correct.mean()
 
-        if return_dict:
-            return AmphionASRCausalLMOutput(
-                loss=outputs.loss,
-                logits=outputs.logits,
-                past_key_values=getattr(outputs, "past_key_values", None),
-                hidden_states=getattr(outputs, "hidden_states", None),
-                attentions=getattr(outputs, "attentions", None),
-                accuracy=acc,
-            )
-        return outputs
+        return AmphionASRCausalLMOutput(
+            loss=outputs.loss,
+            logits=outputs.logits,
+            past_key_values=getattr(outputs, "past_key_values", None),
+            hidden_states=getattr(outputs, "hidden_states", None),
+            attentions=getattr(outputs, "attentions", None),
+            accuracy=acc,
+        )
 
     def generate(
         self,
