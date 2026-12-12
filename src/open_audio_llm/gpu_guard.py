@@ -47,7 +47,7 @@ POLICY = {
 }
 LEDGER = Path(os.environ.get("OPEN_AUDIO_LLM_GPU_LEDGER", "/tmp/open-audio-llm-gpu-guard"))
 ROOT_ENV = "OPEN_AUDIO_LLM_GPU_GUARD_ROOT"
-SAMPLE_SECONDS = 1.0
+SAMPLE_SECONDS = 0.25
 PHYSICAL_MARGIN_MIB = 2048
 EXIT_BREACH = 97
 
@@ -195,9 +195,11 @@ class Watchdog:
         return bool(self.cards)
 
     def held(self):
+        """{card: {pid: MiB}} of the job's processes (same process as seen: a reused PID is not the job's)."""
         self.seen.update(descendants(self.root))
         state = cards()
-        return {g: sum(m for pid, m in state[g]["apps"].items() if pid in self.seen) for g in self.cards}
+        mine = lambda pid: pid in self.seen and (_stat(pid) or (0, None))[1] in (self.seen[pid], None)
+        return {g: {pid: m for pid, m in state[g]["apps"].items() if mine(pid)} for g in self.cards}
 
     def check(self):
         if not self.cards or time.monotonic() < self.next:
@@ -208,10 +210,11 @@ class Watchdog:
         except (OSError, subprocess.SubprocessError, ValueError, KeyError) as exc:
             return f"cannot read GPU memory on a budgeted host ({exc})"
         for g in self.cards:
-            self.peak[g] = max(self.peak[g], held[g])
-            if held[g] > self.rule["stop_mib"]:
+            total = sum(held[g].values())
+            self.peak[g] = max(self.peak[g], total)
+            if total > self.rule["stop_mib"]:
                 return (
-                    f"GPU {g}: the job's processes hold {held[g]} MiB, above the stop level "
+                    f"GPU {g}: the job's processes hold {total} MiB {held[g]}, above the stop level "
                     f"{self.rule['stop_mib']} MiB (budget {self.rule['cap_mib']} MiB per card)"
                 )
         return None
