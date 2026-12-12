@@ -138,6 +138,9 @@ class VllmAudioRolloutEngine:
             )
         self.synced_step = None
 
+    def shutdown(self) -> None:
+        self.llm.llm_engine.engine_core.shutdown()
+
     @property
     def model(self):
         # ms-swift reads engine.model in a few places; it is the policy, not vLLM's copy.
