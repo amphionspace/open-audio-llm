@@ -77,6 +77,14 @@ def default_enroll_n_frames(
     return int(round(float(enroll_sec) * sr)) // int(hop_length)
 
 
+def _clip_padding(extractor, samples):
+    if samples <= extractor.n_fft // 2:
+        return {"padding": "max_length", "max_length": extractor.n_fft}
+    if samples % extractor.hop_length:
+        return {"padding": True, "pad_to_multiple_of": extractor.hop_length}
+    return {}
+
+
 def extract_wav_mel(feature_extractor, wav, sampling_rate: int | None = None, device: str = "cpu"):
     """One clip -> cropped Mel ``(1, n_mels, T)`` plus mask and T (STFT on ``device``)."""
     import numpy as np
@@ -91,7 +99,7 @@ def extract_wav_mel(feature_extractor, wav, sampling_rate: int | None = None, de
         sampling_rate=sr,
         return_attention_mask=True,
         return_tensors="pt",
-        padding=True,
+        **({"padding": True} | _clip_padding(feature_extractor, wav.size)),
         truncation=False,
         device=device,
     )
@@ -220,13 +228,13 @@ def install_independent_mel_fe() -> None:
 
                 wav = np.pad(wav, (0, pad))
             enroll, mix = split_enroll_mix_wav(wav, enroll_sec=request_sec, sr=int(sr))
-            e_out = orig(self, [enroll], *args, **kwargs)
+            e_out = orig(self, [enroll], *args, **(kwargs | _clip_padding(self, enroll.size)))
             if first_out is None:
                 first_out = e_out
             e_f, e_m = _crop_fe_item(e_out, 0)
             enroll_lens.append(int(e_m.sum()))
             if mix.shape[0] > 0:
-                m_out = orig(self, [mix], *args, **kwargs)
+                m_out = orig(self, [mix], *args, **(kwargs | _clip_padding(self, mix.size)))
                 m_f, m_m = _crop_fe_item(m_out, 0)
                 if torch.is_tensor(e_f):
                     feats.append(torch.cat([e_f, m_f], dim=-1))
