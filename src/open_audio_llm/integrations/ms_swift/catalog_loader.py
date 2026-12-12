@@ -235,10 +235,7 @@ def get_catalog_eval_dataloader(trainer, eval_dataset=None):
     """Shard evaluation like Trainer, but do not fork the CUDA process."""
     if eval_dataset is None and trainer.eval_dataset is None:
         raise ValueError("Trainer: evaluation requires an eval_dataset.")
-    dataloader_key = eval_dataset if isinstance(eval_dataset, str) else "eval"
-    cache = getattr(trainer, "_catalog_eval_dataloaders", None)
-    if cache is not None and dataloader_key in cache:
-        return cache[dataloader_key]
+    dataloader_key = eval_dataset if isinstance(eval_dataset, str) else None
     resolved = (
         trainer.eval_dataset[eval_dataset]
         if isinstance(eval_dataset, str)
@@ -246,11 +243,14 @@ def get_catalog_eval_dataloader(trainer, eval_dataset=None):
         if eval_dataset is not None
         else trainer.eval_dataset
     )
-    loader = trainer.accelerator.prepare(catalog_eval_dataloader(trainer, resolved))
+    cache = getattr(trainer, "_catalog_eval_dataloaders", None)
     if cache is None:
-        trainer._catalog_eval_dataloaders = {dataloader_key: loader}
-    else:
-        cache[dataloader_key] = loader
+        trainer._catalog_eval_dataloaders = cache = {}
+    cached = cache.get(dataloader_key)
+    if cached is not None and cached[0] is resolved:
+        return cached[1]
+    loader = trainer.accelerator.prepare(catalog_eval_dataloader(trainer, resolved))
+    cache[dataloader_key] = (resolved, loader)
     return loader
 
 

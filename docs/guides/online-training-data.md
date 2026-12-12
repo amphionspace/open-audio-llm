@@ -181,6 +181,8 @@ accumulation` 个批次成一组，奇数个微批倒序分给各 rank，各 ran
 各 rank 更新总量差得多时，快的 rank 要在同步处等最慢的一个，GPU 利用率会随之起伏。
 `packing` 和 `accumulation` 会进入采样器签名，换了就不能接着旧的位置续训，需要
 `--reset_catalog_sampler true`。
+`sorted` 的全局批次顺序还取决于 `world_size`。已有非零采样游标时，即使配置了
+`catalog_sampler_migration` 也不能直接换卡续训；需保持原卡数，或明确重置采样计划。
 同一训练 batch 始终保持相同音频槽位数，collator 补齐时间轴。
 不设置时长预算时，使用固定条数上限，仍按槽位分组。
 

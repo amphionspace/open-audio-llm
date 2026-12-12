@@ -154,16 +154,24 @@ def sync_attempt(attempt, storage, status):
 def backend_preflight(config, env):
     task = config["task"]
     if task.get("backend") == "vllm" and not task.get("server_url"):
-        subprocess.run(
+        from open_audio_llm.integrations.vllm import require_vllm_version
+
+        process = subprocess.run(
             [
                 config["runtime"]["python"],
                 "-c",
-                "import importlib.util; assert importlib.util.find_spec('vllm'), 'vLLM is unavailable'",
+                "import importlib.util; from importlib.metadata import version; "
+                "assert importlib.util.find_spec('vllm'), 'vLLM is unavailable'; print(version('vllm'))",
             ],
             env=env,
             cwd=config["runtime"]["cwd"],
+            stdout=subprocess.PIPE,
+            text=True,
             check=True,
         )
+        version = process.stdout.strip()
+        require_vllm_version(version)
+        return {"backend": "vllm", "version": version}
     if task.get("server_url"):
         import urllib.request
 

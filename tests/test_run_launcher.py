@@ -194,6 +194,25 @@ def test_preflight_failure_prevents_main_process(tmp_path):
     ).exists()
 
 
+def test_local_vllm_preflight_checks_target_interpreter(tmp_path, monkeypatch):
+    from open_audio_llm.cli import backend_preflight
+
+    config = {
+        "task": {"kind": "serve", "backend": "vllm"},
+        "runtime": {"python": sys.executable, "cwd": tmp_path},
+    }
+    versions = iter(["0.32.0+cu129", "0.18.0"])
+
+    def probe(command, **kwargs):
+        assert command[0] == sys.executable
+        return subprocess.CompletedProcess(command, 0, stdout=next(versions) + "\n")
+
+    monkeypatch.setattr(subprocess, "run", probe)
+    assert backend_preflight(config, {}) == {"backend": "vllm", "version": "0.32.0+cu129"}
+    with pytest.raises(ValueError, match="0.18.0"):
+        backend_preflight(config, {})
+
+
 def test_http_evaluation_checks_server_without_importing_local_model_runtime(
     tmp_path, monkeypatch
 ):

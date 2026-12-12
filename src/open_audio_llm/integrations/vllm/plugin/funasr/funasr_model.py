@@ -35,12 +35,10 @@ vLLM 上游 (`vllm/model_executor/models/funasr.py`) 已经为同名
 from __future__ import annotations
 
 import re
-from typing import Literal, cast
+from typing import cast
 
-import numpy as np
-
-from vllm.config import ModelConfig, SpeechToTextConfig
-from vllm.inputs.data import PromptType
+from vllm.config.speech_to_text import SpeechToTextParams
+from vllm.inputs import PromptType
 from vllm.model_executor.models.funasr import FunASRForConditionalGeneration
 
 # ---------------------------------------------------------------------------
@@ -156,13 +154,7 @@ class FunASRForVLLM(FunASRForConditionalGeneration):
     @classmethod
     def get_generation_prompt(
         cls,
-        audio: np.ndarray,
-        model_config: ModelConfig,
-        stt_config: SpeechToTextConfig,
-        language: str | None,
-        task_type: Literal["transcribe", "translate"],
-        request_prompt: str,
-        to_language: str | None,
+        stt_params: SpeechToTextParams,
     ) -> PromptType:
         """Assemble the model prompt with hotwords / language extracted
         from the OpenAI `prompt` field.
@@ -181,7 +173,7 @@ class FunASRForVLLM(FunASRForConditionalGeneration):
         parse is silently dropped — the model then sees the bare
         ``语音转写：`` prompt, equivalent to upstream behaviour.
         """
-        rp = request_prompt or ""
+        rp = stt_params.request_prompt or ""
 
         # 1. Language: prefer the explicit `Language:` line in the request
         #    prompt (that's what AmphionASR's client actually writes); fall
@@ -194,7 +186,7 @@ class FunASRForVLLM(FunASRForConditionalGeneration):
         if m:
             lang_code = m.group(1)
         if not lang_code:
-            lang_code = language
+            lang_code = stt_params.language
         lang_zh = _LANG_MAP.get((lang_code or "").lower())
 
         # 2. Hotwords: only from the request prompt.
@@ -210,7 +202,7 @@ class FunASRForVLLM(FunASRForConditionalGeneration):
         prompt: PromptType = {
             "prompt": full_prompt,
             "multi_modal_data": {
-                "audio": (audio, stt_config.sample_rate),
+                "audio": (stt_params.audio, stt_params.stt_config.sample_rate),
             },
         }
         return cast(PromptType, prompt)

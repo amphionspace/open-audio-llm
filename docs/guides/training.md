@@ -12,6 +12,8 @@ SFT 的冻结范围通过 `task.arguments` 中的 `--freeze_vit`、`--freeze_ali
 
 GRPO 使用普通 Catalog 配方，不支持 SFT 的 samples/reps、动态 batch 或 SpecAugment；示例显式使用 vLLM server。先启动 [rollout 配置](../../examples/configs/rollout/vllm.yaml)，两者使用不同 GPU。验证全局 batch 必须能被 `--num_generations` 整除。
 
+独立 server 使用[统一的 vLLM 0.32 环境](../get-started/installation.md#vllm-serving-环境)和 `ms-swift==4.6.2`。`prepare_rollout` 将架构改为 `TransformersForCausalLM`，因此保留 `--model_type audio_llm` 以选择对应的 ms-swift 模板。默认仅监听 `127.0.0.1`。已用小型 Audio-LLM（单层 Qwen3、identity 音频塔）验证单卡启动、`/health` 和 `/get_engine_type/`，未验证真实音频请求或端到端 GRPO 训练。
+
 ```bash
 open-audio-llm rollout --config examples/configs/rollout/vllm.yaml
 open-audio-llm model --config examples/configs/model/merge-lora.yaml
@@ -78,10 +80,13 @@ Qwen3-ASR（`--model_type amphion_asr_1.7b`）用 `--reward_funcs qwen3_asr_accu
     - `task`、`target_empty`：任务和参考是否为空；
     - 在线混音时另有 `enrollment`（时长、污染用的片段）和 `mixture`。`mixture` 包括类型（`absent`/`present`/`nonspeech`/`scene-*`）、时长、前后留白、干扰片段及其是否取自相似说话人表（`lookalike`）、其他人说话总时长。
 - `objective.presence_contrast: true`：一组采样全部判错“该不该出字”时，组内最后一条换成参考答案。否则这组优势全为 0，得不到梯度。
+  - 如果每卡一次生成的样本数（`per_device_train_batch_size × steps_per_generation`）不能被 `num_generations` 整除，同一组会跨卡。各卡按 rank 顺序汇总输出文本、参考答案和结束 token，仅最后一条样本所在的卡执行替换。组内没有正常结束的样本时不替换。每卡持有完整组时不额外通信。
 - `rollout: {engine: vllm, gpu_memory_utilization: 0.25, max_model_len: 4096}`：rollout 改由训练进程内的 vLLM 解码。
   - 策略模型自己的音频塔按训练模板算出音频 embedding，vLLM（`Qwen3ASRTargetSOTForVLLM`）只解码文本；每次优化器步后同步文本权重。
-  - 训练环境须装 `vllm==0.18.0`，torch 和 Transformers 版本与训练环境一致。
+  - 普通 ASR 全参策略可使用 vLLM 0.32.0、Transformers 5.19 和 ms-swift 4.6.2。按[安装说明](../get-started/installation.md#qwen3-asr-普通语音训练)转换旧 checkpoint，将 `--model` 指向新目录，保留 `--model_type amphion_asr_1.7b` 和 `register_qwen3_asr.py`。使用原生音频塔，不开启旧版音频并行、批处理、Liger 或联合 MTP 扩展。
+  - TS-ASR、Target SOT 的 SEP 路径仍依赖 `qwen-asr==0.0.6` 和 Transformers 4.57.6，不能在该旧训练栈启用进程内 vLLM。独立 server 示例使用通用 Audio-LLM 后端，不等同于此处的策略音频塔路径。
   - `--use_vllm` 保持 `false`。
+  - 进程内 vLLM 使用 `--seed` 加全局 rank 作为随机种子。`--temperature` 取值为 `0.01` 到 `2.0`（含边界）；温度为零时无法成组随机采样，更小的正温度会被 vLLM 0.32 调高，与训练计算概率时的温度不一致。
   - 建议加 `--log_rollout_offpolicy_metrics true`，记录 rollout 与策略的偏离。
   - 默认的 transformers rollout 在 Qwen3-ASR 上以 `use_cache=False` 生成，因为模型配置里 `text_config.use_cache=false`。
   - 2026-11-02 的检查：
@@ -99,7 +104,7 @@ Qwen3-ASR（`--model_type amphion_asr_1.7b`）用 `--reward_funcs qwen3_asr_accu
 - 交付包带 `model/mtp/`，服务默认开投机解码（EAGLE 提议器，`num_speculative_tokens` 2）。部署 checkpoint 的评测用同一服务配置。
 - 校验是贪心的，分数不应改变。交付前要实测接受长度，明显低于来源模型时补训 MTP。
 
-`--joint_mtp_weight` 训出的 checkpoint 带 `mtp/`，它本身就是 vLLM 服务（0.32，0.18 同样可用）的草稿目录（`save_mtp` 写入一层 Qwen3 的配置，架构 `EagleQwen3ASRMTP`，类在 `src/open_audio_llm/tsasr/vllm_mtp.py`，插件注册）。旧 checkpoint 先用 `write_vllm_config` 补配置。服务加：
+`--joint_mtp_weight` 训出的 checkpoint 带 `mtp/`，它本身就是 vLLM 0.32 服务的草稿目录（`save_mtp` 写入一层 Qwen3 的配置，架构 `EagleQwen3ASRMTP`，类在 `src/open_audio_llm/tsasr/vllm_mtp.py`，插件注册）。旧 checkpoint 先用 `write_vllm_config` 补配置。服务加：
 
 ```
 --speculative-config '{"method": "eagle", "model": "<checkpoint>/mtp", "num_speculative_tokens": 2}'
@@ -127,6 +132,8 @@ Qwen3-ASR（`--model_type amphion_asr_1.7b`）用 `--reward_funcs qwen3_asr_accu
   - 10000 步草稿头：普通 ASR 单路均值 100→67 ms，TS 83→64 ms。
 
 新执行自动分配 `attempts/编号`。恢复失败执行必须显式指定已有记录，且任务声明支持恢复；完成记录不会默认重跑。训练的模型/优化器恢复路径写在 YAML 的 `--resume_from_checkpoint` 中，不接受环境或 CLI 覆盖。只保存模型时，须作为新训练初始化，不能宣称恢复优化器。
+
+GRPO 在数据、种子、并行度和批次配置不变时，默认接续原来的 prompt 采样顺序和组内位置。未保存的 rollout 会用恢复后的模型重新生成，不保证生成内容逐字相同。显式设置 `--ignore_data_skip true` 时不恢复采样位置。
 
 每次训练和评测同步启动 CPU W&B 记录器。只有远端 run URL 和启动指标核验通过后，才启动任务；退出后再次核验上传指标和远端结束状态。默认 entity 为 `1016097967-amphion`，project 为 `open-audio-llm`。
 

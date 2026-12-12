@@ -1,5 +1,9 @@
+import base64
 import json
+import os
 import random
+import subprocess
+import sys
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -938,6 +942,118 @@ def test_grpo_reuses_group_audio_and_keeps_reference_out_of_prompt(catalog_confi
     assert "hello" in group[0]["solution"]
 
 
+def test_grpo_catalog_audio_survives_swift_rollout_requests(catalog_config):
+    from swift.rl_core.data import GRPOSample
+
+    from open_audio_llm.integrations.ms_swift.train import CatalogTrainingMixin
+
+    pipeline = CatalogTrainingMixin()
+    pipeline.args = SimpleNamespace(_catalog_config=catalog_config, rlhf_type="grpo")
+    train, validation = pipeline._prepare_dataset()
+    for dataset in (train, validation):
+        raw = CatalogSwiftDataset(catalog_config, training=dataset.training, grpo=True)[0]["audios"][0]
+        expected = sf.read(BytesIO(raw), dtype="float32")[0] if isinstance(raw, bytes) else raw
+        sample = GRPOSample.from_row(dataset[0])
+        sample.request_id = "test"
+        request = sample.to_infer_request()
+        audio, rate = sf.read(BytesIO(base64.b64decode(request.audios[0])), dtype="float32")
+        assert rate == dataset.sampling_rate
+        np.testing.assert_array_equal(audio, expected)
+
+
+@pytest.mark.skipif(
+    not os.environ.get("OAL_TEST_QWEN3_ASR_HF_DIR"),
+    reason="requires a native Transformers Qwen3-ASR checkpoint and CUDA",
+)
+@pytest.mark.parametrize("world_size", [1, 2])
+def test_native_grpo_trains_two_steps_with_vllm(catalog_config, tmp_path, world_size):
+    import open_audio_llm.integrations.ms_swift as integration
+
+    if torch.cuda.device_count() < world_size:
+        pytest.skip(f"requires {world_size} visible GPUs")
+    plugins = Path(integration.__file__).parent
+    config = tmp_path / "grpo.json"
+    output = tmp_path / "training"
+    catalog_config.pop("validation")
+    catalog_config["augmentation"] = {}
+    catalog_config["objective"] = {"presence_contrast": True}
+    catalog_config["rollout"] = {"engine": "vllm", "gpu_memory_utilization": 0.15, "max_model_len": 1024}
+    config.write_text(json.dumps(catalog_config))
+    training = subprocess.run([
+        sys.executable, "-m", "torch.distributed.run", "--standalone", f"--nproc_per_node={world_size}",
+        "--module", "open_audio_llm.integrations.ms_swift.train", "grpo",
+        "--data_config", str(config), "--rlhf_type", "grpo", "--model", os.environ["OAL_TEST_QWEN3_ASR_HF_DIR"],
+        "--external_plugins", str(plugins / "register_qwen3_asr.py"), str(plugins / "rewards/plugin.py"),
+        "--model_type", "amphion_asr_1.7b", "--use_hf", "true", "--check_model", "false",
+        "--tuner_type", "full", "--torch_dtype", "bfloat16", "--attn_impl", "sdpa",
+        "--reward_funcs", "qwen3_asr_presence", "--beta", "0", "--use_vllm", "false",
+        "--per_device_train_batch_size", str(2 // world_size), "--gradient_accumulation_steps", "1",
+        "--num_generations", "2", "--max_completion_length", "16", "--max_steps", "2",
+        "--dataloader_num_workers", "0", "--save_strategy", "no", "--eval_strategy", "no",
+        "--logging_steps", "1", "--report_to", "none", "--add_version", "false", "--output_dir", str(output),
+    ], check=False, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=900)
+    assert training.returncode == 0, training.stdout[-6000:]
+    assert "vLLM rollout: first weight sync loaded" in training.stdout
+    assert "Invalid process group specified" not in training.stdout
+    logs = [json.loads(line) for line in (output / "logging.jsonl").read_text().splitlines()]
+    steps = [row for row in logs if "grad_norm" in row]
+    assert [row["global_step/max_steps"] for row in steps] == ["1/2", "2/2"]
+    assert all(row["presence_contrast/groups"] == 1 for row in steps)
+    assert all(np.isfinite(row["grad_norm"]) for row in steps)
+    assert any(row["grad_norm"] > 0 for row in steps)
+
+
+@pytest.mark.parametrize(
+    "world_size,shuffle,accumulation,global_step,consumed",
+    [(1, False, 1, 1, 1), (1, True, 2, 3, 6), (2, True, 5, 3, 11)],
+)
+def test_grpo_resume_keeps_prompt_order(world_size, shuffle, accumulation, global_step, consumed):
+    from accelerate import skip_first_batches
+    from accelerate.data_loader import prepare_data_loader
+    from swift.rlhf_trainers import GRPOTrainer
+    from torch.utils.data import DataLoader
+    from trl.trainer.utils import RepeatSampler
+
+    from open_audio_llm.integrations.ms_swift.train import GRPOTrainingCallback
+
+    def make_loader():
+        dataset = list(range(6 * world_size))
+        sampler = RepeatSampler(dataset, mini_repeat_count=2, batch_size=2 * world_size,
+                                repeat_count=2, shuffle=shuffle, seed=42)
+        return prepare_data_loader(DataLoader(dataset, sampler=sampler, batch_size=4),
+                                   num_processes=world_size, process_index=world_size - 1)
+
+    def make_trainer():
+        return SimpleNamespace(
+            model=SimpleNamespace(training=True), template=SimpleNamespace(sequence_parallel_size=1),
+            args=SimpleNamespace(steps_per_generation=2, report_to=[], gradient_accumulation_steps=accumulation,
+                                 ignore_data_skip=False),
+            num_iterations=1, _step=0, _buffered_inputs=None,
+            _generate_and_score_completions=lambda batch: batch.chunk(2),
+        )
+
+    def prompts(trainer, loader):
+        result = []
+        for batch in loader:
+            result.append(GRPOTrainer._prepare_inputs(trainer, batch).tolist())
+            trainer._step += 1
+        return result
+
+    uninterrupted = make_trainer()
+    loader = make_loader()
+    expected = prompts(uninterrupted, loader) + prompts(uninterrupted, loader)
+    resumed = make_trainer()
+    loader = make_loader()
+    GRPOTrainingCallback(resumed, None).on_train_begin(
+        resumed.args, SimpleNamespace(global_step=global_step), None, train_dataloader=loader,
+    )
+    assert resumed._step == consumed
+    actual = prompts(resumed, skip_first_batches(loader, consumed % len(loader)))
+    if consumed < len(loader):
+        actual += prompts(resumed, loader)
+    assert actual == expected[consumed:]
+
+
 def test_grpo_deepspeed_scheduler_keeps_parameter_groups_aligned():
     from open_audio_llm.integrations.ms_swift.train import CatalogTrainingMixin
 
@@ -1434,6 +1550,30 @@ def test_eval_dataloader_keeps_workers_without_forking_cuda_process(catalog_conf
     assert loader.num_workers == 2
     assert loader.persistent_workers
     assert loader.multiprocessing_context.get_start_method() == "forkserver"
+
+
+def test_catalog_eval_loader_cache_tracks_dataset_identity():
+    from open_audio_llm.integrations.ms_swift.catalog_loader import get_catalog_eval_dataloader
+
+    trainer = SimpleNamespace(
+        args=SimpleNamespace(
+            dataloader_num_workers=0, dataloader_pin_memory=False,
+            dataloader_prefetch_factor=None, dataloader_drop_last=False, eval_batch_size=1,
+        ),
+        eval_dataset=["default"],
+        data_collator=list,
+        accelerator=SimpleNamespace(prepare=lambda loader: loader),
+        _get_eval_sampler=lambda dataset: None,
+    )
+    default = get_catalog_eval_dataloader(trainer)
+    assert default is get_catalog_eval_dataloader(trainer, trainer.eval_dataset)
+    assert list(get_catalog_eval_dataloader(trainer, ["other"])) == [["other"]]
+    assert list(get_catalog_eval_dataloader(trainer)) == [["default"]]
+    trainer.eval_dataset = {"eval": ["named"]}
+    named = get_catalog_eval_dataloader(trainer, "eval")
+    assert named is get_catalog_eval_dataloader(trainer, "eval")
+    trainer.eval_dataset["eval"] = ["replaced"]
+    assert list(get_catalog_eval_dataloader(trainer, "eval")) == [["replaced"]]
 
 
 def test_catalog_loader_does_not_advance_model_rng(catalog_config):

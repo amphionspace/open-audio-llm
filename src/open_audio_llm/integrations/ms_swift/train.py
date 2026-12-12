@@ -9,6 +9,7 @@ import time
 import logging
 import torch
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 
 from swift.arguments import RLHFArguments, SftArguments
@@ -124,12 +125,33 @@ class CatalogRLHFArguments(CatalogArgumentsMixin, RLHFArguments):
     joint_mtp_lr: float | None = None
 
 
-class DatasetEpochCallback(TrainerCallback):
-    def __init__(self, dataset):
+class GRPOTrainingCallback(TrainerCallback):
+    def __init__(self, trainer, dataset):
+        self.trainer = trainer
         self.dataset = dataset
 
+    def on_train_begin(self, args, state, control, train_dataloader, **kwargs):
+        if not state.global_step or args.ignore_data_skip:
+            return
+
+        from trl.trainer.utils import RepeatSampler
+
+        batches = len(train_dataloader)
+        accumulation = args.gradient_accumulation_steps
+        updates_per_epoch = (batches + accumulation - 1) // accumulation
+        epochs, updates = divmod(state.global_step, updates_per_epoch)
+        self.trainer._step = epochs * batches + updates * accumulation
+        self.trainer._buffered_inputs = None
+
+        batch_sampler = train_dataloader.batch_sampler
+        sampler = getattr(batch_sampler, "batch_sampler", batch_sampler).sampler
+        if isinstance(sampler, RepeatSampler) and sampler.shuffle:
+            for _ in range(epochs):
+                torch.randperm(sampler.num_samples, generator=sampler.generator)
+
     def on_epoch_begin(self, args, state, control, **kwargs):
-        self.dataset.set_epoch(int(state.epoch or 0))
+        if self.dataset is not None:
+            self.dataset.set_epoch(int(state.epoch or 0))
 
 
 class ReadableCheckpointCallback(TrainerCallback):
@@ -164,10 +186,6 @@ class CatalogTrainingMixin:
             message_format=message_format,
             collect_metrics=getattr(self.args, "performance_logging", False),
         )
-        if grpo and config.get("grpo") is not None:
-            from .grpo_prompts import GRPOPromptPlan
-
-            train = GRPOPromptPlan(train, **config["grpo"])
         validation = None
         if config.get("validation"):
             raw_eval = grpo or getattr(self.args, "predict_with_generate", False)
@@ -178,6 +196,15 @@ class CatalogTrainingMixin:
                 grpo=grpo,
                 message_format=message_format,
             )
+        if grpo:
+            from .grpo_prompts import GRPOPromptPlan, prepare_grpo_prompt
+
+            if config.get("grpo") is not None:
+                train = GRPOPromptPlan(train, **config["grpo"])
+            else:
+                train.encode = partial(prepare_grpo_prompt, sampling_rate=train.sampling_rate)
+            if validation is not None:
+                validation.encode = partial(prepare_grpo_prompt, sampling_rate=validation.sampling_rate)
         logging.getLogger(__name__).warning(
             "Catalog metadata ready: train=%d validation=%d load_seconds=%.3f",
             len(train), len(validation) if validation is not None else 0,
@@ -257,6 +284,7 @@ class CatalogTrainingMixin:
             raise ValueError("joint_mtp_weight in SFT needs supervised_head_loss, without a draft head, a data "
                              "objective, packed_text, Liger or a retention teacher")
         original_create_optimizer = None
+        rollout_engine = None
         if getattr(self.args, "rlhf_type", None) == "grpo":
             config = self.args._catalog_config
             # A grpo prompt plan draws replay-weighted prompts once; GRPO's sampler then repeats them.
@@ -270,8 +298,8 @@ class CatalogTrainingMixin:
                     "Catalog mux/duration batching is SFT-only; GRPO uses its generation-group sampler"
                     " (replay-weighted prompts need a grpo section)"
                 )
-            if config.get("grpo") is None:
-                trainer.add_callback(DatasetEpochCallback(trainer.train_dataset))
+            dataset = trainer.train_dataset if config.get("grpo") is None else None
+            trainer.add_callback(GRPOTrainingCallback(trainer, dataset))
             if config.get("objective", {}).get("presence_contrast"):
                 from .grpo_contrast import install_presence_contrast
 
@@ -284,7 +312,7 @@ class CatalogTrainingMixin:
             if config.get("rollout"):
                 from .grpo_vllm_rollout import install_vllm_rollout
 
-                install_vllm_rollout(trainer, config["rollout"])
+                rollout_engine = install_vllm_rollout(trainer, config["rollout"])
             else:
                 # Sampled completions must not contain audio placeholder tokens: one <|audio_pad|> in a completion
                 # makes the scoring forward scatter more audio positions than there are features (masked_scatter
@@ -427,7 +455,7 @@ class CatalogTrainingMixin:
                                     float(paired.get("gap", 20.0)))
             logging.getLogger(__name__).warning("Paired look-alike loss: %s", paired)
         try:
-            return super().train(trainer)
+            result = super().train(trainer)
         finally:
             if original_create_optimizer is not None:
                 trainer.create_optimizer = original_create_optimizer
@@ -440,6 +468,9 @@ class CatalogTrainingMixin:
             performance = getattr(trainer, "catalog_performance", None)
             if performance is not None:
                 performance.close()
+        if rollout_engine is not None:
+            rollout_engine.shutdown()
+        return result
 
 
 class CatalogSft(CatalogTrainingMixin, SwiftSft):

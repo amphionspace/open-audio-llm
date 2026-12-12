@@ -15,6 +15,7 @@ from open_audio_llm.audio.target_sot import (
     extract_segments,
 )
 from open_audio_llm.data.target_sot import target_prompt
+from open_audio_llm.integrations.vllm import require_vllm_version
 
 
 def read_waveform(path, sampling_rate=16000):
@@ -39,29 +40,23 @@ class TargetSOTVLLM:
         import os
         from importlib.metadata import version
 
-        from qwen_asr.core.transformers_backend.configuration_qwen3_asr import (
-            Qwen3ASRConfig,
+        require_vllm_version(version("vllm"))
+        from transformers import Qwen3ASRProcessor
+        from transformers.models.qwen3_omni_moe.modeling_qwen3_omni_moe import (
+            Qwen3OmniMoeAudioEncoder,
         )
-        from qwen_asr.core.transformers_backend.modeling_qwen3_asr import (
-            Qwen3ASRAudioEncoder,
-        )
-        from transformers import AutoProcessor
-
-        if version("qwen-asr") != "0.0.6":
-            raise ValueError("Target SOT frontend requires qwen-asr==0.0.6")
-        if version("vllm") not in {"0.17.0", "0.18.0"}:
-            raise ValueError("Target SOT adapter targets vllm 0.17.0/0.18.0")
+        from vllm.transformers_utils.configs.qwen3_asr import Qwen3ASRConfig
         model_dir = str(Path(model_dir).resolve())
         config = Qwen3ASRConfig.from_pretrained(model_dir)
         if not getattr(config, "target_sot_audio", False):
             raise ValueError("Checkpoint was not trained with target_sot_audio")
         audio_config = config.thinker_config.audio_config
         audio_config._attn_implementation = "sdpa"
-        self.tower = Qwen3ASRAudioEncoder(audio_config)
+        self.tower = Qwen3OmniMoeAudioEncoder(audio_config)
         attach_separator(self.tower)
         self.tower.load_state_dict(dict(checkpoint_tensors(model_dir, "thinker.audio_tower.")), strict=True)
         self.tower.to(frontend_device).eval().requires_grad_(False)
-        self.processor = AutoProcessor.from_pretrained(model_dir)
+        self.processor = Qwen3ASRProcessor.from_pretrained(model_dir)
         os.environ["OPEN_AUDIO_LLM_TARGET_SOT_VLLM"] = "1"
         from open_audio_llm.integrations.vllm.plugin import register
 
@@ -98,7 +93,7 @@ class TargetSOTVLLM:
         if prompt_tokens + max_tokens > self.max_model_len:
             raise ValueError("Mixture, enrollments and output exceed max_model_len; no audio was truncated")
         result = self.engine.generate(
-            [{"prompt": text, "multi_modal_data": {"audio": {"audio_embeds": embeddings}}}],
+            [{"prompt": text, "multi_modal_data": {"audio": {"audio_embeds": embeddings.unsqueeze(0)}}}],
             SamplingParams(temperature=0, max_tokens=max_tokens), use_tqdm=False,
         )[0].outputs[0]
         return {"prediction": result.text, "finish_reason": result.finish_reason,
