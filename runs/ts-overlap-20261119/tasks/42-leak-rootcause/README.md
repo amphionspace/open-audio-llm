@@ -129,3 +129,4 @@
 - 插值两头都要到了：合成 TS 比 E31 还好，交接串人回到 E0 水平，first-other 字错回到 E0 附近（误报仍比 E0 高约 1 个点）。
 - 配对 bootstrap（[paired_cer.py](/workspace/data/ts-overlap-20261119/task42-rootcause/interp/paired_cer.py)，zh v20 119,136 条，95% 区间）：a=0.7 比 E31+L0 字错 −0.52 [−0.59, −0.44]、误报 −141 [−189, −94]；a=0.5 字错 −0.60 [−0.70, −0.51]、误报 +146 [+81, +209]。
 - 下一步：两个插值模型跑完整守门 v3（ACP 8 卡各一，a=0.7 `pt-3ucwsla7`、a=0.5 `pt-m88ivyzz`，结果 `task42-rootcause/gate-t42interp-<a>-dv3/`），看普通识别、热词、阿语 / 葡语、鼎桥机主有没有代价，再定 a 和后面阶段 2 怎么接。
+- 同时跑 a=0.7 音频塔配 L12.05 的守门 v3（`pt-75s21tuq`，模型 `task42-rootcause/models/interp-a07-l1205`，音频塔与 interp-a07 逐位相同）：看不重训阶段 2、直接换音频塔能不能保住 12.05 的 LLM 收益（机主串人预计仍在，那一半归 LLM）。
