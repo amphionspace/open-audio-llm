@@ -191,8 +191,12 @@ def test_streaming_preserves_requested_token_ids_once(threshold, tokens):
     assert choices[-1]["stop_reason"] == 7
 
 
-def test_prefix_continuation_scores_the_forced_prefix(threshold):
-    request = {"model": "asr", "messages": AUDIO + [{"role": "assistant", "content": "language Chinese<asr_text>那可以"}],
+@pytest.mark.parametrize("content", [
+    "language Chinese<asr_text>那可以",
+    [{"type": "text", "text": "language Chinese<asr_text>那可以"}],
+])
+def test_prefix_continuation_scores_the_forced_prefix(threshold, content):
+    request = {"model": "asr", "messages": AUDIO + [{"role": "assistant", "content": content}],
                "continue_final_message": True, "add_generation_prompt": False}
     prompt = [None, {"9": {"logprob": -0.5, "rank": 1, "decoded_token": "<|im_start|>"}},
               {"151704": {"logprob": -0.1, "rank": 1, "decoded_token": "<asr_text>"}},
@@ -206,6 +210,29 @@ def test_prefix_continuation_scores_the_forced_prefix(threshold):
     assert report["prefix"] and report["head_tokens"] == 5 and report["score"] == pytest.approx(-1.14)
     assert response["choices"][0]["message"]["content"] == "" and report["rejected"]
     assert "prompt_logprobs" not in response
+
+
+def test_unmarked_prompt_never_scores_system_tokens(threshold):
+    request = {"messages": AUDIO + [{"role": "assistant", "content": "language Chinese<asr_text>测试"}],
+               "continue_final_message": True, "add_generation_prompt": False}
+    prompt = [None, {"9": {"logprob": -6.0, "decoded_token": "<|im_start|>"}}]
+    fake = FakeVLLM(completion(["中"], [-0.1], prompt_logprobs=prompt))
+    _, _, body = run(gate.ConfidenceGate(fake), request)
+    report = json.loads(body)["amphion_confidence"]
+    assert report["head_tokens"] == 1 and report["score"] == -0.1
+    assert not report["rejected"]
+
+
+def test_echoed_header_is_not_transcribed_speech(threshold):
+    header = "language Chinese<asr_text>"
+    request = {"messages": AUDIO + [{"role": "assistant", "content": header}],
+               "continue_final_message": True, "add_generation_prompt": False, "echo": True}
+    response = completion(["。"], [-2.0])
+    response["choices"][0]["message"]["content"] = header + "。"
+    _, _, body = run(gate.ConfidenceGate(FakeVLLM(response)), request)
+    result = json.loads(body)
+    assert result["amphion_confidence"]["score"] is None
+    assert result["choices"][0]["message"]["content"] == header + "。"
 
 
 @pytest.mark.parametrize("token_logprob, rejected", [(-1.3, True), (-0.1, False)])
