@@ -32,14 +32,15 @@ from open_audio_llm.configuration_audio_llm import (
     ConnectorConfig,
 )
 from .auto_map import patch_config_auto_map
+from .constants import CHAT_CONTENT_MACRO
 
 logger = logging.getLogger(__name__)
 
-CHAT_TEMPLATE_JINJA = """\
+CHAT_TEMPLATE_JINJA = CHAT_CONTENT_MACRO + """\
 {%- for message in messages %}
-    {%- set content = message.content if message.content is string else '' %}
+    {%- set content = render_content(message.content, message.role == 'user') %}
     {%- if message.role == "user" %}
-        {{- '<|im_start|>user\n' + content.replace('<audio>', '<start_speech><speech><end_speech>') + '<|im_end|>\n' }}
+        {{- '<|im_start|>user\n' + content + '<|im_end|>\n' }}
     {%- elif message.role == "assistant" %}
         {{- '<|im_start|>assistant\n' + content + '<|im_end|>\n' }}
     {%- elif message.role == "system" %}
