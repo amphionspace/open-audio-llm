@@ -65,7 +65,7 @@ def test_amphion_labeled_forward_preserves_tuple_output(model):
         encoder_type="qwen3omni",
         audio_encoder_config={
             "d_model": 32, "encoder_layers": 1, "encoder_attention_heads": 4,
-            "encoder_ffn_dim": 64, "downsample_hidden_size": 8, "output_dim": 16, "n_window": 50,
+            "encoder_ffn_dim": 64, "downsample_hidden_size": 8, "output_dim": 16,
         },
         text_config=model.config.text_config,
         projector_config={"encoder_dim": 32, "llm_dim": 8},
@@ -75,10 +75,11 @@ def test_amphion_labeled_forward_preserves_tuple_output(model):
     exported = amphion.AmphionASRForConditionalGeneration(config).eval()
     ids = torch.tensor([[6, 9, 7, 1]])
     batch = {
-        "input_ids": ids, "input_features": torch.randn(1, 20, 128),
-        "feature_lens": torch.tensor([20]), "labels": ids, "use_cache": False,
+        "input_ids": ids, "input_features": torch.randn(1, 101, 128),
+        "feature_lens": torch.tensor([101]), "labels": ids, "use_cache": False,
     }
     structured = exported(**batch, return_dict=True)
+    assert structured.logits.shape[1] == ids.shape[1] - 1 + 14
     result = exported(**batch, return_dict=False)
     assert isinstance(result, tuple)
     torch.testing.assert_close(result, (structured.loss, structured.logits))
