@@ -581,8 +581,7 @@ def main():
     # at inference time; the feature_extractor_type field in config.json
     # tells the processor which backend to use.
     if args.encoder_type != "zipformer":
-        mel_bins = 128
-        fe = WhisperFeatureExtractor(feature_size=mel_bins, sampling_rate=16000)
+        fe = WhisperFeatureExtractor(feature_size=audio_enc_config.num_mel_bins, sampling_rate=16000)
         fe.save_pretrained(output_dir)
     else:
         logger.info(
