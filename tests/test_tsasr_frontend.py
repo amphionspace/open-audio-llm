@@ -61,6 +61,42 @@ def test_batch_companions_do_not_change_each_clips_features(ts_extractor):
         assert not torch.any(batch["attention_mask"][i, frames:])
 
 
+def test_dense_batch_preserves_clip_boundaries(ts_extractor):
+    wavs = np.random.default_rng(21).normal(0, 0.1, (2, 51200)).astype(np.float32)
+    expected = extract(ts_extractor, list(wavs))
+    for batch in (wavs, torch.from_numpy(wavs)):
+        actual = extract(ts_extractor, batch)
+        assert actual["attention_mask"].sum(-1).tolist() == [320, 320]
+        torch.testing.assert_close(actual["input_features"], expected["input_features"], rtol=0, atol=0)
+
+
+def test_waveform_lists_keep_scalar_samples_and_sample_rate_pairs():
+    from open_audio_llm.tsasr.sep_token import _iter_raw_wavs
+
+    samples = [0.25, -0.25]
+    for audio in (samples, [samples], [(np.asarray(samples), 16000)]):
+        waveform, = _iter_raw_wavs(audio)
+        np.testing.assert_array_equal(waveform, samples)
+
+
+def test_extraction_can_omit_masks_and_return_numpy(ts_extractor):
+    from open_audio_llm.tsasr.sep_token import REQUEST_ENROLL_SEC
+
+    wav = np.random.default_rng(23).normal(0, 0.1, 51200).astype(np.float32)
+    expected = extract(ts_extractor, [wav])
+    token = REQUEST_ENROLL_SEC.set(3.0)
+    try:
+        native = ts_extractor(wav, sampling_rate=16000, padding=True)
+        arrays = ts_extractor(wav, False, None, "np", False, True, sampling_rate=16000)
+    finally:
+        REQUEST_ENROLL_SEC.reset(token)
+    for result in (native, arrays):
+        assert "attention_mask" not in result
+        assert isinstance(result["enroll_feature_lengths"], np.ndarray)
+        assert result["enroll_feature_lengths"].tolist() == [300]
+        np.testing.assert_array_equal(result["input_features"], expected["input_features"].numpy())
+
+
 def test_plain_asr_feature_extraction_is_unchanged(monkeypatch):
     wav = np.random.default_rng(11).normal(0, 0.1, 16001).astype(np.float32)
     extractor = WhisperFeatureExtractor(feature_size=128)
