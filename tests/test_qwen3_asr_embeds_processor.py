@@ -196,6 +196,7 @@ def test_amphion_ragged_embeddings_validate_width_and_keep_projected_lengths():
 
     from open_audio_llm.integrations.vllm.plugin.legacy_amphion_asr.amphion_asr import (
         AmphionASRDummyInputsBuilder,
+        AmphionASRForVLLM,
         AmphionASRMultiModalProcessor,
         AmphionASRProcessingInfo,
     )
@@ -214,6 +215,9 @@ def test_amphion_ragged_embeddings_validate_width_and_keep_projected_lengths():
     inputs = MultiModalKwargsItems.from_hf_inputs(batch, processor._get_mm_fields_config(batch, {}))
     (update,) = processor._get_prompt_updates(items, {}, inputs)
     assert [update.replacement(index) for index in range(2)] == [[23] * 5, [23] * 3]
+    adapter = object.__new__(AmphionASRForVLLM)
+    torch.testing.assert_close(adapter.embed_multimodal(**inputs.get_data()), clips)
+    torch.testing.assert_close(adapter.embed_multimodal(audio_embeds=clips[0]), clips[0].unsqueeze(0))
     with pytest.raises(ValueError, match="hidden dimension"):
         parser.parse_mm_data({"audio": [clips[0], torch.randn(3, 7)]})
 

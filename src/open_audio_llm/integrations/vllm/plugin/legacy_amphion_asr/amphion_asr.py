@@ -123,7 +123,7 @@ class AmphionASRAudioEmbeddingInputs(TensorSchema):
     type: Literal["audio_embeds"]
     data: Annotated[
         torch.Tensor | list[torch.Tensor],
-        TensorShape("b", "t", "h"),
+        TensorShape("b", "t", "h", dynamic_dims={"t"}),
     ]
 
 
@@ -514,6 +514,8 @@ class AmphionASRForVLLM(nn.Module, SupportsMultiModal, SupportsPP):
             )
 
         if audio_embeds is not None:
+            if isinstance(audio_embeds, torch.Tensor) and audio_embeds.ndim == 2:
+                audio_embeds = audio_embeds.unsqueeze(0)
             return AmphionASRAudioEmbeddingInputs(
                 type="audio_embeds",
                 data=audio_embeds,
