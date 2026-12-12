@@ -1,3 +1,4 @@
+import importlib.util
 import json
 import sys
 
@@ -7,6 +8,7 @@ from safetensors.torch import load_file
 from tokenizers import Tokenizer
 from tokenizers.models import WordLevel
 from transformers import (
+    AutoModelForCausalLM,
     AutoTokenizer,
     PreTrainedTokenizerFast,
     Qwen3Config,
@@ -70,14 +72,9 @@ def test_conversion_preserves_text_rows_and_embeds_added_audio_tokens(
         torch.testing.assert_close(restored.weight[:vocab_size], original.weight)
 
 
-@pytest.mark.parametrize("vocab_size, tied", [(8, False), (8, True), (16, False)])
-def test_amphion_export_preserves_base_vocabulary(tmp_path, monkeypatch, vocab_size, tied):
+def _export_amphion(tmp_path, monkeypatch):
     source = tmp_path / "base"
     output = tmp_path / "amphion"
-    base, token_count = _save_text_model(source, vocab_size, tied)
-    torch.save({"prompt_embedding.weight": torch.randn(4, 16)}, tmp_path / "checkpoint.pt")
-    torch.save({}, tmp_path / "encoder.pt")
-    (tmp_path / "encoder.json").write_text(json.dumps({"d_model": 32}))
     monkeypatch.setattr(sys, "argv", [
         "convert_amphion_to_hf", "--llm-path", str(source), "--output-dir", str(output),
         "--amphion-ckpt", str(tmp_path / "checkpoint.pt"), "--encoder-type", "qwen3asr",
@@ -85,6 +82,16 @@ def test_amphion_export_preserves_base_vocabulary(tmp_path, monkeypatch, vocab_s
         "--encoder-config", str(tmp_path / "encoder.json"),
     ])
     convert_amphion_to_hf.main()
+    return output
+
+
+@pytest.mark.parametrize("vocab_size, tied", [(8, False), (8, True), (16, False)])
+def test_amphion_export_preserves_base_vocabulary(tmp_path, monkeypatch, vocab_size, tied):
+    base, token_count = _save_text_model(tmp_path / "base", vocab_size, tied)
+    torch.save({"prompt_embedding.weight": torch.randn(4, 16)}, tmp_path / "checkpoint.pt")
+    torch.save({}, tmp_path / "encoder.pt")
+    (tmp_path / "encoder.json").write_text(json.dumps({"d_model": 32}))
+    output = _export_amphion(tmp_path, monkeypatch)
     config = json.loads((output / "config.json").read_text())
     weights = load_file(output / "model.safetensors")
     size = max(vocab_size, token_count + len(SPECIAL_TOKENS))
@@ -99,3 +106,39 @@ def test_amphion_export_preserves_base_vocabulary(tmp_path, monkeypatch, vocab_s
         outputs = weights["language_model.lm_head.weight"]
         assert outputs.shape == inputs.shape
         torch.testing.assert_close(outputs[:vocab_size], base.get_output_embeddings().weight)
+
+
+@pytest.mark.parametrize("tied", [False, True])
+def test_amphion_export_loads_with_auto_model(tmp_path, monkeypatch, tied):
+    if not importlib.util.find_spec("transformers.models.qwen3_asr"):
+        pytest.importorskip("qwen_asr")
+    from open_audio_llm.audio.qwen3_asr import Qwen3ASRAudioTower
+    from open_audio_llm.configuration_audio_llm import ConnectorConfig
+    from open_audio_llm.connectors.mlp_downsample import MLPDownsampleConnector
+
+    _save_text_model(tmp_path / "base", 16, tied)
+    config = {
+        "d_model": 32, "encoder_layers": 1, "encoder_attention_heads": 4,
+        "encoder_ffn_dim": 64, "downsample_hidden_size": 8, "output_dim": 16,
+    }
+    tower = Qwen3ASRAudioTower(config).eval()
+    projector = MLPDownsampleConnector(ConnectorConfig(input_dim=32, output_dim=16, downsample_rate=1))
+    state = {f"encoder_projector.{key}": value for key, value in projector.state_dict().items()}
+    state["prompt_embedding.weight"] = torch.randn(4, 16)
+    torch.save(state, tmp_path / "checkpoint.pt")
+    torch.save(tower.encoder.state_dict(), tmp_path / "encoder.pt")
+    (tmp_path / "encoder.json").write_text(json.dumps(config))
+    output = _export_amphion(tmp_path, monkeypatch)
+    model, info = AutoModelForCausalLM.from_pretrained(
+        output, trust_remote_code=True, local_files_only=True, output_loading_info=True,
+    )
+    assert not any(info.values()), info
+    inputs = model.get_input_embeddings().weight
+    outputs = model.get_output_embeddings().weight
+    assert (inputs.data_ptr() == outputs.data_ptr()) == tied
+    features = torch.randn(2, 101, 128)
+    lengths = torch.tensor([101, 25])
+    with torch.inference_mode():
+        expected = tower(features, lengths)
+        actual = model._encode(features, lengths)
+    torch.testing.assert_close(actual, expected)
