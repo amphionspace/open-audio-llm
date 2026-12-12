@@ -29,6 +29,19 @@ def _module(seed=0):
     return module
 
 
+def test_draft_loader_checks_each_shard_but_shares_target_embeddings():
+    from open_audio_llm.tsasr.vllm_mtp import _check_draft_weights
+
+    checkpoint = set(_module().state_dict())
+    parameters = {"embed_tokens.weight", "norm.weight", "layers.0.self_attn.qkv_proj.weight",
+                  "layers.0.mlp.gate_up_proj.weight"}
+    _check_draft_weights(parameters, checkpoint)
+    _check_draft_weights(parameters, parameters - {"embed_tokens.weight"})
+    for missing in ("norm.weight", "layers.0.self_attn.v_proj.weight", "layers.0.mlp.up_proj.weight"):
+        with pytest.raises(ValueError, match=missing):
+            _check_draft_weights(parameters, checkpoint - {missing})
+
+
 def _qwen3_config():
     from transformers import Qwen3Config
 

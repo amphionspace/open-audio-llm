@@ -31,6 +31,22 @@ from pathlib import Path
 # renames it ("X" -> "EagleX", unless it already starts with "Eagle"), so config.json names the
 # registered class itself.
 ARCHITECTURE = "EagleQwen3ASRMTP"
+_STACKED_PROJECTIONS = (
+    (".qkv_proj", ".q_proj", "q"), (".qkv_proj", ".k_proj", "k"), (".qkv_proj", ".v_proj", "v"),
+    (".gate_up_proj", ".gate_proj", 0), (".gate_up_proj", ".up_proj", 1),
+)
+
+
+def _check_draft_weights(parameters: Iterable[str], checkpoint: set[str]) -> None:
+    """Require every projection shard except the embedding shared with the target."""
+    missing = set()
+    for name in parameters:
+        if name == "embed_tokens.weight" or name in checkpoint:
+            continue
+        shards = {name.replace(fused, part) for fused, part, _ in _STACKED_PROJECTIONS if fused in name}
+        missing.update((shards or {name}) - checkpoint)
+    if missing:
+        raise ValueError(f"Missing MTP draft weights: {', '.join(sorted(missing))}")
 
 
 def vllm_config_fields(mtp_config: dict, *, max_position_embeddings: int) -> dict:
@@ -113,13 +129,10 @@ def _model_classes():
             return x, x
 
         def load_weights(self, weights: Iterable[tuple[str, torch.Tensor]]) -> set[str]:
-            stacked = [(".qkv_proj", ".q_proj", "q"), (".qkv_proj", ".k_proj", "k"),
-                       (".qkv_proj", ".v_proj", "v"), (".gate_up_proj", ".gate_proj", 0),
-                       (".gate_up_proj", ".up_proj", 1)]
             params = dict(self.named_parameters())
             loaded = set()
             for name, weight in weights:
-                for param_name, shard_name, shard_id in stacked:
+                for param_name, shard_name, shard_id in _STACKED_PROJECTIONS:
                     if shard_name in name:
                         name = name.replace(shard_name, param_name)
                         params[name].weight_loader(params[name], weight, shard_id)
@@ -153,13 +166,17 @@ def _model_classes():
             return self.model(input_ids, positions, hidden_states)
 
         def load_weights(self, weights: Iterable[tuple[str, torch.Tensor]]):
+            checkpoint = set()
+
             def prefixed(item):
                 name, weight = item
+                checkpoint.add(name)
                 name = name if name.startswith("lm_head") else "model." + name
                 process_eagle_weight(self, name)
                 return name, weight
 
             AutoWeightsLoader(self).load_weights(map(prefixed, weights))
+            _check_draft_weights((name for name, _ in self.model.named_parameters()), checkpoint)
 
     return EagleQwen3ASRMTP
 
