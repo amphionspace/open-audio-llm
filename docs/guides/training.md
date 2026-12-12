@@ -16,7 +16,9 @@ GRPO 使用普通 Catalog 配方，不支持 SFT 的 samples/reps、动态 batch
 
 两端使用同一份模型、`--model_type audio_llm` 和 `--truncation_strategy delete`。调大上下文时，同时修改两端的 `--max_length` 和服务端的 `--vllm_max_model_len`，为展开后的音频和生成内容预留空间。
 
-已用小型 Audio-LLM（单层 Qwen3、identity 音频塔）和合成 WAV 验证单段、双段 `/infer/` 请求，以及一张卡训练、另一张卡运行独立 server 的一步 LoRA GRPO 训练。该验证未覆盖多卡训练或其他音频塔。
+通用 Audio-LLM 的 `qwen3asr` 音频塔在上述环境中使用 Transformers 原生编码器，无需安装 `qwen-asr`。添加独立连接层时，Qwen3-ASR 和 Qwen3-Omni 音频塔都输出原始 `d_model` 维特征，连接层的 `input_dim` 应与它一致。
+
+已将单层 Qwen3 解码器分别接到 `identity` 和 Qwen3-ASR-0.6B 音频塔，用合成 WAV 验证单段、双段 `/infer/` 请求，以及一张卡训练、另一张卡运行独立 server 的一步 LoRA GRPO 训练。该验证未覆盖多卡训练或 Omni 独立服务。
 
 ```bash
 open-audio-llm rollout --config examples/configs/rollout/vllm.yaml
