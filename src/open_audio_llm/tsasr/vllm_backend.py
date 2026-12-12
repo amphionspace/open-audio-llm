@@ -41,6 +41,7 @@ from vllm.multimodal.inputs import MultiModalFieldConfig, MultiModalKwargsItems
 from vllm.multimodal.parse import AudioProcessorItems, MultiModalDataItems
 from vllm.multimodal.processing import PromptReplacement, PromptUpdate
 
+from open_audio_llm.integrations.vllm.processor import prepare_qwen3_waveforms
 from open_audio_llm.tsasr.concat_audio import configured_enroll_sec, enroll_n_samples
 from open_audio_llm.tsasr.sep_token import (
     REQUEST_ENROLL_SEC,
@@ -181,6 +182,7 @@ class Qwen3ASRMultiModalProcessor(NativeQwen3ASRMultiModalProcessor):
         if not tsasr_sep_enabled():
             if requested_seconds is not None:
                 raise ValueError("enroll_seconds needs the TS-ASR service (AMPHION_TSASR_INSERT_SEP=1)")
+            hf_data, hf_kwargs = prepare_qwen3_waveforms(self.info, hf_data, hf_kwargs)
             return super()._call_hf_processor(hf_data, hf_kwargs)
         audios = hf_data.get("audio") or []
         if len(audios) > 1:
