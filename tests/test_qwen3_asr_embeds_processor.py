@@ -191,6 +191,51 @@ def test_amphion_rejects_audio_without_projected_tokens(data):
         update.replacement(1)
 
 
+def test_amphion_ragged_embeddings_validate_width_and_keep_projected_lengths():
+    from vllm.multimodal.inputs import MultiModalKwargsItems
+
+    from open_audio_llm.integrations.vllm.plugin.legacy_amphion_asr.amphion_asr import (
+        AmphionASRDummyInputsBuilder,
+        AmphionASRForVLLM,
+        AmphionASRMultiModalProcessor,
+        AmphionASRProcessingInfo,
+    )
+
+    config = SimpleNamespace(default_speech_token_id=23, projector_config={"downsample_rate": 2})
+    model = SimpleNamespace(
+        hf_config=config, get_inputs_embeds_size=lambda: 8,
+        get_multimodal_config=lambda: SimpleNamespace(enable_mm_embeds=True),
+    )
+    info = AmphionASRProcessingInfo(SimpleNamespace(model_config=model, tokenizer=object()))
+    parser = info.get_data_parser()
+    processor = AmphionASRMultiModalProcessor(info, AmphionASRDummyInputsBuilder(info))
+    clips = [torch.randn(5, 8), torch.randn(3, 8)]
+    items = parser.parse_mm_data({"audio": clips})
+    batch = processor._apply_hf_processor_main(items, {})
+    inputs = MultiModalKwargsItems.from_hf_inputs(batch, processor._get_mm_fields_config(batch, {}))
+    (update,) = processor._get_prompt_updates(items, {}, inputs)
+    assert [update.replacement(index) for index in range(2)] == [[23] * 5, [23] * 3]
+    adapter = object.__new__(AmphionASRForVLLM)
+    torch.testing.assert_close(adapter.embed_multimodal(**inputs.get_data()), clips)
+    torch.testing.assert_close(adapter.embed_multimodal(audio_embeds=clips[0]), clips[0].unsqueeze(0))
+    with pytest.raises(ValueError, match="hidden dimension"):
+        parser.parse_mm_data({"audio": [clips[0], torch.randn(3, 7)]})
+
+
+@pytest.mark.parametrize("data", [{}, {"audio_lens": torch.tensor([])}, {"audio_embeds": []}])
+def test_amphion_missing_audio_lengths_do_not_generate_placeholders(data):
+    from open_audio_llm.integrations.vllm.plugin.legacy_amphion_asr.amphion_asr import (
+        AmphionASRMultiModalProcessor,
+    )
+
+    processor = object.__new__(AmphionASRMultiModalProcessor)
+    config = SimpleNamespace(default_speech_token_id=23, projector_config={})
+    processor.info = SimpleNamespace(ctx=SimpleNamespace(model_config=SimpleNamespace(hf_config=config)))
+    (update,) = processor._get_prompt_updates({}, {}, SimpleNamespace(get_data=lambda: data))
+    with pytest.raises(ValueError, match="index 0"):
+        update.replacement(0)
+
+
 def test_amphion_qwen3_tower_matches_projected_placeholder_counts():
     from open_audio_llm.integrations.hf.configuration_amphion_asr import (
         AmphionASRConfig,
