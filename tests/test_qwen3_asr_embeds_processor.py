@@ -52,6 +52,46 @@ def test_amphion_spec_handles_raw_audio_without_tokenizing_text():
     assert update.target == [23]
 
 
+def test_amphion_whisper_handles_short_audio_without_counting_padding():
+    from transformers import WhisperFeatureExtractor
+
+    from open_audio_llm.integrations.vllm.plugin.legacy_amphion_asr.amphion_asr import (
+        AmphionASRMultiModalProcessor,
+    )
+
+    processor = object.__new__(AmphionASRMultiModalProcessor)
+    extractor = WhisperFeatureExtractor(feature_size=128)
+    processor.info = SimpleNamespace(get_feature_extractor=lambda: extractor)
+    for samples, frames in [(160, 1), (200, 2), (201, 2), (1281, 9), (3200, 20), (16001, 101)]:
+        audio = np.zeros(samples, dtype=np.float32)
+        features, length = processor._extract_features_single(audio, 16000, "whisper")
+        assert length == frames
+        assert features.shape == (frames, 128)
+        assert torch.isfinite(features).all()
+    with pytest.raises(ValueError, match="empty audio"):
+        processor._extract_features_single(np.zeros(0, dtype=np.float32), 16000, "whisper")
+    with pytest.raises(ValueError, match="too short"):
+        processor._extract_features_single(np.zeros(160, dtype=np.float32), 16000, "kaldi_fbank")
+
+
+@pytest.mark.parametrize("data", [
+    {"audio_lens": torch.tensor([9, 8])},
+    {"audio_embeds": [torch.zeros(1, 8), torch.zeros(0, 8)]},
+])
+def test_amphion_rejects_audio_without_projected_tokens(data):
+    from open_audio_llm.integrations.vllm.plugin.legacy_amphion_asr.amphion_asr import (
+        AmphionASRMultiModalProcessor,
+    )
+
+    processor = object.__new__(AmphionASRMultiModalProcessor)
+    config = SimpleNamespace(default_speech_token_id=23, projector_config={"downsample_rate": 2})
+    processor.info = SimpleNamespace(ctx=SimpleNamespace(model_config=SimpleNamespace(hf_config=config)))
+    (update,) = processor._get_prompt_updates({}, {}, SimpleNamespace(get_data=lambda: data))
+    assert update.replacement(0) == [23]
+    with pytest.raises(ValueError, match="too short"):
+        update.replacement(1)
+
+
 def test_amphion_qwen3_tower_matches_projected_placeholder_counts():
     from open_audio_llm.integrations.hf.configuration_amphion_asr import (
         AmphionASRConfig,
