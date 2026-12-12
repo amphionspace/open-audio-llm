@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import re
 
@@ -72,7 +73,7 @@ def has_audio(messages):
 def transcript_prefix(request):
     """Transcript text the client forces as the start of the answer, or None."""
     messages = request.get("messages")
-    if not request.get("continue_final_message") or not messages:
+    if not _boolean(request.get("continue_final_message")) or not messages:
         return None
     last = messages[-1]
     if not isinstance(last, dict) or last.get("role") != "assistant":
@@ -125,7 +126,7 @@ def decide(request, response, threshold):
         text = content.partition(ASR_TEXT)[2]
     else:
         head_lp = prompt_transcript_logprobs(response.get("prompt_logprobs"))
-        text = content.partition(ASR_TEXT)[2] if request.get("echo") else prefix + content
+        text = content.partition(ASR_TEXT)[2] if _boolean(request.get("echo")) else prefix + content
     for entry in tokens:
         if len(head_lp) >= HEAD_TOKENS:
             break
@@ -187,6 +188,12 @@ def _boolean(value):
 
 def _gate_options(request):
     """Leave invalid combinations intact for vLLM to validate before decoding."""
+    count = request.get("n")
+    if isinstance(count, str):
+        if not re.fullmatch(r"\+?(?:0_?)*1(?:\.0+)?", count.strip()):
+            return None
+    elif count not in (None, 1):
+        return None
     options = request.get("stream_options")
     if options is None:
         options = {}
@@ -209,6 +216,8 @@ class ConfidenceGate:
         if value is None:
             raise RuntimeError(f"{THRESHOLD_ENV} must hold the head-logprob threshold calibrated for the served checkpoint")
         self.threshold = float(value)
+        if not math.isfinite(self.threshold):
+            raise ValueError(f"{THRESHOLD_ENV} must be finite")
         logger.info("ASR confidence gate on: head %d tokens, threshold %.4f, loop rule on", HEAD_TOKENS, self.threshold)
 
     async def __call__(self, scope, receive, send):
@@ -226,7 +235,7 @@ class ConfidenceGate:
             request = json.loads(body)
         except ValueError:
             request = None
-        if not isinstance(request, dict) or request.get("n") not in (None, 1) or not has_audio(request.get("messages")):
+        if not isinstance(request, dict) or not has_audio(request.get("messages")):
             return await self.app(scope, _replay(body, receive), send)
 
         options = _gate_options(request)
