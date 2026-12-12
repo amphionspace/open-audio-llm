@@ -83,6 +83,36 @@ def test_qwen3_ragged_embeddings_keep_one_slot_per_clip():
         parser.parse_mm_data({"audio": {"audio_embeds": [clips[0], clips[1][:0]]}})
 
 
+@pytest.mark.parametrize("spans", [[], [(0, 12)], [(3, 5)], [(8, 4), (1, 7)], [(6, 2), (2, 1)]])
+def test_qwen3_positions_match_native_with_cached_audio(spans):
+    from vllm.model_executor.models.qwen3_asr import Qwen3ASRForConditionalGeneration
+
+    from open_audio_llm.integrations.vllm.plugin.qwen3_asr_embeds import (
+        Qwen3ASRForVLLMWithEmbeds,
+    )
+
+    features = [SimpleNamespace(mm_position=SimpleNamespace(offset=start, length=size), data=None)
+                for start, size in spans]
+    model = object.__new__(Qwen3ASRForVLLMWithEmbeds)
+    tokens = list(range(12))
+    expected = Qwen3ASRForConditionalGeneration.get_mrope_input_positions(model, tokens, features)
+    positions, delta = model.get_mrope_input_positions(tokens, features)
+    torch.testing.assert_close((positions, delta), expected)
+    assert positions.is_contiguous()
+
+
+@pytest.mark.parametrize("spans", [[(-1, 1)], [(4, 0)], [(3, 5), (7, 2)], [(11, 2)]])
+def test_qwen3_positions_reject_invalid_audio_spans(spans):
+    from open_audio_llm.integrations.vllm.plugin.qwen3_asr_embeds import (
+        Qwen3ASRForVLLMWithEmbeds,
+    )
+
+    features = [SimpleNamespace(mm_position=SimpleNamespace(offset=start, length=size)) for start, size in spans]
+    model = object.__new__(Qwen3ASRForVLLMWithEmbeds)
+    with pytest.raises(ValueError, match="Invalid audio placeholder"):
+        model.get_mrope_input_positions(list(range(12)), features)
+
+
 def test_amphion_spec_handles_raw_audio_without_tokenizing_text():
     from vllm.multimodal.parse import MultiModalDataParser
 
