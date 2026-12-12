@@ -1,5 +1,7 @@
 import base64
 import io
+import runpy
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -11,8 +13,9 @@ from open_audio_llm.tsasr.concat_audio import pack_ts_transport_b64
 from open_audio_llm.tsasr.sep_token import install_independent_mel_fe
 
 
-@pytest.mark.parametrize("enrollment_samples", [16000, 64000])
-def test_transport_downmixes_before_trimming_or_padding_enrollment(enrollment_samples):
+@pytest.mark.parametrize("options, split", [({}, 48000), ({"enroll_seconds": 5}, 80000), ({"enroll_seconds": 2.35}, 37600)])
+@pytest.mark.parametrize("enrollment_samples", [16000, 96000])
+def test_transport_downmixes_before_trimming_or_padding_enrollment(enrollment_samples, options, split):
     def encode(samples, channels):
         buffer = io.BytesIO()
         sf.write(buffer, np.tile(channels, (samples, 1)), 16000, format="WAV")
@@ -20,13 +23,35 @@ def test_transport_downmixes_before_trimming_or_padding_enrollment(enrollment_sa
 
     enrollment = encode(enrollment_samples, [0.25, 0.75])
     mixture = encode(32000, [-0.25, 0.0])
-    packed = pack_ts_transport_b64(enrollment, mixture)
+    packed = pack_ts_transport_b64(enrollment, mixture, **options)
     audio, rate = sf.read(io.BytesIO(base64.b64decode(packed)))
-    assert rate == 16000 and audio.shape == (80000,)
-    boundary = min(enrollment_samples, 48000)
+    assert rate == 16000 and audio.shape == (split + 32000,)
+    boundary = min(enrollment_samples, split)
     np.testing.assert_array_equal(audio[:boundary], 0.5)
-    np.testing.assert_array_equal(audio[boundary:48000], 0.0)
-    np.testing.assert_array_equal(audio[48000:], -0.125)
+    np.testing.assert_array_equal(audio[boundary:split], 0.0)
+    np.testing.assert_array_equal(audio[split:], -0.125)
+
+
+@pytest.mark.parametrize("seconds", [True, 1e-9, 2.351, 30.01, float("nan")])
+def test_transport_rejects_invalid_splits_before_decoding(seconds):
+    with pytest.raises(ValueError, match="enroll_seconds"):
+        pack_ts_transport_b64("", "", enroll_seconds=seconds)
+
+
+def test_triton_bypass_example_uses_the_served_ts_prompt():
+    from open_audio_llm.tsasr.ts_prompt import TS_SYSTEM
+
+    example = Path(__file__).resolve().parents[1] / "examples/serve/vllm/validate_triton_bypass.py"
+    build_messages = runpy.run_path(str(example))["_build_qwen3_asr_messages"]
+    buffer = io.BytesIO()
+    sf.write(buffer, np.zeros(1600), 16000, format="WAV")
+    clip = base64.b64encode(buffer.getvalue()).decode()
+    messages = build_messages(audio_b64=clip, enrollment_b64=clip, hotwords=["甲", "乙"])
+    assert messages[0]["content"] == f"{TS_SYSTEM}\nHotwords: 甲,乙"
+    assert messages[1]["content"][0]["input_audio"]["data"] == pack_ts_transport_b64(clip, clip)
+    plain = build_messages(audio_b64=clip, enrollment_b64=None, hotwords=["甲", "乙"])
+    assert plain[0]["content"] == "Hotwords: 甲,乙"
+    assert plain[1]["content"][0]["input_audio"]["data"] == clip
 
 
 @pytest.fixture

@@ -21,6 +21,7 @@ ENROLL_SEC = 3.0
 SILENCE_SEC = 0.0
 # Whisper feature extractor on Qwen3-ASR-0.6B: n_samples = 480000 (30s).
 MAX_SAMPLES = 480000
+MAX_ENROLL_SECONDS = MAX_SAMPLES / SAMPLE_RATE
 _ENV_ENROLL_SEC = "AMPHION_TSASR_ENROLL_SEC"
 _ENV_NOPAD = "AMPHION_TSASR_ENROLL_NOPAD"
 
@@ -82,6 +83,18 @@ def enroll_offset_sec(enroll_path: str, enroll_sec: float, rng: Optional[np.rand
 
 def enroll_n_samples(enroll_sec: float = ENROLL_SEC, sr: int = SAMPLE_RATE) -> int:
     return int(round(enroll_sec * sr))
+
+
+def transport_split_samples(enroll_seconds: float, *, sr: int = SAMPLE_RATE, hop_length: int = 160) -> int:
+    """Validate the TS-ASR request split before packing or extracting either clip."""
+    if (isinstance(enroll_seconds, bool) or not isinstance(enroll_seconds, (int, float))
+            or not 0 < enroll_seconds <= MAX_ENROLL_SECONDS):
+        raise ValueError(f"enroll_seconds must be a number in (0, {MAX_ENROLL_SECONDS}]")
+    hop_seconds = hop_length / sr
+    hops = enroll_seconds / hop_seconds
+    if round(hops) == 0 or abs(hops - round(hops)) > 1e-6:
+        raise ValueError(f"enroll_seconds must be a positive multiple of {hop_seconds} s. Zero-pad to whole hops.")
+    return round(hops) * hop_length
 
 
 def enroll_mel_frames(
@@ -197,17 +210,18 @@ def random_enroll_enabled() -> bool:
     return os.environ.get("COT_TSASR_ENROLL_RANDOM", "0").strip() not in ("", "0", "false", "False")
 
 
-def pack_ts_transport_b64(enroll_b64: str, mix_b64: str) -> str:
-    """Pack the served TS-ASR request audio: 3s enrollment immediately followed by the mixture.
+def pack_ts_transport_b64(enroll_b64: str, mix_b64: str, *, enroll_seconds: float = ENROLL_SEC) -> str:
+    """Pack the enrollment immediately before the mixture at the requested split.
 
     The TS-ASR vLLM service accepts one audio per request, so callers send this
-    waveform together with ``ts_prompt.TS_SYSTEM``.
+    waveform together with ``ts_prompt.TS_SYSTEM`` and the same ``mm_processor_kwargs.enroll_seconds``.
     """
+    split = transport_split_samples(enroll_seconds)
     enroll, enroll_sr = sf.read(io.BytesIO(base64.b64decode(enroll_b64)), dtype="float32", always_2d=True)
     mix, mix_sr = sf.read(io.BytesIO(base64.b64decode(mix_b64)), dtype="float32", always_2d=True)
     if int(enroll_sr) != SAMPLE_RATE or int(mix_sr) != SAMPLE_RATE:
         raise ValueError("TS-ASR request audio must already be 16 kHz")
-    enroll = _crop_or_pad(enroll.mean(axis=1), enroll_n_samples())
+    enroll = _crop_or_pad(enroll.mean(axis=1), split)
     mix = mix.mean(axis=1)
     buf = io.BytesIO()
     sf.write(buf, np.concatenate([enroll, mix]), SAMPLE_RATE, format="WAV", subtype="PCM_16")
