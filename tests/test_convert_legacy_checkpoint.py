@@ -75,12 +75,12 @@ def test_conversion_preserves_text_rows_and_embeds_added_audio_tokens(
         torch.testing.assert_close(restored.weight[:vocab_size], original.weight)
 
 
-def _export_amphion(tmp_path, monkeypatch):
+def _export_amphion(tmp_path, monkeypatch, encoder_type="qwen3asr"):
     source = tmp_path / "base"
     output = tmp_path / "amphion"
     monkeypatch.setattr(sys, "argv", [
         "convert_amphion_to_hf", "--llm-path", str(source), "--output-dir", str(output),
-        "--amphion-ckpt", str(tmp_path / "checkpoint.pt"), "--encoder-type", "qwen3asr",
+        "--amphion-ckpt", str(tmp_path / "checkpoint.pt"), "--encoder-type", encoder_type,
         "--encoder-weights", str(tmp_path / "encoder.pt"),
         "--encoder-config", str(tmp_path / "encoder.json"),
     ])
@@ -169,6 +169,20 @@ def test_amphion_processor_batches_default_prompts_and_preserves_explicit_slots(
     assert short["input_features"].shape == (1, 1, mel_bins)
     with pytest.raises(ValueError, match="empty audio"):
         processor(audio=np.zeros(0, dtype=np.float32))
+
+
+def test_amphion_zipformer_processor_uses_kaldi_fbank(tmp_path, monkeypatch):
+    _save_text_model(tmp_path / "base", 16, False)
+    torch.save({}, tmp_path / "checkpoint.pt")
+    torch.save({}, tmp_path / "encoder.pt")
+    output = _export_amphion(tmp_path, monkeypatch, encoder_type="zipformer")
+    processor = AmphionASRProcessor.from_pretrained(output, trust_remote_code=True, local_files_only=True)
+    assert processor.feature_extractor_type == "kaldi_fbank"
+    audio = [np.zeros(samples, dtype=np.float32) for samples in (3200, 16001)]
+    batch = processor(audio=audio)
+    assert batch["input_ids"].shape[0] == 2
+    assert batch["feature_lens"].tolist() == [20, 100]
+    assert batch["input_features"].shape == (2, 100, 80)
 
 
 @pytest.mark.parametrize("override, expected", [([], 80), (["--feature-size", "128"], 128)])
