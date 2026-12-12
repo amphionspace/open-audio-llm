@@ -2,6 +2,7 @@ import importlib.util
 import json
 import sys
 
+import numpy as np
 import pytest
 import torch
 from safetensors.torch import load_file
@@ -22,6 +23,7 @@ from open_audio_llm.integrations.hf.convert_legacy_checkpoint import (
     build_parser,
     convert_checkpoint,
 )
+from open_audio_llm.integrations.hf.processing_amphion_asr import AmphionASRProcessor
 
 
 def _save_text_model(source, vocab_size, tied):
@@ -142,3 +144,26 @@ def test_amphion_export_loads_with_auto_model(tmp_path, monkeypatch, tied):
         expected = tower(features, lengths)
         actual = model._encode(features, lengths)
     torch.testing.assert_close(actual, expected)
+
+
+def test_amphion_processor_batches_default_prompts_and_preserves_explicit_slots(tmp_path, monkeypatch):
+    _save_text_model(tmp_path / "base", 16, False)
+    torch.save({}, tmp_path / "checkpoint.pt")
+    torch.save({}, tmp_path / "encoder.pt")
+    (tmp_path / "encoder.json").write_text(json.dumps({"d_model": 32}))
+    output = _export_amphion(tmp_path, monkeypatch)
+    processor = AmphionASRProcessor.from_pretrained(output, trust_remote_code=True, local_files_only=True)
+    speech_id = json.loads((output / "config.json").read_text())["default_speech_token_id"]
+    audio = [np.zeros(samples, dtype=np.float32) for samples in (3200, 16001)]
+    batch = processor(audio=audio)
+    assert batch["input_ids"].shape[0] == 2
+    assert (batch["input_ids"] == speech_id).sum(-1).tolist() == [1, 1]
+    assert batch["feature_lens"].tolist() == [20, 101]
+    assert batch["input_features"].shape == (2, 101, 128)
+    combined = processor(audio=audio, text=processor.build_speech_placeholder() * 2)
+    assert (combined["input_ids"] == speech_id).sum(-1).tolist() == [2]
+    short = processor(audio=np.zeros(160, dtype=np.float32))
+    assert short["feature_lens"].tolist() == [1]
+    assert short["input_features"].shape == (1, 1, 128)
+    with pytest.raises(ValueError, match="empty audio"):
+        processor(audio=np.zeros(0, dtype=np.float32))

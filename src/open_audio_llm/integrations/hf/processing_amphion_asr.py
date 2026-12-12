@@ -104,12 +104,16 @@ class AmphionASRProcessor(ProcessorMixin):
     Usage::
 
         processor = AmphionASRProcessor.from_pretrained("path/to/model")
-        inputs = processor(audio=waveform, text="Transcribe", sr=16000)
+        inputs = processor(audio=waveform, task="asr", sampling_rate=16000)
     """
 
     attributes = ["feature_extractor", "tokenizer"]
     feature_extractor_class = "WhisperFeatureExtractor"
     tokenizer_class = "AutoTokenizer"
+
+    @classmethod
+    def get_attributes(cls):
+        return cls.attributes
 
     def __init__(
         self,
@@ -129,12 +133,10 @@ class AmphionASRProcessor(ProcessorMixin):
 
     def _ensure_special_tokens(self):
         """Add Amphion special tokens to the tokenizer if missing."""
-        existing = set(self.tokenizer.additional_special_tokens or [])
-        to_add = [t for t in SPECIAL_TOKENS if t not in existing]
+        existing = set(self.tokenizer.all_special_tokens)
+        to_add = [token for token in SPECIAL_TOKENS if token not in existing]
         if to_add:
-            self.tokenizer.add_special_tokens(
-                {"additional_special_tokens": list(existing | set(to_add))}
-            )
+            self.tokenizer.add_tokens(to_add, special_tokens=True)
 
     @staticmethod
     def build_speech_placeholder() -> str:
@@ -212,12 +214,13 @@ class AmphionASRProcessor(ProcessorMixin):
         # --- Text tokenisation ------------------------------------------------
         if text is None:
             messages = self.build_chat_messages(task=task, answer=answer, **kwargs)
-            text = self.tokenizer.apply_chat_template(
+            prompt = self.tokenizer.apply_chat_template(
                 messages,
                 tokenize=False,
                 add_generation_prompt=(answer is None),
-                chat_template=CHAT_TEMPLATE,
+                chat_template=self.tokenizer.chat_template or CHAT_TEMPLATE,
             )
+            text = [prompt] * (len(result["feature_lens"]) if audio is not None else 1)
 
         if isinstance(text, str):
             text = [text]
@@ -238,17 +241,26 @@ class AmphionASRProcessor(ProcessorMixin):
     def _extract_whisper(
         self, audio, sampling_rate, return_tensors, padding
     ) -> Tuple[torch.Tensor, torch.Tensor]:
+        if isinstance(audio, (list, tuple)) and audio and not np.isscalar(audio[0]):
+            sizes = [len(waveform) for waveform in audio]
+        else:
+            sizes = [np.shape(audio)[-1]]
+        if min(sizes) == 0:
+            raise ValueError("Cannot extract features from empty audio")
+        short = max(sizes) <= self.feature_extractor.n_fft // 2
+        multiple = self.feature_extractor.n_fft if short else self.feature_extractor.hop_length
         feat_out = self.feature_extractor(
             audio,
             sampling_rate=sampling_rate,
             return_tensors=return_tensors,
             padding=padding,
+            pad_to_multiple_of=multiple if padding else None,
             return_attention_mask=True,
         )
         input_features = feat_out["input_features"]  # (B, n_mels, T)
         attn_mask = feat_out["attention_mask"]  # (B, T)
         feature_lens = attn_mask.sum(dim=-1).long()
-        return input_features.transpose(1, 2), feature_lens  # (B, T, F)
+        return input_features[..., :int(feature_lens.max())].transpose(1, 2), feature_lens
 
     def _extract_kaldi_fbank(
         self, audio, sampling_rate
