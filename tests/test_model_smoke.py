@@ -34,6 +34,14 @@ def model():
     return AudioLLMForConditionalGeneration(cfg)
 
 
+def test_identity_tower_accepts_float_features_with_bfloat16_connector(model):
+    model.bfloat16()
+    output, lengths = model._encode_one(torch.randn(1, 5, 4), torch.tensor([3]))
+    assert output.shape == (1, 3, 8)
+    assert output.dtype == torch.bfloat16
+    assert lengths.tolist() == [3]
+
+
 def test_audio_llm_forward_smoke(model):
     input_ids = torch.tensor([[6, 9, 7, 1]])
     attention_mask = torch.ones_like(input_ids, dtype=torch.bool)
