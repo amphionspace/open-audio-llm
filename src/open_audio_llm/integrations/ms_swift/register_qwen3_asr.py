@@ -456,49 +456,31 @@ class Qwen3ASRTemplate(Template):
         mix_wav = self._mix_source(inputs)
         if not hasattr(mix_wav, 'shape'):
             mix_wav = self._waveform(mix_wav, enroll=False)
-        feat, mask, enroll_n = extract_enroll_mix_mel(
+        inputs._ts_sep_mel = extract_enroll_mix_mel(
             self.feature_extractor, enroll_wav, mix_wav, self.sampling_rate,
             device=self._feature_device)
-        policy = (getattr(inputs, 'extra_kwargs', None) or {}).get('audio_augmentation')
-        if policy:
-            mix_n = int(feat.shape[-1]) - int(enroll_n)
-            enroll_feat = augment_features(
-                feat[..., :enroll_n], torch.tensor([enroll_n]), policy)
-            mix_feat = augment_features(
-                feat[..., enroll_n:], torch.tensor([mix_n]), policy)
-            feat = torch.cat([enroll_feat, mix_feat], dim=-1)
-        inputs._ts_sep_mel = (feat, mask, int(enroll_n))
 
-    def _twin_enroll_mel(self, inputs, twin, mix_wav, enroll_n) -> torch.Tensor:
+    def _twin_enroll_mel(self, twin, enroll_n, policy) -> torch.Tensor:
         """Enrollment Mel frames of the twin, extracted and augmented exactly like the real enrollment's."""
-        from open_audio_llm.tsasr.sep_token import extract_enroll_mix_mel
+        from open_audio_llm.tsasr.sep_token import extract_wav_mel
 
-        feat, _mask, twin_n = extract_enroll_mix_mel(
-            self.feature_extractor, self._waveform(twin, enroll=True), mix_wav, self.sampling_rate,
+        feat, _mask, twin_n = extract_wav_mel(
+            self.feature_extractor, self._waveform(twin, enroll=True), self.sampling_rate,
             device=self._feature_device)
         if int(twin_n) != enroll_n:
             raise ValueError(f'twin enrollment has {int(twin_n)} Mel frames, the enrollment {enroll_n}')
-        policy = (getattr(inputs, 'extra_kwargs', None) or {}).get('audio_augmentation')
-        feat = feat[..., :enroll_n]
-        if policy:
-            feat = augment_features(feat, torch.tensor([enroll_n]), policy)
-        return feat.contiguous()
+        return augment_features(feat, torch.tensor([enroll_n]), policy).contiguous()
 
-    def _clean_mel(self, enroll, clean, feat, enroll_n) -> torch.Tensor:
-        """Mel frames of the enrollment followed by the clean target, extracted together like the student's input.
+    def _clean_mel(self, clean, feat, enroll_n) -> torch.Tensor:
+        """Pair the unaugmented enrollment with the clean target for the teacher."""
+        from open_audio_llm.tsasr.sep_token import extract_wav_mel
 
-        No SpecAugment: the teacher sees the clean target as it is. Both must give the same frames, so the teacher
-        shares the student's audio tokens and input ids.
-        """
-        from open_audio_llm.tsasr.sep_token import extract_enroll_mix_mel
-
-        clean_feat, _mask, clean_n = extract_enroll_mix_mel(
-            self.feature_extractor, enroll, self._waveform(clean, enroll=False), self.sampling_rate,
+        clean_feat, _mask, clean_n = extract_wav_mel(
+            self.feature_extractor, self._waveform(clean, enroll=False), self.sampling_rate,
             device=self._feature_device)
-        if tuple(clean_feat.shape) != tuple(feat.shape) or int(clean_n) != enroll_n:
-            raise ValueError(f'clean target Mel {tuple(clean_feat.shape)} (enrollment {int(clean_n)}) != '
-                             f'mixture Mel {tuple(feat.shape)} (enrollment {enroll_n})')
-        return clean_feat.contiguous()
+        if clean_n != feat.shape[-1] - enroll_n:
+            raise ValueError(f'clean target Mel has {clean_n} frames, the mixture {feat.shape[-1] - enroll_n}')
+        return torch.cat([feat[..., :enroll_n], clean_feat], dim=-1)
 
     def replace_tag(
         self,
@@ -568,7 +550,6 @@ class Qwen3ASRTemplate(Template):
             # The target alone on the mixture's timeline, for the clean-teacher KL.
             clean = (getattr(inputs, 'extra_kwargs', None) or {}).get('clean_mix_wav')
             inputs._ts_mix_wav = self._waveform(self._mix_source(inputs), enroll=False)
-            mix_wav = inputs._ts_mix_wav
             inputs._audio_llm_waveforms = [enroll]
             self._drop_mix_source(inputs)
             try:
@@ -578,13 +559,19 @@ class Qwen3ASRTemplate(Template):
                 del inputs._ts_mix_wav
             feat, mask, enroll_n = inputs._ts_sep_mel
             del inputs._ts_sep_mel
+            if clean is not None:
+                encoded['clean_input_features'] = self._clean_mel(clean, feat, enroll_n)
+            policy = (getattr(inputs, 'extra_kwargs', None) or {}).get('audio_augmentation')
+            if policy:
+                mix_n = feat.shape[-1] - enroll_n
+                enroll_feat = augment_features(feat[..., :enroll_n], torch.tensor([enroll_n]), policy)
+                mix_feat = augment_features(feat[..., enroll_n:], torch.tensor([mix_n]), policy)
+                feat = torch.cat([enroll_feat, mix_feat], dim=-1)
             encoded['input_features'] = feat.contiguous()
             encoded['feature_attention_mask'] = mask.contiguous()
             encoded['enroll_n_frames'] = int(enroll_n)
             if twin is not None:
-                encoded['twin_enroll_features'] = self._twin_enroll_mel(inputs, twin, mix_wav, int(enroll_n))
-            if clean is not None:
-                encoded['clean_input_features'] = self._clean_mel(enroll, clean, feat, int(enroll_n))
+                encoded['twin_enroll_features'] = self._twin_enroll_mel(twin, enroll_n, policy)
             if activity is not None:
                 # One code per mixture Mel frame (same 10 ms hop); -1 where the mixture has none.
                 mix_frames = int(feat.shape[-1]) - int(enroll_n)

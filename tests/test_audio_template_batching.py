@@ -216,6 +216,41 @@ def test_ts_encode_uses_independent_mel_and_sep_pad_count(monkeypatch):
     assert not hasattr(inputs, "_ts_mix_wav")
 
 
+@pytest.mark.parametrize("audio_template", ["qwen3"], indirect=True)
+def test_ts_auxiliary_inputs_extract_each_clip_once(audio_template, monkeypatch):
+    from transformers import WhisperFeatureExtractor
+
+    from open_audio_llm.data.augment import augment_features
+    from open_audio_llm.tsasr import sep_token
+
+    module, template = audio_template
+    extractor = WhisperFeatureExtractor(feature_size=128)
+    template._feature_extractor = extractor
+    monkeypatch.setattr(module.Template, "_encode", lambda self, inputs: self.replace_tag("audio", 0, inputs) and {})
+    generator = np.random.default_rng(92)
+    clips = [generator.standard_normal(size, dtype=np.float32) for size in (3200, 4800, 3200, 4800)]
+    enroll, mixture, twin, clean = clips
+    policy = {"seed": 11, "config": {"spec_aug_prob": 1.0}}
+    inputs = SimpleNamespace(audios=[enroll], extra_kwargs={
+        "mix_wav": mixture, "twin_enroll_wav": twin, "clean_mix_wav": clean, "audio_augmentation": policy,
+    })
+    extract = sep_token.extract_wav_mel
+    expected = [extract(extractor, clip)[0] for clip in clips]
+    augmented = [augment_features(mel, [mel.shape[-1]], policy) for mel in expected[:3]]
+    calls = []
+
+    def record(extractor, waveform, *args, **kwargs):
+        calls.append(waveform)
+        return extract(extractor, waveform, *args, **kwargs)
+
+    monkeypatch.setattr(sep_token, "extract_wav_mel", record)
+    result = template._encode(inputs)
+    torch.testing.assert_close(result["input_features"], torch.cat(augmented[:2], dim=-1))
+    torch.testing.assert_close(result["twin_enroll_features"], augmented[2])
+    torch.testing.assert_close(result["clean_input_features"], torch.cat([expected[0], expected[3]], dim=-1))
+    assert len(calls) == len(clips)
+
+
 def test_ts_encode_aligns_activity_to_mixture_mel_frames_and_collates_with_padding(monkeypatch):
     from transformers import WhisperFeatureExtractor
 
