@@ -115,3 +115,13 @@ def test_wave_dataset_reads_regions_channels_and_resamples(tmp_path):
     assert not torch.equal(data[0]["teacher_features"], data[0]["teacher_features"])
     fixed = WaveDataset([str(manifest)], seconds=2.0, fixed_crops=True)
     assert torch.equal(fixed[0]["teacher_features"], fixed[0]["teacher_features"])
+
+
+def test_wave_dataset_keeps_the_last_frame_of_float_durations(tmp_path):
+    # 16.24 s is exactly 203 frames of 80 ms, but 16.24 * 16000 is just below 259840.
+    path = tmp_path / "long.wav"
+    sf.write(path, (0.1 * np.random.default_rng(0).standard_normal(40 * 16000)).astype("float32"), 16000)
+    manifest = tmp_path / "audio.jsonl"
+    manifest.write_text(json.dumps({"audio": str(path), "start": 0.07, "duration": 16.24}))
+    item = WaveDataset([str(manifest)], seconds=30.0, fixed_crops=True)[0]
+    assert item["teacher_features"].shape[0] == 203 * MEL_PER_FRAME

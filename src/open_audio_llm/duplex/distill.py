@@ -143,10 +143,12 @@ class WaveDataset(Dataset):
 
         with sf.SoundFile(item["audio"]) as handle:
             rate = handle.samplerate
-            first = int(float(item.get("start", 0.0)) * rate)
+            # Nearest sample: 16.24 * 16000 is 259839.99999999997, and truncating it would
+            # lose the last 80 ms frame.
+            first = round(float(item.get("start", 0.0)) * rate)
             total = handle.frames - first
             if item.get("duration") is not None:
-                total = min(total, int(float(item["duration"]) * rate))
+                total = min(total, round(float(item["duration"]) * rate))
             wanted = math.ceil(self.samples * rate / 16000)
             if total > wanted:
                 first += int(torch.randint(0, total - wanted + 1, (1,), generator=generator))
