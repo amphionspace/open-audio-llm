@@ -68,6 +68,13 @@ def test_threshold_is_required(monkeypatch):
         gate.ConfidenceGate(FakeVLLM({}))
 
 
+@pytest.mark.parametrize("value", ["nan", "inf", "-inf"])
+def test_threshold_must_be_finite(monkeypatch, value):
+    monkeypatch.setenv(gate.THRESHOLD_ENV, value)
+    with pytest.raises(ValueError, match=gate.THRESHOLD_ENV):
+        gate.ConfidenceGate(FakeVLLM({}))
+
+
 def test_confident_answer_passes_unchanged_without_logprobs(threshold):
     fake = FakeVLLM(completion(HEADER + ["我", "叫", "张三", "<|im_end|>"], [0, 0, 0, -0.1, -0.05, -0.2, -0.3]))
     status, headers, body = run(gate.ConfidenceGate(fake), {"model": "asr", "messages": AUDIO, "temperature": 0})
@@ -295,6 +302,37 @@ def test_continuous_usage_follows_stream_options(threshold, include_usage):
         assert chunks[-1]["choices"] == []
     else:
         assert all("usage" not in chunk for chunk in chunks)
+
+
+@pytest.mark.parametrize("count", ["1", "1.0", "01", "0_1"])
+def test_single_candidate_strings_still_apply_confidence_checks(threshold, count):
+    fake = FakeVLLM(completion(HEADER + ["好"], [0, 0, 0, -2]))
+    request = {"messages": AUDIO, "n": count}
+    _, _, body = run(gate.ConfidenceGate(fake), request)
+    assert json.loads(fake.bodies[0])["n"] == count
+    assert json.loads(body)["amphion_confidence"]["rejected"]
+
+
+@pytest.mark.parametrize("count", [2, "2", "bad"])
+def test_multiple_or_invalid_candidates_pass_through(threshold, count):
+    request = {"messages": AUDIO, "n": count}
+    fake = FakeVLLM({"choices": []})
+    _, _, body = run(gate.ConfidenceGate(fake), request)
+    assert fake.bodies == [json.dumps(request).encode()]
+    assert json.loads(body) == fake.response
+
+
+@pytest.mark.parametrize("continuation", [True, False])
+def test_string_false_preserves_transcript_boundaries(threshold, continuation):
+    prefix = {"role": "assistant", "content": "language Chinese<asr_text>前缀"}
+    request = {"messages": [*AUDIO, prefix], "continue_final_message": str(continuation).lower(),
+               "add_generation_prompt": False, "echo": "false"}
+    fake = FakeVLLM(completion(["好"], [-2]) if continuation else completion(HEADER + ["好"], [0, 0, 0, -2]))
+    _, _, body = run(gate.ConfidenceGate(fake), request)
+    assert ("prompt_logprobs" in json.loads(fake.bodies[0])) == continuation
+    response = json.loads(body)
+    assert response["amphion_confidence"]["rejected"]
+    assert response["choices"][0]["message"]["content"] == ("" if continuation else gate.NO_SPEECH)
 
 
 def test_string_false_does_not_enable_stream_or_expose_logprobs(threshold):
