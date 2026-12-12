@@ -139,6 +139,39 @@ def test_streaming_client_gets_equivalent_chunks_and_usage(threshold):
     assert chunks[-2]["amphion_confidence"]["rejected"] is True
 
 
+@pytest.mark.parametrize("stream", [False, True])
+def test_rejection_discards_original_generation_metadata(threshold, stream):
+    upstream = completion(HEADER + ["字"], [0, 0, 0, -2.0])
+    upstream["prompt_token_ids"] = [1, 2]
+    upstream["choices"][0].update(token_ids=[3, 4, 5, 6], stop_reason=7, routed_experts="AA==")
+    request = {"model": "asr", "messages": AUDIO, "return_token_ids": True, "stream": stream}
+    _, _, body = run(gate.ConfidenceGate(FakeVLLM(upstream)), request)
+    responses = events(body) if stream else [json.loads(body)]
+    assert responses[0]["prompt_token_ids"] == [1, 2]
+    assert responses[-1]["amphion_confidence"]["rejected"]
+    for response in responses:
+        choice = response["choices"][0]
+        assert choice.get("token_ids") is None
+        assert choice.get("stop_reason") is None
+        assert choice.get("routed_experts") is None
+
+
+@pytest.mark.parametrize("tokens", [HEADER + ["字"], ["<|im_end|>"]])
+def test_streaming_preserves_requested_token_ids_once(threshold, tokens):
+    upstream = completion(tokens, [-0.1] * len(tokens))
+    upstream["prompt_token_ids"] = [1, 2]
+    generated = list(range(3, 3 + len(tokens)))
+    upstream["choices"][0].update(token_ids=generated, stop_reason=7)
+    request = {"model": "asr", "messages": AUDIO, "return_token_ids": True, "stream": True}
+    _, _, body = run(gate.ConfidenceGate(FakeVLLM(upstream)), request)
+    chunks = events(body)
+    assert chunks[0]["prompt_token_ids"] == [1, 2]
+    assert all("prompt_token_ids" not in chunk for chunk in chunks[1:])
+    choices = [chunk["choices"][0] for chunk in chunks]
+    assert [choice["token_ids"] for choice in choices if "token_ids" in choice] == [generated]
+    assert choices[-1]["stop_reason"] == 7
+
+
 def test_prefix_continuation_scores_the_forced_prefix(threshold):
     request = {"model": "asr", "messages": AUDIO + [{"role": "assistant", "content": "language Chinese<asr_text>那可以"}],
                "continue_final_message": True, "add_generation_prompt": False}
@@ -154,6 +187,22 @@ def test_prefix_continuation_scores_the_forced_prefix(threshold):
     assert report["prefix"] and report["head_tokens"] == 5 and report["score"] == pytest.approx(-1.14)
     assert response["choices"][0]["message"]["content"] == "" and report["rejected"]
     assert "prompt_logprobs" not in response
+
+
+@pytest.mark.parametrize("token_logprob, rejected", [(-1.3, True), (-0.1, False)])
+def test_numbered_tokens_use_decoded_bytes_for_asr_markers(threshold, token_logprob, rejected):
+    upstream = completion(HEADER + ["字", "<|im_end|>"], [0, 0, 0, token_logprob, -0.01])
+    logprobs = upstream["choices"][0]["logprobs"]
+    for index, entry in enumerate(logprobs["content"]):
+        entry["bytes"] = list(entry["token"].encode())
+        entry["token"] = f"token_id:{index}"
+    request = {"model": "asr", "messages": AUDIO, "logprobs": True, "return_tokens_as_token_ids": True}
+    _, _, body = run(gate.ConfidenceGate(FakeVLLM(upstream)), request)
+    response = json.loads(body)
+    report = response["amphion_confidence"]
+    assert report["head_tokens"] == 1
+    assert report["rejected"] is rejected
+    assert response["choices"][0]["logprobs"] == (None if rejected else logprobs)
 
 
 def test_client_logprobs_are_kept_when_passed(threshold):

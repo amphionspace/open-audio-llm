@@ -92,6 +92,13 @@ def prompt_transcript_logprobs(prompt_logprobs):
     return values
 
 
+def _token_text(entry):
+    token = entry["token"]
+    if token.startswith("token_id:") and entry.get("bytes"):
+        return bytes(entry["bytes"]).decode("utf-8", errors="replace")
+    return token
+
+
 def decide(request, response, threshold):
     """Return (rejected, report) for one non-streaming chat completion response."""
     choice = response["choices"][0]
@@ -99,7 +106,7 @@ def decide(request, response, threshold):
     prefix = transcript_prefix(request)
     tokens = (choice.get("logprobs") or {}).get("content") or []
     if prefix is None:
-        marker = next((i for i, t in enumerate(tokens) if t["token"] == ASR_TEXT), None)
+        marker = next((index for index, entry in enumerate(tokens) if _token_text(entry) == ASR_TEXT), None)
         if marker is None:  # not an ASR-shaped answer: leave it alone
             return False, {"threshold": threshold, "head_tokens": 0, "prefix": False, "score": None, "rule": None}
         tokens = tokens[marker + 1:]
@@ -108,7 +115,11 @@ def decide(request, response, threshold):
     else:
         head_lp = prompt_transcript_logprobs(response.get("prompt_logprobs"))
         text = prefix + content
-    head_lp += [t["logprob"] for t in tokens if t["token"] not in STOP_TOKENS]
+    for entry in tokens:
+        if len(head_lp) >= HEAD_TOKENS:
+            break
+        if _token_text(entry) not in STOP_TOKENS:
+            head_lp.append(entry["logprob"])
     head_lp = head_lp[:HEAD_TOKENS]
     report = {"threshold": threshold, "head_tokens": len(head_lp), "prefix": prefix is not None}
     if not head_lp or not re.sub(r"\W", "", text):
@@ -131,11 +142,18 @@ def as_stream(response, report, include_usage):
     choice = response["choices"][0]
     base = {"id": response["id"], "object": "chat.completion.chunk", "created": response["created"], "model": response["model"]}
     chunks = [{**base, "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}, "logprobs": None, "finish_reason": None}]}]
+    if response.get("prompt_token_ids") is not None:
+        chunks[0]["prompt_token_ids"] = response["prompt_token_ids"]
     content = choice["message"].get("content") or ""
-    if content:
-        chunks.append({**base, "choices": [{"index": 0, "delta": {"content": content}, "logprobs": choice.get("logprobs"), "finish_reason": None}]})
-    chunks.append({**base, "choices": [{"index": 0, "delta": {}, "logprobs": None, "finish_reason": choice["finish_reason"]}],
-                   "amphion_confidence": report})
+    if content or choice.get("token_ids"):
+        delta = {"index": 0, "delta": {"content": content}, "logprobs": choice.get("logprobs"), "finish_reason": None}
+        if choice.get("token_ids") is not None:
+            delta["token_ids"] = choice["token_ids"]
+        chunks.append({**base, "choices": [delta]})
+    final = {"index": 0, "delta": {}, "logprobs": None, "finish_reason": choice["finish_reason"]}
+    if choice.get("stop_reason") is not None:
+        final["stop_reason"] = choice["stop_reason"]
+    chunks.append({**base, "choices": [final], "amphion_confidence": report})
     if include_usage and response.get("usage"):
         chunks.append({**base, "choices": [], "usage": response["usage"]})
     return sse(chunks)
@@ -182,6 +200,8 @@ class ConfidenceGate:
         if rejected:
             choice["message"]["content"] = "" if report["prefix"] else NO_SPEECH
             choice["finish_reason"] = "stop"
+            for field in ("token_ids", "stop_reason", "routed_experts"):
+                choice.pop(field, None)
             logger.info("ASR output rejected: rule=%s score=%s head_tokens=%d prefix=%s completion_tokens=%s",
                         report["rule"], report["score"], report["head_tokens"], report["prefix"],
                         (response.get("usage") or {}).get("completion_tokens"))
