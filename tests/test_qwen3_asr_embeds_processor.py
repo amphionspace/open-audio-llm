@@ -74,6 +74,27 @@ def test_amphion_whisper_handles_short_audio_without_counting_padding():
         processor._extract_features_single(np.zeros(160, dtype=np.float32), 16000, "kaldi_fbank")
 
 
+@pytest.mark.parametrize("rate, expected", [(1, [1, 2, 11, 23]), (2, [0, 1, 5, 11])])
+def test_zipformer_prompt_lengths_match_projected_features(rate, expected):
+    from open_audio_llm.integrations.vllm.plugin.legacy_amphion_asr.amphion_asr import (
+        AmphionASRMultiModalProcessor,
+    )
+
+    processor = object.__new__(AmphionASRMultiModalProcessor)
+    config = SimpleNamespace(
+        default_speech_token_id=23, encoder_type="zipformer", projector_config={"downsample_rate": rate},
+    )
+    processor.info = SimpleNamespace(ctx=SimpleNamespace(model_config=SimpleNamespace(hf_config=config)))
+    inputs = SimpleNamespace(get_data=lambda: {"audio_lens": torch.tensor([9, 13, 50, 100])})
+    (update,) = processor._get_prompt_updates({}, {}, inputs)
+    for index, count in enumerate(expected):
+        if count:
+            assert update.replacement(index) == [23] * count
+        else:
+            with pytest.raises(ValueError, match="too short"):
+                update.replacement(index)
+
+
 @pytest.mark.parametrize("data", [
     {"audio_lens": torch.tensor([9, 8])},
     {"audio_embeds": [torch.zeros(1, 8), torch.zeros(0, 8)]},

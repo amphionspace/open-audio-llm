@@ -44,18 +44,22 @@ def test_omnimoe_output_lengths():
 
 
 def test_zipformer_output_lengths():
-    """Verify ZipformerAudioEncoderWrapper.get_output_lengths formula."""
+    """Check length estimates against the two subsampling stages of a small encoder."""
     from open_audio_llm.integrations.hf.modeling_amphion_asr import ZipformerAudioEncoderWrapper
+    from open_audio_llm.integrations.hf.zipformer_inference import get_model_params
 
-    for input_len in [20, 50, 100, 200, 500]:
-        out = ZipformerAudioEncoderWrapper.get_output_lengths(input_len)
-        expected = ((input_len - 7) // 2) // 2
-        assert out == expected, f"input={input_len}: expected {expected}, got {out}"
-
-    t = torch.tensor([20, 50, 100, 200])
-    out_t = ZipformerAudioEncoderWrapper.get_output_lengths(t)
-    expected_t = ((t - 7) // 2) // 2
-    assert (out_t == expected_t).all(), f"Tensor mismatch: {out_t} vs {expected_t}"
+    config = get_model_params("custom_noncausal")
+    config.update(
+        encoder_dim="32", encoder_unmasked_dim="16", num_encoder_layers="1", num_heads="2",
+        downsampling_factor="1", feedforward_dim="64", cnn_module_kernel="7",
+    )
+    encoder = ZipformerAudioEncoderWrapper(config).eval()
+    lengths = torch.tensor([9, 10, 11, 12, 20, 50, 100, 200, 500])
+    with torch.no_grad():
+        features, actual = encoder(torch.zeros(len(lengths), 500, 80), lengths)
+    assert features.shape[1] == actual.max().item()
+    torch.testing.assert_close(encoder.get_output_lengths(lengths), actual)
+    assert [encoder.get_output_lengths(frames) for frames in lengths.tolist()] == actual.tolist()
 
 
 # ---------------------------------------------------------------------------
