@@ -451,7 +451,7 @@ class AmphionASRForConditionalGeneration(AmphionASRPreTrainedModel):
         speech_feature_lens: torch.Tensor,
         inputs_embeds: torch.Tensor,
         input_ids: torch.Tensor,
-        attention_mask: torch.Tensor,
+        attention_mask: Optional[torch.Tensor] = None,
         labels: Optional[torch.Tensor] = None,
     ) -> Tuple[torch.Tensor, torch.Tensor, Optional[torch.Tensor]]:
         """Replace ``<speech>`` placeholder(s) with encoder embeddings
@@ -465,6 +465,9 @@ class AmphionASRForConditionalGeneration(AmphionASRPreTrainedModel):
         """
         cfg = self.config
         batch_size = input_ids.shape[0]
+        if attention_mask is None:
+            attention_mask = torch.ones_like(input_ids, dtype=torch.bool)
+        audio_count = speech_features.shape[0]
         audio_cursor = 0
 
         final_inputs_embeds = []
@@ -495,7 +498,10 @@ class AmphionASRForConditionalGeneration(AmphionASRPreTrainedModel):
                 (active_ids == cfg.default_speech_token_id).nonzero(as_tuple=True)[0]
             )[0]
             n_speech = speech_positions.size(0)
-            assert n_speech >= 1, f"Expected >=1 <speech> tokens, got {n_speech}"
+            if n_speech == 0:
+                raise ValueError(f"Prompt at batch index {i} must contain a <speech> token")
+            if audio_cursor + n_speech > audio_count:
+                raise ValueError(f"More active <speech> tokens than audio segments at batch index {i}")
 
             # Splice: replace each <speech> with its audio features
             embed_parts: List[torch.Tensor] = []
@@ -506,6 +512,10 @@ class AmphionASRForConditionalGeneration(AmphionASRPreTrainedModel):
             for k in range(n_speech):
                 pos = speech_positions[k].item()
                 feat_len = int(speech_feature_lens[audio_cursor].item())
+                if feat_len < 1:
+                    raise ValueError(
+                        f"Audio at index {audio_cursor} is too short for the configured encoder and projector"
+                    )
 
                 embed_parts.append(active_embeds[current_start:pos])
                 embed_parts.append(speech_features[audio_cursor, :feat_len])
@@ -536,6 +546,9 @@ class AmphionASRForConditionalGeneration(AmphionASRPreTrainedModel):
                 label_parts.append(active_labels[current_start:])
                 merged_labels = torch.cat(label_parts, dim=0)
                 final_outputs_labels.append(merged_labels.flip(dims=[0]))
+
+        if audio_cursor != audio_count:
+            raise ValueError(f"Found {audio_cursor} active <speech> tokens for {audio_count} audio segments")
 
         final_inputs_embeds = pad_sequence(
             final_inputs_embeds, batch_first=True, padding_value=0.0

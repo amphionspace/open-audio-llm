@@ -26,11 +26,13 @@ class SlotMerger(nn.Module):
         audio_lengths: list[torch.Tensor],
         inputs_embeds: torch.Tensor,
         input_ids: torch.Tensor,
-        attention_mask: torch.Tensor,
+        attention_mask: torch.Tensor | None = None,
         labels: Optional[torch.Tensor] = None,
     ) -> tuple[torch.Tensor, torch.Tensor, Optional[torch.Tensor]]:
         if not audio_features:
             raise ValueError("At least one audio feature slot is required")
+        if attention_mask is None:
+            attention_mask = torch.ones_like(input_ids, dtype=torch.bool)
         batch_size = audio_features[0].shape[0]
         final_embeds = []
         final_masks = []
