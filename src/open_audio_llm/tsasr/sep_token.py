@@ -124,15 +124,16 @@ def _iter_raw_wavs(raw_speech):
 
     if torch.is_tensor(raw_speech):
         raw_speech = raw_speech.detach().cpu().numpy()
-    if isinstance(raw_speech, np.ndarray) and raw_speech.ndim == 1:
-        yield np.asarray(raw_speech, dtype=np.float32).reshape(-1)
-        return
-    if not isinstance(raw_speech, (list, tuple)):
-        yield np.asarray(raw_speech, dtype=np.float32).reshape(-1)
-        return
+    if isinstance(raw_speech, np.ndarray):
+        if raw_speech.ndim > 2:
+            raise ValueError("Expected a mono waveform or a batch of mono waveforms")
+        if raw_speech.ndim == 1:
+            raw_speech = [raw_speech]
+    elif isinstance(raw_speech, (list, tuple)) and raw_speech and np.isscalar(raw_speech[0]):
+        raw_speech = [raw_speech]
     for item in raw_speech:
         wav = item
-        if isinstance(item, (list, tuple)) and len(item) == 2:
+        if isinstance(item, (list, tuple)) and len(item) == 2 and not np.isscalar(item[0]):
             wav = item[0]
         if torch.is_tensor(wav):
             wav = wav.detach().cpu().numpy()
@@ -215,6 +216,15 @@ def install_independent_mel_fe() -> None:
         wavs = list(_iter_raw_wavs(raw_speech))
         if not wavs:
             return orig(self, raw_speech, *args, **kwargs)
+        if args:
+            from inspect import signature
+
+            bound = signature(orig).bind(self, raw_speech, *args, **kwargs)
+            kwargs = bound.arguments
+            del kwargs["self"], kwargs["raw_speech"]
+            kwargs.update(kwargs.pop("kwargs", {}))
+        return_mask = kwargs.get("return_attention_mask")
+        kwargs["return_attention_mask"] = True
         sr = kwargs.get("sampling_rate") or getattr(self, "sampling_rate", 16000)
         feats, masks, enroll_lens = [], [], []
         request_sec = REQUEST_ENROLL_SEC.get()
@@ -228,13 +238,13 @@ def install_independent_mel_fe() -> None:
 
                 wav = np.pad(wav, (0, pad))
             enroll, mix = split_enroll_mix_wav(wav, enroll_sec=request_sec, sr=int(sr))
-            e_out = orig(self, [enroll], *args, **(kwargs | _clip_padding(self, enroll.size)))
+            e_out = orig(self, [enroll], **(kwargs | _clip_padding(self, enroll.size)))
             if first_out is None:
                 first_out = e_out
             e_f, e_m = _crop_fe_item(e_out, 0)
             enroll_lens.append(int(e_m.sum()))
             if mix.shape[0] > 0:
-                m_out = orig(self, [mix], *args, **(kwargs | _clip_padding(self, mix.size)))
+                m_out = orig(self, [mix], **(kwargs | _clip_padding(self, mix.size)))
                 m_f, m_m = _crop_fe_item(m_out, 0)
                 if torch.is_tensor(e_f):
                     feats.append(torch.cat([e_f, m_f], dim=-1))
@@ -249,10 +259,17 @@ def install_independent_mel_fe() -> None:
                 masks.append(e_m)
         stacked_f, stacked_m = _pad_stack_mel(feats, masks)
         out = _replace_fe_out(first_out, stacked_f, stacked_m)
+        if not return_mask:
+            out.pop("attention_mask")
         if request_sec is not None:
             # Mel frames of each item's enrollment, so the vLLM encoder splits every
             # item where its own enrollment ends. Native inference keeps the old keys.
-            out["enroll_feature_lengths"] = torch.tensor(enroll_lens, dtype=torch.long)
+            if torch.is_tensor(stacked_f):
+                out["enroll_feature_lengths"] = torch.tensor(enroll_lens, dtype=torch.long)
+            else:
+                import numpy as np
+
+                out["enroll_feature_lengths"] = np.asarray(enroll_lens, dtype=np.int64)
         return out
 
     wrapped._ts_indep_mel = True
