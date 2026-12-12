@@ -101,14 +101,23 @@ TASK_PROMPTS = {
 }
 
 
+def _audio_waveforms(audio):
+    if (isinstance(audio, (np.ndarray, torch.Tensor)) and audio.ndim == 1) or (
+        isinstance(audio, (list, tuple)) and audio and np.isscalar(audio[0])
+    ):
+        audio = [audio]
+    waveforms = [np.asarray(waveform, dtype=np.float32) for waveform in audio]
+    if not waveforms or any(waveform.size == 0 for waveform in waveforms):
+        raise ValueError("Cannot extract features from empty audio")
+    if any(waveform.ndim != 1 for waveform in waveforms):
+        raise ValueError("Expected one-dimensional audio waveforms")
+    return waveforms
+
+
 def extract_whisper_features(extractor, audio, sampling_rate, padding=True):
     """Keep the last STFT window in zero padding and return only valid frames."""
-    if isinstance(audio, (list, tuple)) and audio and not np.isscalar(audio[0]):
-        sizes = [len(waveform) for waveform in audio]
-    else:
-        sizes = [np.shape(audio)[-1]]
-    if min(sizes) == 0:
-        raise ValueError("Cannot extract features from empty audio")
+    audio = _audio_waveforms(audio)
+    sizes = [len(waveform) for waveform in audio]
     if not padding and min(sizes) != max(sizes):
         raise ValueError("Unequal audio lengths require padding=True")
     batch = extractor(
@@ -224,7 +233,8 @@ class AmphionASRProcessor(ProcessorMixin):
         Parameters
         ----------
         audio : array-like
-            Raw waveform(s) at ``sampling_rate``.
+            Raw waveform(s) at ``sampling_rate``. A 2-D array or tensor is a
+            batch with shape ``(batch, samples)``.
         text : str or list[str], optional
             If provided, used directly as the text prompt.  Otherwise
             ``task`` is used to build the prompt automatically.
@@ -275,17 +285,10 @@ class AmphionASRProcessor(ProcessorMixin):
         self, audio, sampling_rate
     ) -> Tuple[torch.Tensor, torch.Tensor]:
         """Extract Kaldi-compatible fbank for one or more waveforms."""
-        if isinstance(audio, np.ndarray) and audio.ndim == 1:
-            audios = [audio]
-        elif isinstance(audio, list):
-            audios = audio
-        elif isinstance(audio, torch.Tensor) and audio.dim() == 1:
-            audios = [audio.numpy()]
-        else:
-            audios = [audio]
-
         feats_list = []
-        for wav in audios:
+        for wav in _audio_waveforms(audio):
+            if len(wav) < int(sampling_rate * 0.025):
+                raise ValueError("Audio is too short for a 25 ms Kaldi frame")
             f = kaldi_fbank_extract(wav, sample_frequency=float(sampling_rate))
             feats_list.append(f)
 

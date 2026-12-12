@@ -2,6 +2,7 @@ import pytest
 import torch
 
 from open_audio_llm.configuration_audio_llm import AudioLLMConfig
+from open_audio_llm.integrations.hf.configuration_amphion_asr import AmphionASRConfig
 from open_audio_llm.integrations.hf.modeling_amphion_asr import (
     AmphionASRForConditionalGeneration,
 )
@@ -69,6 +70,23 @@ def test_amphion_rejects_unmatched_or_empty_audio(amphion_model, ids, lengths, e
             torch.randn(len(lengths), 2, 4), torch.tensor(lengths),
             torch.randn(1, len(ids), 4), tokens, torch.ones_like(tokens),
         )
+
+
+def test_amphion_only_injects_configured_boundaries(amphion_model):
+    amphion_model.config = AmphionASRConfig(default_speech_token_id=9, start_speech_token_id=0)
+    ids = torch.tensor([[0, 9, 1]])
+    text = torch.randn(1, 3, 4)
+    features = torch.randn(1, 2, 4)
+    merged, _, _ = amphion_model._merge_input_ids_with_speech_features(
+        features, torch.tensor([2]), text, ids,
+    )
+    torch.testing.assert_close(merged[0, 0], amphion_model.prompt_embedding.weight[2])
+    torch.testing.assert_close(merged[:, 1:3], features)
+    torch.testing.assert_close(merged[:, 3], text[:, 2])
+
+    amphion_model.config = AmphionASRConfig()
+    with pytest.raises(ValueError, match="default_speech_token_id"):
+        amphion_model._merge_input_ids_with_speech_features(features, torch.tensor([2]), text, ids)
 
 
 def test_amphion_assigns_active_slots_in_batch_order(amphion_model):
