@@ -13,6 +13,7 @@ backbone uses PagedAttention, loaded via ``init_vllm_registered_model``.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
+from functools import cached_property
 from typing import Annotated, Any, Literal, TypeAlias
 
 import torch
@@ -140,12 +141,14 @@ class AmphionASRProcessingInfo(BaseProcessingInfo):
         cfg = self.ctx.model_config.hf_config
         return getattr(cfg, "feature_extractor_type", "whisper")
 
+    @cached_property
+    def _whisper_extractor(self) -> WhisperFeatureExtractor:
+        return WhisperFeatureExtractor.from_pretrained(self.ctx.model_config.model)
+
     def get_feature_extractor(self, **kwargs: object) -> WhisperFeatureExtractor | None:
         if self._get_feat_type() == "kaldi_fbank":
             return None
-        return WhisperFeatureExtractor.from_pretrained(
-            self.ctx.model_config.model,
-        )
+        return self._whisper_extractor
 
     def get_data_parser(self):
         return MultiModalDataParser(
