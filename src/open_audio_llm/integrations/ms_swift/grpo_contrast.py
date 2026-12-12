@@ -46,24 +46,21 @@ def presence_directions(outputs: list[str], solutions: list[str], group_size: in
     return toward_empty, toward_speaking
 
 
-def replace_with_reference(group, sample, encode: Callable[[str], list[int]], special_ids) -> bool:
+def replace_with_reference(sample, end: int, encode: Callable[[str], list[int]], special_ids) -> None:
     """Rewrite ``sample`` as the reference, ending like a finished generation of its group."""
-    finished = next((s for s in group if s.finish_reason == "stop" and s.response_token_ids), None)
-    if finished is None:
-        return False  # no finished generation shows how a completion ends, and no sample stops anyway
     solution = sample.extra["solution"]
-    end = finished.response_token_ids[-1]
     sample.response_token_ids = encode(solution) + ([end] if end in special_ids else [])
     sample.rollout_logprobs = []
     sample.finish_reason = "stop"
     sample.messages = [*sample.messages[:-1], {"role": "assistant", "content": solution}]
-    return True
 
 
 def install_presence_contrast(trainer) -> None:
     rollout = trainer._rollout_samples
     tokenizer = trainer.template.tokenizer
     special_ids = set(tokenizer.all_special_ids)
+    size = trainer.num_generations
+    per_rank = trainer.args.per_device_train_batch_size * trainer.args.steps_per_generation
 
     def encode(text: str) -> list[int]:
         return tokenizer.encode(text, add_special_tokens=False)
@@ -72,15 +69,28 @@ def install_presence_contrast(trainer) -> None:
         samples = rollout(inputs)
         if not trainer.model.training:
             return samples
-        size = trainer.num_generations
-        outputs = [s.messages[-1]["content"] for s in samples]
-        solutions = [s.extra["solution"] for s in samples]
+        outputs = [sample.messages[-1]["content"] for sample in samples]
+        solutions = [sample.extra["solution"] for sample in samples]
+        ends = [sample.response_token_ids[-1] if sample.finish_reason == "stop" and sample.response_token_ids else None
+                for sample in samples]
+        offset = 0
+        if per_rank % size:
+            from accelerate.utils import gather_object
+
+            # GRPO shards the repeated prompts in rank order. Exchange no audio or full token sequences.
+            shards = gather_object([(outputs, solutions, ends)])
+            offset = sum(len(shard[0]) for shard in shards[:trainer.accelerator.process_index])
+            outputs, solutions, ends = ([value for part in column for value in part] for column in zip(*shards))
         replaced = 0
         for index in contrast_indices(outputs, solutions, size):
-            group = samples[index - size + 1: index + 1]
-            replaced += replace_with_reference(group, samples[index], encode, special_ids)
+            end = next((token for token in ends[index - size + 1:index + 1] if token is not None), None)
+            if end is None:
+                continue
+            if offset <= index < offset + len(samples):
+                replace_with_reference(samples[index - offset], end, encode, special_ids)
+            outputs[index] = solutions[index]
+            replaced += 1
         trainer._metrics["train"]["presence_contrast/groups"].append(replaced)
-        outputs = [s.messages[-1]["content"] for s in samples]
         toward_empty, toward_speaking = presence_directions(outputs, solutions, size)
         trainer._metrics["train"]["presence_direction/toward_empty"].append(toward_empty)
         trainer._metrics["train"]["presence_direction/toward_speaking"].append(toward_speaking)

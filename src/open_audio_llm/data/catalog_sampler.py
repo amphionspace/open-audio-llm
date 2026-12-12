@@ -156,8 +156,9 @@ class CatalogBatchSampler(Sampler):
     def migrate_state_dict(self, state, *, world_size, previous_paths):
         """Carry a cursor across a world-size or data-path change of the same recipe.
 
-        The global batch plan does not depend on world size, so a cursor of c
-        batches on each of W ranks covers the first c * W planned batches. The
+        In bucket mode a cursor of c batches on each of W ranks covers the
+        first c * W planned batches. Sorted mode groups and shuffles batches
+        by world size, so the same prefix need not contain the same records. The
         saved signature must match the current records and recipe once current
         paths are mapped back to the paths recorded with the checkpoint.
         """
@@ -165,6 +166,11 @@ class CatalogBatchSampler(Sampler):
         if self._signature(previous, world_size) != state["signature"]:
             raise ValueError(
                 "Cannot migrate Catalog sampler: records or recipe differ beyond the mapped paths and world size"
+            )
+        if self.packing == "sorted" and world_size != self.world_size and state["consumed"]:
+            raise ValueError(
+                "Cannot migrate a nonzero sorted packing cursor across world sizes; "
+                "resume with the original world size or start a new sampling plan"
             )
         planned = state["consumed"] * world_size
         if planned % self.world_size:

@@ -133,6 +133,35 @@ def test_segment_encoder_keeps_native_path_and_sep_gradients():
         assert not torch.equal(encode_segments(tower, changed, [99, 101, 201])[-1], before[-1])
 
 
+def test_rollout_keeps_enrollment_segments_and_validates_each_prompt():
+    from open_audio_llm.audio.target_sot import attach_separator, encode_segments
+    from open_audio_llm.integrations.ms_swift.grpo_vllm_rollout import (
+        VllmAudioRolloutEngine,
+    )
+
+    tower = tiny_tower().eval()
+    attach_separator(tower)
+    features = torch.randn(2, 128, 303)
+    batch = {
+        "input_features": features,
+        "feature_attention_mask": torch.ones(2, 303, dtype=torch.long),
+        "enrollment_lengths": torch.tensor([[99, 103, 0], [0, 0, 0]]),
+    }
+    engine = object.__new__(VllmAudioRolloutEngine)
+    engine.pad_id = 9
+    engine.hf_engine = SimpleNamespace(
+        model=SimpleNamespace(audio_tower=tower, device="cpu", dtype=features.dtype),
+        template=SimpleNamespace(data_collator=lambda items: batch),
+    )
+    expected = [encode_segments(tower, features[0], [99, 103, 101]), encode_segments(tower, features[1], [303])]
+    prompts = [{"input_ids": [9] * len(output)} for output in expected]
+    torch.testing.assert_close(engine._audio_embeddings(prompts), expected)
+    prompts[0]["input_ids"].pop()
+    prompts[1]["input_ids"].append(9)
+    with pytest.raises(ValueError, match="placeholder count"):
+        engine._audio_embeddings(prompts)
+
+
 def test_conditional_template_packs_independent_features(monkeypatch):
     from transformers import WhisperFeatureExtractor
 
@@ -288,7 +317,7 @@ def test_vllm_request_uses_same_segment_embeddings(monkeypatch):
     features, lengths = extract_segments(extractor, list(wavs.values()))
     expected = encode_segments(runner.tower, features[0], lengths)
     request = calls[0][0]
-    torch.testing.assert_close(request["multi_modal_data"]["audio"]["audio_embeds"], expected, rtol=0, atol=0)
+    torch.testing.assert_close(request["multi_modal_data"]["audio"]["audio_embeds"], expected.unsqueeze(0), rtol=0, atol=0)
     assert request["prompt"].startswith(target_prompt(1, "targets_only"))
     assert request["prompt"].count("<|audio_pad|>") == 1
     runner.max_model_len = 25

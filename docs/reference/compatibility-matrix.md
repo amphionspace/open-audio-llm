@@ -7,5 +7,5 @@
 | LLM | `AutoModelForCausalLM` with `inputs_embeds` | unsupported LMs need adapters |
 | Audio encoders | Qwen3-ASR, Qwen3-Omni adapters | Zipformer legacy adapter |
 | Training | ms-swift SFT/GRPO | legacy `src/train.py` during migration |
-| Serving | vLLM 0.32 serving profile (CUDA 12.9) | HF `generate` fallback; GRPO in-process rollout stays on vLLM 0.18 |
+| Serving | vLLM 0.32.0 (CUDA 12.9), including GRPO rollout | HF `generate` is a separate backend; see [training environment limits](../get-started/installation.md) |
 | k2 | not required | legacy Zipformer training only |

@@ -328,6 +328,21 @@ def test_migration_rejects_unproven_identity(previous_paths, world_size, match):
             old.state_dict(), world_size=2, previous_paths={"/new": "/old"})
 
 
+def test_sorted_migration_rejects_world_size_change_after_consumption():
+    data = dataset([{}], [64], durations=list(range(1, 65)),
+                   batching={"packing": "sorted", "max_samples": 1, "accumulation": 2})
+    old = CatalogBatchSampler(data, world_size=2)
+    new = CatalogBatchSampler(data, world_size=4)
+    initial = new.migrate_state_dict(old.state_dict(), world_size=2, previous_paths={})
+    assert initial["consumed"] == 0
+    for _ in range(8):
+        old.mark_consumed()
+    state = old.state_dict()
+    with pytest.raises(ValueError, match="sorted packing cursor"):
+        new.migrate_state_dict(state, world_size=2, previous_paths={})
+    assert old.migrate_state_dict(state, world_size=2, previous_paths={}) == state
+
+
 def test_migration_rejects_cursor_that_does_not_split():
     ds = dataset([{}], [12])
     old = CatalogBatchSampler(ds, world_size=2)

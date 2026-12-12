@@ -1,9 +1,7 @@
 """vLLM general plugin entry point.
 
-The default rollout path uses vLLM's generic Transformers backend plus
-``patch_registry_subprocess.py``. The direct registry path is kept behind an
-explicit opt-in because vLLM 0.18 can segfault while importing its registry in
-some environments.
+The default rollout path uses vLLM's generic Transformers backend. Custom
+architectures are registered only when selected by the runtime configuration.
 """
 
 

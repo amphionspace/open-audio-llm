@@ -70,7 +70,7 @@ YAML 只使用 PyYAML，无多层继承。`runtime` 指定解释器、工作目�
 
 本项目要部署的 checkpoint 用 vLLM 推理、评测和比较，启动前检查配置后端与目标解释器中的 vLLM；HTTP 评测检查服务 `/version`，客户端无需安装模型运行时。示例实验核验实际引擎 `backend` 和类来源并保存 runtime 证据。第三方基线（含 AntSpeaker）使用官方推荐推理方式并固定版本，在独立进程中运行，后端记入快照；存疑项隔离，不恢复人工听审。
 
-Compose 使用 `open-audio-llm deploy --config examples/configs/deploy/vllm.yaml --dry-run` 预览，去掉 `--dry-run` 后生成有效文件并执行 YAML 中的 `operation`，示例默认只做 `config` 检查。需要部署时在配置写明 `operation: [up, --build]`。模型只读挂载、GPU 约束、绑定地址和镜像版本沿用原 profile；容器读取独立服务 YAML。vLLM serving 仍为 constraints 固定的 0.18.0，常规 vLLM 依赖仍为 0.17.0；没有构建或启动镜像验证，需在对应 CUDA/驱动环境部署验证。
+Compose 使用 `open-audio-llm deploy --config examples/configs/deploy/vllm.yaml --dry-run` 预览，去掉 `--dry-run` 后生成有效文件并执行 YAML 中的 `operation`，示例默认只做 `config` 检查。需要部署时在配置写明 `operation: [up, --build]`。模型只读挂载、GPU 约束、绑定地址和镜像版本沿用原 profile；容器读取独立服务 YAML。推理和部署均使用 `constraints/vllm-serving.txt` 固定的 vLLM 0.32.0，需在对应 CUDA/驱动环境部署验证。
 
 本地旧实验迁移工具 `scripts/migrate_experiments.py` 先预览路径映射，`--apply` 在进程与文件占用检查通过后重命名，并按文件大小/inode 和符号链接核验；不复制权重。`scripts/configure_clean_events.py --root ... --write` 从保存的实际训练参数生成配置及导航，拒绝覆盖已有不同内容。原始脚本保存在 `shared/legacy-scripts`，当前脚本从生效配置获取实验路径。
 

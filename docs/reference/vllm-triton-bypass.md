@@ -32,31 +32,9 @@ audio 路径与 Triton embedding 路径输出一致。
 
 ## 安装
 
-在 vLLM 服务环境安装目标仓库，确保 vLLM 能发现 `vllm.general_plugins`
-entry point。服务环境必须固定 vLLM/PyTorch 的 CUDA 版本；在 CUDA 12.8
-驱动机器上不要直接安装未约束的最新版 vLLM，否则可能解析到 CUDA 13 的
-PyTorch wheel 并在启动时报 `Failed to infer device type`。
-
-```bash
-source /path/to/miniconda3/etc/profile.d/conda.sh
-conda create -n vllm python=3.12 -y
-conda activate vllm
-cd /path/to/open-audio-llm
-python -m pip install -U pip
-python -m pip install -e ".[vllm]" -c constraints/vllm-cu128.txt
-python -m pip check
-python - <<'PY'
-import torch
-import vllm
-
-print("torch", torch.__version__, torch.version.cuda)
-print("cuda", torch.cuda.is_available(), torch.cuda.device_count())
-print("vllm", vllm.__version__)
-PY
-```
-
-上面的 `.[vllm]` 路径保留远端 CUDA 12.8 通用约束线。Qwen3-ASR serving 和
-Compose 镜像使用 `constraints/vllm-serving.txt` 中的 vLLM 0.32 已验证线。
+按[安装指南](../get-started/installation.md#vllm-serving-环境)安装 `.[vllm]`，
+确保 vLLM 能发现 `vllm.general_plugins` entry point。推理和 Compose 镜像均使用
+`constraints/vllm-serving.txt` 中的 vLLM 0.32.0、CUDA 12.9 组合。
 constraints 文件只写 canonical
 package pins，不写 extras；需要 HTTP client 时在 install 命令中请求
 `tritonclient[http]`。运行时镜像还必须包含 C 编译器，例如

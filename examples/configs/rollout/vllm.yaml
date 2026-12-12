@@ -11,14 +11,15 @@ task:
   module: swift.cli.rollout
   arguments:
     --model: {path: '{attempt}/artifacts/model'}
+    --model_type: audio_llm
     --external_plugins:
       - {path: ../../../src/open_audio_llm/integrations/ms_swift/register_audio_llm.py}
-      - {path: ../../../src/open_audio_llm/integrations/vllm/patch_registry_subprocess.py}
     --vllm_tensor_parallel_size: 1
     --vllm_data_parallel_size: 1
     --vllm_gpu_memory_utilization: 0.9
     --vllm_max_model_len: 1024
     --vllm_enforce_eager: true
+    --host: 127.0.0.1
     --port: 8006
 recording:
   attempts_dir: {path: ../../../runs/vllm-rollout/tasks/serve/attempts}

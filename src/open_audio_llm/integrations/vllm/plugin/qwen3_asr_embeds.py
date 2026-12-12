@@ -15,6 +15,7 @@ import torch
 from transformers.feature_extraction_utils import BatchFeature
 
 from vllm.config.multimodal import BaseDummyOptions
+from vllm.inputs import ModalityData, MultiModalDataDict
 from vllm.model_executor.models.interfaces import MultiModalEmbeddings
 from vllm.model_executor.models.qwen3_asr import (
     Qwen3ASRDummyInputsBuilder,
@@ -31,13 +32,9 @@ from vllm.multimodal.inputs import (
     MultiModalFieldConfig,
     MultiModalKwargsItems,
 )
-# ModalityData and MultiModalDataDict moved from vllm.multimodal.inputs (0.18) to
-# vllm.inputs (0.32); vllm.multimodal.parse imports them in both.
 from vllm.multimodal.parse import (
     DictEmbeddingItems,
-    ModalityData,
     ModalityDataItems,
-    MultiModalDataDict,
     MultiModalDataItems,
     MultiModalDataParser,
 )
@@ -130,22 +127,6 @@ class Qwen3ASREmbedDummyInputsBuilder(Qwen3ASRDummyInputsBuilder):
 
 
 class Qwen3ASREmbedMultiModalProcessor(Qwen3ASRMultiModalProcessor):
-    def _call_hf_processor(self, *args, **kwargs) -> BatchFeature:
-        # vLLM 0.18 (the GRPO training rollout) passes prompt, mm_data, mm_kwargs and
-        # tok_kwargs, by keyword from _apply_hf_processor_text_mm, and calls the HF
-        # processor even without raw audio. For pre-computed embeddings, tokenise the
-        # prompt only; multimodal kwargs are carried separately by vLLM's
-        # MultiModalKwargsItems. vLLM 0.32 (serving) passes (hf_data, hf_kwargs) and
-        # skips the HF processor for embeddings.
-        if "mm_data" in kwargs or len(args) == 4:
-            prompt = kwargs["prompt"] if "prompt" in kwargs else args[0]
-            mm_data = kwargs["mm_data"] if "mm_data" in kwargs else args[1]
-            if not (mm_data.get("audios") or mm_data.get("audio")):
-                tokenizer = self.info.get_tokenizer()
-                prompt_ids = tokenizer.encode(prompt, add_special_tokens=False)
-                return BatchFeature(dict(input_ids=[prompt_ids]), tensor_type="pt")
-        return super()._call_hf_processor(*args, **kwargs)
-
     def _get_mm_fields_config(
         self,
         hf_inputs: BatchFeature,
@@ -179,7 +160,7 @@ class Qwen3ASREmbedMultiModalProcessor(Qwen3ASRMultiModalProcessor):
         return [
             PromptReplacement(
                 modality="audio",
-                target=processor.audio_token,
+                target=[audio_token_id],
                 replacement=get_replacement,
             )
         ]
