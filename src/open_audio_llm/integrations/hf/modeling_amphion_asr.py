@@ -171,6 +171,7 @@ class OmniMoeAudioEncoderWrapper(AudioEncoderWrapper):
         from transformers.models.qwen3_omni_moe.modeling_qwen3_omni_moe import (
             Qwen3OmniMoeAudioEncoder,
         )
+        config_dict.setdefault("n_window", 50)
         cfg = Qwen3OmniMoeAudioEncoderConfig(**config_dict)
         self.encoder = Qwen3OmniMoeAudioEncoder(cfg)
         self._strip_proj()
