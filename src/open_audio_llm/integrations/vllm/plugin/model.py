@@ -5,6 +5,7 @@ from __future__ import annotations
 from functools import cached_property
 
 from torch import nn
+from torch.nn.utils.rnn import pad_sequence
 from transformers import WhisperFeatureExtractor
 from transformers.models.auto.modeling_auto import MODEL_FOR_CAUSAL_LM_MAPPING_NAMES
 from vllm.config import VllmConfig
@@ -65,10 +66,16 @@ class AudioLLMDummyInputs(BaseDummyInputsBuilder[AudioLLMProcessingInfo]):
 class AudioLLMProcessor(BaseMultiModalProcessor[AudioLLMProcessingInfo]):
     def _call_hf_processor(self, hf_data, hf_kwargs):
         extractor = self.info.extractor
-        batch = extractor(hf_data["audio"], sampling_rate=extractor.sampling_rate,
-                          return_attention_mask=True, return_tensors="pt")
+        audios = hf_data["audio"]
+        padded_samples = max(map(len, audios)) + extractor.n_fft
+        batch = extractor(
+            audios, sampling_rate=extractor.sampling_rate,
+            max_length=min(padded_samples, extractor.n_samples), pad_to_multiple_of=extractor.hop_length,
+            return_attention_mask=True, return_tensors="pt",
+        )
         batch["feature_lens"] = batch.pop("attention_mask").sum(-1).long()
-        batch["input_features"] = batch["input_features"].transpose(1, 2).contiguous()
+        frames = int(batch["feature_lens"].max())
+        batch["input_features"] = batch["input_features"][..., :frames].transpose(1, 2).contiguous()
         return batch
 
     def _get_mm_fields_config(self, hf_inputs, hf_processor_mm_kwargs):
@@ -116,7 +123,9 @@ class AudioLLMForVLLM(nn.Module, SupportsMultiModal):
         if "input_features" not in kwargs:
             return []
         lengths = kwargs["feature_lens"].long()
-        features = kwargs["input_features"][:, :int(lengths.max())]
+        features = kwargs["input_features"]
+        if isinstance(features, list):
+            features = pad_sequence(features, batch_first=True)
         dtype = next(self.connector.parameters()).dtype
         hidden, lengths = self.audio_tower(features.to(dtype), lengths)
         projected, lengths = self.connector(hidden, lengths)

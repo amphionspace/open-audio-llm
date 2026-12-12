@@ -39,8 +39,11 @@ def test_audio_rollout_matches_placeholder_counts_to_projected_slots(connector_t
     )
     info = AudioLLMProcessingInfo(SimpleNamespace(get_hf_config=lambda: config, tokenizer=object()))
     processor = AudioLLMProcessor(info, AudioLLMDummyInputs(info))
-    audio = [np.zeros(samples, dtype=np.float32) for samples in (16000, 3200)]
+    generator = np.random.default_rng(47)
+    audio = [generator.standard_normal(samples, dtype=np.float32) for samples in (16001, 3200)]
     batch = processor._call_hf_processor({"audio": audio}, {})
+    assert batch["feature_lens"].tolist() == [101, 20]
+    assert batch["input_features"].shape == (2, 101, 4)
     fields = processor._get_mm_fields_config(batch, {})
     inputs = MultiModalKwargsItems.from_hf_inputs(batch, fields)
     (update,) = processor._get_prompt_updates({}, {}, inputs)
@@ -51,9 +54,38 @@ def test_audio_rollout_matches_placeholder_counts_to_projected_slots(connector_t
     torch.nn.Module.__init__(model)
     model.audio_tower = audio_tower_registry.build("identity", config.audio_tower_config)
     model.connector = connector_registry.build(connector_type, config.connector_config).bfloat16()
+    model.eval()
     slots = model.embed_multimodal(**inputs.get_data())
     assert [slot.shape for slot in slots] == [(count, 8) for count in counts]
     assert all(slot.dtype == torch.bfloat16 for slot in slots)
+
+    items = []
+    for waveform in audio:
+        single = processor._call_hf_processor({"audio": [waveform]}, {})
+        items.extend(MultiModalKwargsItems.from_hf_inputs(single, fields)["audio"])
+    combined = MultiModalKwargsItems({"audio": items}).get_data()
+    torch.testing.assert_close(model.embed_multimodal(**combined), slots)
+
+
+def test_rollout_preserves_whisper_frames_with_bounded_padding():
+    pytest.importorskip("vllm")
+    from open_audio_llm.integrations.vllm.plugin.model import (
+        AudioLLMDummyInputs,
+        AudioLLMProcessingInfo,
+        AudioLLMProcessor,
+    )
+
+    config = AudioLLMConfig(audio_tower_config={"input_dim": 128})
+    info = AudioLLMProcessingInfo(SimpleNamespace(get_hf_config=lambda: config, tokenizer=object()))
+    processor = AudioLLMProcessor(info, AudioLLMDummyInputs(info))
+    generator = np.random.default_rng(47)
+    for samples in (1, 201, 16001, info.extractor.n_samples + 1):
+        audio = [generator.standard_normal(samples, dtype=np.float32)]
+        reference = info.extractor(audio, sampling_rate=16000, return_tensors="pt", return_attention_mask=True)
+        frames = int(reference.attention_mask.sum())
+        batch = processor._call_hf_processor({"audio": audio}, {})
+        assert batch["feature_lens"].tolist() == [frames]
+        torch.testing.assert_close(batch["input_features"], reference.input_features[..., :frames].transpose(1, 2))
 
 
 @pytest.mark.parametrize("connector_type, frames", [("mean_pool", 0), ("mlp_downsample", 1)])
