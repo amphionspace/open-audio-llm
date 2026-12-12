@@ -15,7 +15,10 @@ def test_vllm_token_estimate_uses_tower_and_connector_rate():
     assert out.tolist() == [5, 3]
 
 
-def test_audio_rollout_matches_placeholder_counts_to_projected_slots():
+@pytest.mark.parametrize(
+    "connector_type, counts", [("mlp_downsample", [50, 10]), ("mean_pool", [1, 1])]
+)
+def test_audio_rollout_matches_placeholder_counts_to_projected_slots(connector_type, counts):
     pytest.importorskip("vllm")
     from vllm.multimodal.inputs import MultiModalKwargsItems
 
@@ -29,7 +32,9 @@ def test_audio_rollout_matches_placeholder_counts_to_projected_slots():
 
     config = AudioLLMConfig(
         audio_tower_config={"input_dim": 4, "output_dim": 4},
-        connector_config={"input_dim": 4, "output_dim": 8, "downsample_rate": 2},
+        connector_config={
+            "type": connector_type, "input_dim": 4, "output_dim": 8, "downsample_rate": 2,
+        },
         default_speech_token_id=13,
     )
     info = AudioLLMProcessingInfo(SimpleNamespace(get_hf_config=lambda: config, tokenizer=object()))
@@ -40,12 +45,12 @@ def test_audio_rollout_matches_placeholder_counts_to_projected_slots():
     inputs = MultiModalKwargsItems.from_hf_inputs(batch, fields)
     (update,) = processor._get_prompt_updates({}, {}, inputs)
     assert update.target == [13]
-    assert [update.replacement(index) for index in range(2)] == [[13] * 50, [13] * 10]
+    assert [update.replacement(index) for index in range(2)] == [[13] * count for count in counts]
 
     model = AudioLLMForVLLM.__new__(AudioLLMForVLLM)
     torch.nn.Module.__init__(model)
     model.audio_tower = audio_tower_registry.build("identity", config.audio_tower_config)
-    model.connector = connector_registry.build("mlp_downsample", config.connector_config).bfloat16()
+    model.connector = connector_registry.build(connector_type, config.connector_config).bfloat16()
     slots = model.embed_multimodal(**inputs.get_data())
-    assert [slot.shape for slot in slots] == [(50, 8), (10, 8)]
+    assert [slot.shape for slot in slots] == [(count, 8) for count in counts]
     assert all(slot.dtype == torch.bfloat16 for slot in slots)

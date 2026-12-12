@@ -20,4 +20,4 @@ class MeanPoolConnector(Connector):
         pooled = []
         for i, length in enumerate(lengths.tolist()):
             pooled.append(hidden[i, : max(int(length), 1)].mean(dim=0, keepdim=True))
-        return torch.stack(pooled, dim=0).squeeze(1).unsqueeze(1), lengths.new_ones(lengths.shape)
+        return self.proj(torch.stack(pooled)), lengths.new_ones(lengths.shape)

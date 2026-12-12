@@ -122,7 +122,8 @@ class AudioLLMForConditionalGeneration(AudioLLMPreTrainedModel):
         features = features[:, :max_len, :]
         tower_dtype = next(self.audio_tower.parameters(), features).dtype
         hidden, hidden_lengths = self.audio_tower(features.to(tower_dtype), lengths)
-        return self.connector(hidden, hidden_lengths)
+        connector_dtype = next(self.connector.parameters(), hidden).dtype
+        return self.connector(hidden.to(connector_dtype), hidden_lengths)
 
     @staticmethod
     def _as_list(value):
