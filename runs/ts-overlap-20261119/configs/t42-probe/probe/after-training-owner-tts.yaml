@@ -1,0 +1,21 @@
+# tasks/42：机主探针的插话对照（tts 组，数据线 12-12 出版），由 probe/after-training-owner.yaml 换评测集。
+suite_id: asr-regression-native@1
+model_name: whitebox-merge-v18a-es116inc
+evaluator: ts-asr
+eval_set: asr/ts-asr-owner-probe-tts@v1-20261212
+tsasr_server_url: http://127.0.0.1:18721
+tsasr_served_model: v18a-es116inc-tsasr-18721
+worker_timeout: 600
+output_root: /workspace/data/ae-runs/whitebox-merge-v18a-es116inc
+parameters:
+  split_group: evaluation
+  samples_per_source: 0
+  batch_size: 32
+  max_new_tokens: 512
+  seed: 42
+  enroll_seconds: 5
+wandb:
+  entity: 1016097967-amphion
+  project: open-audio-llm
+publish:
+  enabled: false
