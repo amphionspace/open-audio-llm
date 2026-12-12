@@ -201,54 +201,16 @@ class Qwen3ASRForVLLMWithEmbeds(Qwen3ASRForConditionalGeneration):
         input_tokens: list[int],
         mm_features: list[MultiModalFeatureSpec],
     ) -> tuple[torch.Tensor, int]:
+        """Each expanded audio token advances all three position axes by one."""
         seq_len = len(input_tokens)
-        if not mm_features:
-            llm_positions = (
-                torch.arange(seq_len, dtype=torch.long).view(1, -1).expand(3, -1)
-            )
-            return llm_positions.clone(), 0
-
-        llm_pos_ids_list: list[torch.Tensor] = []
-        st = 0
-
-        for mm_feature in sorted(mm_features, key=lambda f: f.mm_position.offset):
-            offset = mm_feature.mm_position.offset
-            # One placeholder token per audio embedding, for features and embeds alike.
-            # vLLM 0.32 drops mm_feature.data for a prefix that is already covered.
-            audio_len = mm_feature.mm_position.length
-
-            text_len = offset - st
-            st_idx = llm_pos_ids_list[-1].max() + 1 if llm_pos_ids_list else 0
-            text_positions = (
-                torch.arange(text_len, dtype=torch.long).view(1, -1).expand(3, -1)
-                + st_idx
-            )
-            llm_pos_ids_list.append(text_positions)
-            st_idx = st_idx + text_len
-
-            audio_positions = (
-                torch.arange(audio_len, dtype=torch.long).view(1, -1).expand(3, -1)
-                + st_idx
-            )
-            llm_pos_ids_list.append(audio_positions)
-
-            st = offset + audio_len
-
-        if st < seq_len:
-            st_idx = llm_pos_ids_list[-1].max() + 1 if llm_pos_ids_list else 0
-            text_len = seq_len - st
-            final_text_positions = (
-                torch.arange(text_len, dtype=torch.long).view(1, -1).expand(3, -1)
-                + st_idx
-            )
-            llm_pos_ids_list.append(final_text_positions)
-
-        llm_positions = torch.cat(llm_pos_ids_list, dim=1).reshape(3, -1)
-        if llm_positions.shape[1] != seq_len:
-            raise RuntimeError("Position ids length mismatch with input ids length")
-
-        mrope_position_delta = (llm_positions.max() + 1 - seq_len).item()
-        return llm_positions, mrope_position_delta
+        previous_end = 0
+        for feature in sorted(mm_features, key=lambda item: item.mm_position.offset):
+            span = feature.mm_position
+            if span.offset < previous_end or span.length <= 0 or span.offset + span.length > seq_len:
+                raise ValueError(f"Invalid audio placeholder at offset {span.offset} with length {span.length}")
+            previous_end = span.offset + span.length
+        positions = torch.arange(seq_len, dtype=torch.long).expand(3, -1)
+        return positions.clone(), 0
 
 
 @MULTIMODAL_REGISTRY.register_processor(
