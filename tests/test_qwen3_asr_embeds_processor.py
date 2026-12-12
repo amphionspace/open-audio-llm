@@ -7,19 +7,36 @@ import torch
 pytest.importorskip("vllm")
 
 
-def test_embeddings_bypass_hf_processor():
+def test_qwen3_tensor_waveform_uses_audio_processor():
+    from vllm.multimodal.parse import AudioProcessorItems
+
+    from open_audio_llm.integrations.vllm.plugin.qwen3_asr_embeds import (
+        Qwen3ASREmbedMultiModalDataParser,
+    )
+
+    parser = Qwen3ASREmbedMultiModalDataParser(target_sr=16000, expected_hidden_size=16)
+    waveform = torch.linspace(-1, 1, 3200)
+    items = parser.parse_mm_data({"audio": waveform})
+    assert items.get_all_counts() == {"audio": 1}
+    raw = items.get_items("audio", AudioProcessorItems)
+    np.testing.assert_array_equal(raw.get(0), waveform.numpy())
+
+
+@pytest.mark.parametrize("shape", [(7, 16), (1, 7, 16), (1, 1, 7, 16)])
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_embeddings_bypass_hf_processor(shape, wrapped):
     from open_audio_llm.integrations.vllm.plugin.qwen3_asr_embeds import (
         Qwen3ASREmbedMultiModalDataParser,
         Qwen3ASREmbedMultiModalProcessor,
     )
 
-    embeds = torch.randn(1, 7, 16)
+    embeds = torch.randn(*shape)
     parser = Qwen3ASREmbedMultiModalDataParser(target_sr=16000, expected_hidden_size=16)
-    items = parser.parse_mm_data({"audio": {"audio_embeds": embeds}})
+    items = parser.parse_mm_data({"audio": {"audio_embeds": embeds} if wrapped else embeds})
     assert items.get_all_counts() == {"audio": 1}
     processor = object.__new__(Qwen3ASREmbedMultiModalProcessor)
     result = processor._apply_hf_processor_main(items, {})
-    torch.testing.assert_close(result["audio_embeds"], embeds)
+    torch.testing.assert_close(result["audio_embeds"], embeds.reshape(1, 7, 16))
     processor.info = SimpleNamespace(
         get_hf_processor=lambda: SimpleNamespace(audio_token="<|audio_pad|>"),
         get_tokenizer=lambda: SimpleNamespace(get_vocab=lambda: {"<|audio_pad|>": 42}),
@@ -27,6 +44,43 @@ def test_embeddings_bypass_hf_processor():
     (update,) = processor._get_prompt_updates(items, {}, SimpleNamespace(get_data=lambda: result))
     assert update.target == [42]
     assert update.replacement(0) == [42] * 7
+
+
+@pytest.mark.parametrize("embeds", [torch.zeros(1, 7, 15), [torch.zeros(5, 16), torch.zeros(3, 15)]])
+def test_qwen3_embedding_width_matches_model(embeds):
+    from open_audio_llm.integrations.vllm.plugin.qwen3_asr_embeds import (
+        Qwen3ASREmbedMultiModalDataParser,
+    )
+
+    parser = Qwen3ASREmbedMultiModalDataParser(target_sr=16000, expected_hidden_size=16)
+    with pytest.raises(ValueError, match="hidden dimension"):
+        parser.parse_mm_data({"audio": {"audio_embeds": embeds}})
+
+
+def test_qwen3_ragged_embeddings_keep_one_slot_per_clip():
+    from open_audio_llm.integrations.vllm.plugin.qwen3_asr_embeds import (
+        Qwen3ASREmbedMultiModalDataParser,
+        Qwen3ASREmbedMultiModalProcessor,
+        Qwen3ASRForVLLMWithEmbeds,
+    )
+
+    parser = Qwen3ASREmbedMultiModalDataParser(target_sr=16000, expected_hidden_size=16)
+    clips = [torch.randn(7, 16), torch.randn(3, 16)]
+    items = parser.parse_mm_data({"audio": {"audio_embeds": clips}})
+    assert items.get_all_counts() == {"audio": 2}
+    processor = object.__new__(Qwen3ASREmbedMultiModalProcessor)
+    processor.info = SimpleNamespace(
+        get_hf_processor=lambda: SimpleNamespace(audio_token="<|audio_pad|>"),
+        get_tokenizer=lambda: SimpleNamespace(get_vocab=lambda: {"<|audio_pad|>": 42}),
+    )
+    result = processor._apply_hf_processor_main(items, {})
+    (update,) = processor._get_prompt_updates(items, {}, SimpleNamespace(get_data=lambda: result))
+    model = object.__new__(Qwen3ASRForVLLMWithEmbeds)
+    slots = model.embed_multimodal(**result)
+    torch.testing.assert_close(slots, tuple(clips))
+    assert [update.replacement(index) for index in range(2)] == [[42] * 7, [42] * 3]
+    with pytest.raises(ValueError, match="empty"):
+        parser.parse_mm_data({"audio": {"audio_embeds": [clips[0], clips[1][:0]]}})
 
 
 def test_amphion_spec_handles_raw_audio_without_tokenizing_text():
