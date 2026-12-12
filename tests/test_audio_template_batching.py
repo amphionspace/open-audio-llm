@@ -18,6 +18,8 @@ def audio_template(request, monkeypatch):
     else:
         module, cls = generic, generic.AudioLLMTemplate
     template = object.__new__(cls)
+    template.config = None
+    template.model_info = SimpleNamespace(torch_dtype=torch.float32)
     template.sampling_rate = 16000
     template._hop_length = 160
     template._feature_device = 'cpu'
@@ -62,13 +64,11 @@ def test_variable_length_batch_preserves_frames_lengths_and_slots(
             assert lens.tolist() == [3, 5]
     else:
         output = result["input_features"]
-        assert output.shape == (slots * 2, 2, 5)
+        assert output.shape == (slots * 2, 2, 100 if module.NATIVE_ASR else 5)
         torch.testing.assert_close(output[:slots, :, :3], batch[0]["input_features"])
         assert torch.count_nonzero(output[:slots, :, 3:]) == 0
-        assert (
-            result["feature_attention_mask"].sum(-1).tolist()
-            == [3] * slots + [5] * slots
-        )
+        mask_key = "input_features_mask" if module.NATIVE_ASR else "feature_attention_mask"
+        assert result[mask_key].sum(-1).tolist() == [3] * slots + [5] * slots
     assert batch[0]["input_features"].shape == (
         (slots, 3, 2) if is_generic else (slots, 2, 3)
     )
@@ -113,6 +113,7 @@ def test_encode_preserves_extractor_values_and_decodes_once(
     frames = int(reference["attention_mask"].sum())
     expected = reference["input_features"][..., :frames]
     if module is generic:
+        assert result["tags"] == ["<start_speech><speech><end_speech>"]
         expected = expected.transpose(1, 2)
         assert result["feature_lens"].tolist() == [frames]
     else:

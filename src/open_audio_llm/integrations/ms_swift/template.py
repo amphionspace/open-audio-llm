@@ -10,6 +10,7 @@ import torch
 import torch.nn.functional as F
 
 from open_audio_llm.data.augment import augment_features
+from open_audio_llm.merge.special_tokens import token_id_is_set
 
 try:  # pragma: no cover - optional ms-swift dependency
     from swift.template import Template
@@ -49,7 +50,10 @@ def normalize_audio_sample(row: dict[str, Any]) -> AudioLLMSample:
 class AudioLLMTemplate(Template):
     """ms-swift template that extracts audio features for AudioLLM models."""
 
-    placeholder_tokens = ["<speech>"]
+    def _init_placeholder_tokens(self):
+        speech_id = getattr(self.config, "default_speech_token_id", None)
+        self.placeholder_tokens = [speech_id if token_id_is_set(speech_id) else "<speech>"]
+        super()._init_placeholder_tokens()
 
     def generate(self, model, *args, **kwargs):
         output = super().generate(model, *args, **kwargs)
@@ -75,7 +79,8 @@ class AudioLLMTemplate(Template):
         if feature_extractor is None:
             from transformers import WhisperFeatureExtractor
 
-            feature_size = get_env_args("feature_size", int, 128)
+            tower = getattr(self.config, "audio_tower_config", None)
+            feature_size = get_env_args("feature_size", int, getattr(tower, "input_dim", 128))
             feature_extractor = WhisperFeatureExtractor(
                 feature_size=feature_size,
                 sampling_rate=16000,
@@ -91,9 +96,14 @@ class AudioLLMTemplate(Template):
     def feature_extractor(self):
         return getattr(self, "_feature_extractor", None) or self.processor.feature_extractor
 
-    def replace_tag(self, media_type, index: int, inputs) -> list[str]:
+    def replace_tag(self, media_type, index: int, inputs) -> list[str | list[int]]:
         if media_type != "audio":
             raise ValueError(f"AudioLLMTemplate only supports audio, got {media_type}")
+        ids = [getattr(self.config, name, None) for name in (
+            "start_speech_token_id", "default_speech_token_id", "end_speech_token_id",
+        )]
+        if all(token_id_is_set(token) for token in ids):
+            return [ids]
         return ["<start_speech><speech><end_speech>"]
 
     def _encode(self, inputs) -> dict[str, Any]:

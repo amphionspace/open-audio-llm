@@ -127,6 +127,22 @@ def test_inference_does_not_fall_back_to_transformers(tmp_path, kind):
     assert main([kind, "--config", str(path), "--dry-run"]) == 2
 
 
+def test_audio_rollout_selects_multimodal_architecture(tmp_path, monkeypatch):
+    root = Path(__file__).resolve().parents[1]
+    flag = "OPEN_AUDIO_LLM_ENABLE_EXPERIMENTAL_VLLM_REGISTRY"
+    monkeypatch.delenv(flag, raising=False)
+    config = load_config(root / "examples/configs/rollout/vllm.yaml", tmp_path)
+    assert child_environment(config)[flag] == "1"
+    prepare = command({**config, "task": config["preflight"][0]})
+    assert prepare[prepare.index("--architecture") + 1] == "AudioLLMForConditionalGeneration"
+    train = load_config(root / "examples/configs/train/grpo.yaml", tmp_path)
+    for recipe in (config, train):
+        arguments = recipe["task"]["arguments"]
+        assert arguments["--model_type"] == "audio_llm"
+        assert arguments["--max_length"] == config["task"]["arguments"]["--vllm_max_model_len"]
+        assert arguments["--truncation_strategy"] == "delete"
+
+
 def test_tsasr_configuration_preserves_sep_and_global_attention_without_ambient_overrides(
     monkeypatch,
 ):

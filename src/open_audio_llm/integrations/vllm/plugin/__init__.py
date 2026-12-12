@@ -1,7 +1,6 @@
 """vLLM general plugin entry point.
 
-The default rollout path uses vLLM's generic Transformers backend. Custom
-architectures are registered only when selected by the runtime configuration.
+Custom architectures are registered only when selected by the runtime configuration.
 """
 
 

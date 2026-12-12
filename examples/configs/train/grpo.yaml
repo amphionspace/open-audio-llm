@@ -20,6 +20,9 @@ task:
   arguments:
     --rlhf_type: "grpo"
     --model: {path: "../../../models/open-audio-llm"}
+    --model_type: audio_llm
+    --max_length: 1024
+    --truncation_strategy: delete
     --external_plugins: [{path: "../../../src/open_audio_llm/integrations/ms_swift/register_audio_llm.py"}, {path: "../../../src/open_audio_llm/integrations/ms_swift/rewards/plugin.py"}]
     --reward_funcs: ["asr_format_reward", "asr_accuracy_reward", "hotword_reward"]
     --dataloader_num_workers: 2
