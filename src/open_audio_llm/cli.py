@@ -19,6 +19,7 @@ from pathlib import Path
 import yaml
 
 from .handoff import HANDOFF_SCHEMA_VERSION
+from .integrations.vllm import require_vllm_version
 from .run_config import absolute, child_environment, command, load_config, preview
 from .storage import StorageError, preflight_problems, pull, push, remote_path
 
@@ -154,8 +155,6 @@ def sync_attempt(attempt, storage, status):
 def backend_preflight(config, env):
     task = config["task"]
     if task.get("backend") == "vllm" and not task.get("server_url"):
-        from open_audio_llm.integrations.vllm import require_vllm_version
-
         process = subprocess.run(
             [
                 config["runtime"]["python"],
@@ -179,12 +178,14 @@ def backend_preflight(config, env):
             task["server_url"].rstrip("/") + "/version", timeout=10
         ) as response:
             info = json.load(response)
-        if not info.get("version"):
+        version = info.get("version")
+        if not isinstance(version, str) or not version:
             raise ValueError("vLLM server did not return its runtime version")
+        require_vllm_version(version)
         return {
             "backend": "vllm",
             "server": task["server_url"],
-            "version": info["version"],
+            "version": version,
         }
     return {"backend": task.get("backend", "not-applicable")}
 
