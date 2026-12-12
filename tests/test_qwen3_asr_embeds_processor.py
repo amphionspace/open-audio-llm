@@ -106,6 +106,27 @@ def test_amphion_spec_handles_raw_audio_without_tokenizing_text():
     assert update.target == [23]
 
 
+def test_amphion_reuses_whisper_extractor_only_within_model(tmp_path):
+    from transformers import WhisperFeatureExtractor
+
+    from open_audio_llm.integrations.vllm.plugin.legacy_amphion_asr.amphion_asr import (
+        AmphionASRProcessingInfo,
+    )
+
+    def processing_info(path, backend):
+        config = SimpleNamespace(model=path, hf_config=SimpleNamespace(feature_extractor_type=backend))
+        return AmphionASRProcessingInfo(SimpleNamespace(model_config=config, tokenizer=object()))
+
+    for width in (80, 128):
+        path = tmp_path / str(width)
+        WhisperFeatureExtractor(feature_size=width).save_pretrained(path)
+        info = processing_info(path, "whisper")
+        extractor = info.get_feature_extractor()
+        assert extractor.feature_size == width
+        assert info.get_feature_extractor() is extractor
+    assert processing_info(tmp_path / "no-whisper-config", "kaldi_fbank").get_feature_extractor() is None
+
+
 def test_amphion_whisper_handles_short_audio_without_counting_padding():
     from transformers import WhisperFeatureExtractor
 
