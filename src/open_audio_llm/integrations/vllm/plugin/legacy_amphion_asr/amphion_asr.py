@@ -154,6 +154,7 @@ class AmphionASRProcessingInfo(BaseProcessingInfo):
         return MultiModalDataParser(
             target_sr=_SAMPLING_RATE,
             target_channels=1,
+            expected_hidden_size=self._get_expected_hidden_size(),
         )
 
     def get_supported_mm_limits(self) -> Mapping[str, int | None]:
@@ -312,7 +313,7 @@ class AmphionASRMultiModalProcessor(
         speech_token_id = config.default_speech_token_id
 
         out_mm_data = out_mm_kwargs.get_data()
-        audio_lens = out_mm_data.get("audio_lens", torch.zeros(0))
+        audio_lens = out_mm_data.get("audio_lens")
         audio_embeds = out_mm_data.get("audio_embeds")
 
         proj_cfg = config.projector_config
@@ -327,7 +328,7 @@ class AmphionASRMultiModalProcessor(
             if audio_embeds is None:
                 return None
             if isinstance(audio_embeds, torch.Tensor):
-                if audio_embeds.ndim == 3:
+                if audio_embeds.ndim == 3 and item_idx < len(audio_embeds):
                     return int(audio_embeds[item_idx].shape[0])
                 if audio_embeds.ndim == 2 and item_idx == 0:
                     return int(audio_embeds.shape[0])
@@ -339,7 +340,9 @@ class AmphionASRMultiModalProcessor(
         def get_replacement(item_idx: int):
             token_len = get_embed_len(item_idx)
             if token_len is None:
-                raw_mel_len = int(audio_lens[item_idx].item()) if audio_lens.numel() > 0 else 100
+                if audio_lens is None or item_idx >= len(audio_lens):
+                    raise ValueError(f"Missing audio length or embedding at index {item_idx}")
+                raw_mel_len = int(audio_lens[item_idx])
                 token_len = self._encoder_output_lengths(raw_mel_len, encoder_type) // downsample_rate
             if token_len < 1:
                 raise ValueError(f"Audio at index {item_idx} is too short for the configured encoder and projector")
