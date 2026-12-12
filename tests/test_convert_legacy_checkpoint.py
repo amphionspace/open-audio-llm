@@ -1,5 +1,9 @@
+import json
+import sys
+
 import pytest
 import torch
+from safetensors.torch import load_file
 from tokenizers import Tokenizer
 from tokenizers.models import WordLevel
 from transformers import (
@@ -11,18 +15,14 @@ from transformers import (
 
 from open_audio_llm import AudioLLMForConditionalGeneration
 from open_audio_llm.constants import SPECIAL_TOKENS
+from open_audio_llm.integrations.hf import convert_amphion_to_hf
 from open_audio_llm.integrations.hf.convert_legacy_checkpoint import (
     build_parser,
     convert_checkpoint,
 )
 
 
-@pytest.mark.parametrize("vocab_size, tied", [(8, False), (8, True), (16, False)])
-def test_conversion_preserves_text_rows_and_embeds_added_audio_tokens(
-    tmp_path, vocab_size, tied
-):
-    source = tmp_path / "base"
-    output = tmp_path / "converted"
+def _save_text_model(source, vocab_size, tied):
     tokens = ["[UNK]", "[PAD]", "[EOS]", "a", "b", "c", "d", "e"]
     vocab = {token: index for index, token in enumerate(tokens)}
     tokenizer = PreTrainedTokenizerFast(
@@ -36,6 +36,16 @@ def test_conversion_preserves_text_rows_and_embeds_added_audio_tokens(
         head_dim=8, tie_word_embeddings=tied, eos_token_id=2, pad_token_id=1,
     ))
     base.save_pretrained(source)
+    return base, len(tokens)
+
+
+@pytest.mark.parametrize("vocab_size, tied", [(8, False), (8, True), (16, False)])
+def test_conversion_preserves_text_rows_and_embeds_added_audio_tokens(
+    tmp_path, vocab_size, tied
+):
+    source = tmp_path / "base"
+    output = tmp_path / "converted"
+    base, token_count = _save_text_model(source, vocab_size, tied)
     args = build_parser().parse_args([
         "--llm-path", str(source), "--output-dir", str(output),
         "--audio-tower-type", "identity", "--audio-input-dim", "4", "--audio-output-dim", "4",
@@ -44,7 +54,7 @@ def test_conversion_preserves_text_rows_and_embeds_added_audio_tokens(
     converted = AudioLLMForConditionalGeneration.from_pretrained(output)
     tokenizer = AutoTokenizer.from_pretrained(output)
     ids = tokenizer.convert_tokens_to_ids(SPECIAL_TOKENS)
-    assert ids == list(range(len(tokens), len(tokens) + len(SPECIAL_TOKENS)))
+    assert ids == list(range(token_count, token_count + len(SPECIAL_TOKENS)))
     assert converted.config.default_speech_token_id == ids[0]
     assert converted.get_input_embeddings()(torch.tensor(ids)).shape == (len(ids), 16)
     size = max(vocab_size, len(tokenizer))
@@ -58,3 +68,34 @@ def test_conversion_preserves_text_rows_and_embeds_added_audio_tokens(
     ):
         assert restored.weight.shape == (size, 16)
         torch.testing.assert_close(restored.weight[:vocab_size], original.weight)
+
+
+@pytest.mark.parametrize("vocab_size, tied", [(8, False), (8, True), (16, False)])
+def test_amphion_export_preserves_base_vocabulary(tmp_path, monkeypatch, vocab_size, tied):
+    source = tmp_path / "base"
+    output = tmp_path / "amphion"
+    base, token_count = _save_text_model(source, vocab_size, tied)
+    torch.save({"prompt_embedding.weight": torch.randn(4, 16)}, tmp_path / "checkpoint.pt")
+    torch.save({}, tmp_path / "encoder.pt")
+    (tmp_path / "encoder.json").write_text(json.dumps({"d_model": 32}))
+    monkeypatch.setattr(sys, "argv", [
+        "convert_amphion_to_hf", "--llm-path", str(source), "--output-dir", str(output),
+        "--amphion-ckpt", str(tmp_path / "checkpoint.pt"), "--encoder-type", "qwen3asr",
+        "--encoder-weights", str(tmp_path / "encoder.pt"),
+        "--encoder-config", str(tmp_path / "encoder.json"),
+    ])
+    convert_amphion_to_hf.main()
+    config = json.loads((output / "config.json").read_text())
+    weights = load_file(output / "model.safetensors")
+    size = max(vocab_size, token_count + len(SPECIAL_TOKENS))
+    assert config["text_config"]["vocab_size"] == size
+    assert config["default_speech_token_id"] == token_count
+    inputs = weights["language_model.model.embed_tokens.weight"]
+    assert inputs.shape == (size, 16)
+    torch.testing.assert_close(inputs[:vocab_size], base.get_input_embeddings().weight)
+    if tied:
+        assert "language_model.lm_head.weight" not in weights
+    else:
+        outputs = weights["language_model.lm_head.weight"]
+        assert outputs.shape == inputs.shape
+        torch.testing.assert_close(outputs[:vocab_size], base.get_output_embeddings().weight)

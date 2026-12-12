@@ -53,6 +53,9 @@ from vllm.model_executor.models.utils import (
     maybe_prefix,
 )
 
+from open_audio_llm.audio.qwen3_asr import Qwen3ASRAudioTower
+from open_audio_llm.merge import SlotMerger
+
 _AUDIO_PLACEHOLDER_TOKEN = "<speech>"
 _AUDIO_PLACEHOLDER_FULL = "<start_speech><speech><end_speech>"
 _SAMPLING_RATE = 16_000
@@ -369,6 +372,7 @@ class AmphionASRForVLLM(nn.Module, SupportsMultiModal, SupportsPP):
     hf_to_vllm_mapper = WeightsMapper(
         orig_to_new_prefix={
             "audio_encoder.": "audio_tower.",
+            "prompt_embedding.": "slot_merger.prompt_embedding.",
         },
     )
 
@@ -416,9 +420,7 @@ class AmphionASRForVLLM(nn.Module, SupportsMultiModal, SupportsPP):
             if hasattr(text_config, "hidden_size")
             else 2560
         )
-        self.prompt_embedding = nn.Embedding(
-            config.num_prompt_tokens, hidden_size,
-        )
+        self.slot_merger = SlotMerger(config, hidden_size)
 
         self.make_empty_intermediate_tensors = (
             self.language_model.make_empty_intermediate_tensors
@@ -429,6 +431,10 @@ class AmphionASRForVLLM(nn.Module, SupportsMultiModal, SupportsPP):
     # ------------------------------------------------------------------
 
     def _build_audio_tower(self, config: PretrainedConfig):
+        if config.encoder_type == "qwen3asr":
+            self.audio_tower = Qwen3ASRAudioTower(config.audio_encoder_config)
+            return
+
         import sys
         model_dir = self._vllm_config.model_config.model
         if model_dir not in sys.path:
@@ -551,14 +557,13 @@ class AmphionASRForVLLM(nn.Module, SupportsMultiModal, SupportsPP):
         *,
         is_multimodal: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        if multimodal_embeddings is None or is_multimodal is None:
-            return super().embed_input_ids(input_ids)
-
-        return super().embed_input_ids(
+        embeddings = super().embed_input_ids(
             input_ids,
             multimodal_embeddings=multimodal_embeddings,
             is_multimodal=is_multimodal,
         )
+        self.slot_merger._inject_prompt_embeddings(input_ids, embeddings)
+        return embeddings
 
     # ------------------------------------------------------------------
     # Module prefix mapping for multi-model weight loading

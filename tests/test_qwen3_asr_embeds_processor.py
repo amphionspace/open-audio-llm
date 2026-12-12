@@ -52,6 +52,72 @@ def test_amphion_spec_handles_raw_audio_without_tokenizing_text():
     assert update.target == [23]
 
 
+def test_amphion_qwen3_tower_matches_projected_placeholder_counts():
+    from open_audio_llm.integrations.hf.configuration_amphion_asr import (
+        AmphionASRConfig,
+    )
+    from open_audio_llm.integrations.vllm.plugin.legacy_amphion_asr.amphion_asr import (
+        AmphionASRForVLLM,
+        AmphionASRMultiModalProcessor,
+        AmphionASRMultiModalProjector,
+    )
+
+    config = AmphionASRConfig(
+        audio_encoder_config={
+            "d_model": 32, "encoder_layers": 1, "encoder_attention_heads": 4,
+            "encoder_ffn_dim": 64, "downsample_hidden_size": 8, "output_dim": 16,
+        },
+        projector_config={"encoder_dim": 32, "llm_dim": 8, "downsample_rate": 2},
+        default_speech_token_id=23,
+    )
+    model = AmphionASRForVLLM.__new__(AmphionASRForVLLM)
+    torch.nn.Module.__init__(model)
+    model._build_audio_tower(config)
+    model.multi_modal_projector = AmphionASRMultiModalProjector(config)
+    model.eval()
+    processor = object.__new__(AmphionASRMultiModalProcessor)
+    processor.info = SimpleNamespace(ctx=SimpleNamespace(model_config=SimpleNamespace(hf_config=config)))
+    data = {"audio_features": torch.randn(2, 101, 128), "audio_lens": torch.tensor([101, 23])}
+    (update,) = processor._get_prompt_updates({}, {}, SimpleNamespace(get_data=lambda: data))
+    with torch.inference_mode():
+        slots = model.embed_multimodal(**data)
+    assert [slot.shape for slot in slots] == [(7, 8), (1, 8)]
+    for index, slot in enumerate(slots):
+        assert update.replacement(index) == [23] * len(slot)
+
+
+def test_amphion_uses_checkpoint_prompt_embeddings_around_audio(monkeypatch):
+    from contextlib import nullcontext
+
+    from open_audio_llm.integrations.hf.configuration_amphion_asr import (
+        AmphionASRConfig,
+    )
+    from open_audio_llm.integrations.vllm.plugin.legacy_amphion_asr import amphion_asr
+
+    config = AmphionASRConfig(
+        text_config={"model_type": "qwen3", "vocab_size": 32, "hidden_size": 8},
+        projector_config={"encoder_dim": 4, "llm_dim": 8},
+        default_speech_token_id=9, start_text_token_id=5, end_text_token_id=6,
+        start_speech_token_id=7, end_speech_token_id=8,
+    )
+    model_class = amphion_asr.AmphionASRForVLLM
+    language = SimpleNamespace(embed_input_ids=torch.nn.Embedding(32, 8), make_empty_intermediate_tensors=None)
+    monkeypatch.setattr(model_class, "_build_audio_tower", lambda *args: None)
+    monkeypatch.setattr(model_class, "_mark_language_model", lambda *args: nullcontext())
+    monkeypatch.setattr(model_class, "get_language_model", lambda self: language)
+    monkeypatch.setattr(amphion_asr, "init_vllm_registered_model", lambda **kwargs: language)
+    model = model_class(vllm_config=SimpleNamespace(model_config=SimpleNamespace(hf_config=config)))
+    prompts = torch.randn(4, 8)
+    model.load_weights([("prompt_embedding.weight", prompts)])
+    ids = torch.tensor([5, 1, 6, 7, 9, 9, 8])
+    audio = torch.randn(2, 8)
+    embeddings = model.embed_input_ids(ids, [audio], is_multimodal=ids == 9)
+    torch.testing.assert_close(embeddings[[0, 2, 3, 6]], prompts)
+    torch.testing.assert_close(embeddings[1], language.embed_input_ids.weight[1])
+    torch.testing.assert_close(embeddings[4:6], audio)
+    torch.testing.assert_close(model.embed_input_ids(ids[:4]), embeddings[:4])
+
+
 def test_funasr_transcription_uses_request_metadata():
     from vllm.config.speech_to_text import SpeechToTextParams
 
