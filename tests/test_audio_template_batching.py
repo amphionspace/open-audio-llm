@@ -28,6 +28,20 @@ def audio_template(request, monkeypatch):
     return module, template
 
 
+@pytest.mark.parametrize("audio_template", ["generic"], indirect=True)
+def test_generic_collator_counts_text_only_rows_as_zero_slots(audio_template):
+    _, template = audio_template
+    text = {"input_ids": [1, 2]}
+    audio = {
+        "input_ids": [1, 9, 2],
+        "input_features": torch.zeros(1, 3, 2),
+        "feature_lens": torch.tensor([3]),
+    }
+    assert "input_features" not in template._data_collator([text])
+    with pytest.raises(ValueError, match=r"Mixed audio-slot counts.*\[0, 1\]"):
+        template._data_collator([audio, text])
+
+
 @pytest.mark.parametrize("slots", [1, 2])
 def test_variable_length_batch_preserves_frames_lengths_and_slots(
     audio_template, slots
@@ -72,6 +86,18 @@ def test_variable_length_batch_preserves_frames_lengths_and_slots(
     assert batch[0]["input_features"].shape == (
         (slots, 3, 2) if is_generic else (slots, 2, 3)
     )
+
+
+def test_encode_rejects_empty_audio_alongside_valid_audio(audio_template, monkeypatch):
+    from transformers import WhisperFeatureExtractor
+
+    module, template = audio_template
+    template._feature_extractor = WhisperFeatureExtractor(feature_size=128, chunk_length=1)
+    audio = [np.zeros(samples, dtype=np.float32) for samples in (3200, 0)]
+    monkeypatch.setattr(module, "load_batch", lambda *args, **kwargs: audio)
+    inputs = SimpleNamespace(audios=["valid.wav", "empty.wav"])
+    with pytest.raises(ValueError, match="zero-length audio"):
+        template._encode(inputs)
 
 
 @pytest.mark.parametrize("n_samples", [3200, 1281, 16001, 16000 * 31 + 1])

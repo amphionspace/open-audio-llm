@@ -1,3 +1,4 @@
+import pytest
 import torch
 
 from open_audio_llm.configuration_audio_llm import AudioLLMConfig
@@ -28,3 +29,13 @@ def test_slot_merger_supports_multiple_speech_slots():
     assert labels is None
     assert merged.shape == (1, 9, 4)
     assert mask.sum().item() == 9
+
+
+def test_empty_projected_slot_cannot_silently_remove_a_speech_marker():
+    merger = SlotMerger(AudioLLMConfig(default_speech_token_id=9), hidden_size=4)
+    ids = torch.tensor([[1, 9, 2], [1, 9, 2]])
+    with pytest.raises(ValueError, match="too short"):
+        merger(
+            [torch.randn(2, 3, 4)], [torch.tensor([3, 0])],
+            torch.randn(2, 3, 4), ids, torch.ones_like(ids),
+        )

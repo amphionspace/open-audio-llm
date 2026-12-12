@@ -63,6 +63,11 @@ class SlotMerger(nn.Module):
 
             for slot_idx, pos in enumerate(torch.sort(speech_pos)[0].tolist()):
                 feat_len = int(selected_lengths[slot_idx][i].item())
+                if feat_len < 1:
+                    raise ValueError(
+                        f"Audio at batch index {i}, slot {slot_idx} is too short "
+                        "for the configured tower and connector"
+                    )
                 embed_parts.append(active_embeds[current:pos])
                 embed_parts.append(selected_features[slot_idx][i, :feat_len])
                 if label_parts is not None and active_labels is not None:

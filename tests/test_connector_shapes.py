@@ -56,3 +56,11 @@ def test_mean_pool_projects_only_valid_frames_and_trains_weights():
     torch.testing.assert_close(output, connector.proj(means))
     output.sum().backward()
     torch.testing.assert_close(connector.proj.weight.grad, means.sum((0, 1)).expand(4, -1))
+
+
+@pytest.mark.parametrize("lengths", [[0], [2, 0]])
+def test_mean_pool_rejects_empty_clips_instead_of_pooling_padding(lengths):
+    connector = MeanPoolConnector(ConnectorConfig(input_dim=2, output_dim=4))
+    hidden = torch.zeros(len(lengths), max(lengths), 2)
+    with pytest.raises(ValueError, match="empty audio"):
+        connector(hidden, torch.tensor(lengths))

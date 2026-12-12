@@ -44,7 +44,7 @@ class AudioLLMProcessingInfo(BaseProcessingInfo):
     def audio_tokens(self, frames):
         config = self.get_hf_config()
         if config.connector_config.type == "mean_pool":
-            return 1
+            return int(frames > 0)
         tower = audio_tower_registry.resolve(config.audio_tower_config.type)
         return estimate_audio_tokens(tower, frames, config.connector_config.downsample_rate)
 
