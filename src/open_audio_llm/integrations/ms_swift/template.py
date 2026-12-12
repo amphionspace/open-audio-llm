@@ -10,6 +10,9 @@ import torch
 import torch.nn.functional as F
 
 from open_audio_llm.data.augment import augment_features
+from open_audio_llm.integrations.hf.processing_amphion_asr import (
+    whisper_window_samples,
+)
 from open_audio_llm.merge.special_tokens import token_id_is_set
 
 try:  # pragma: no cover - optional ms-swift dependency
@@ -120,6 +123,7 @@ class AudioLLMTemplate(Template):
         audio_inputs = self.feature_extractor(
             audios,
             sampling_rate=self.sampling_rate,
+            max_length=whisper_window_samples(self.feature_extractor, max(map(len, audios)), truncate=True),
             return_attention_mask=True,
             return_tensors="pt",
         )

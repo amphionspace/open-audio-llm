@@ -116,6 +116,9 @@ from swift.utils import get_env_args, get_logger
 
 from open_audio_llm.data.augment import augment_features
 from open_audio_llm.data.think import THINK_OPEN
+from open_audio_llm.integrations.hf.processing_amphion_asr import (
+    whisper_window_samples,
+)
 
 # ---------------------------------------------------------------------------
 # Audio token count helpers (mirrors Qwen3ASRProcessor logic)
@@ -624,20 +627,13 @@ class Qwen3ASRTemplate(Template):
         finally:
             del inputs._audio_llm_waveforms
 
-        # Preserve the old short-audio window while retaining complete long audio.
-        # A whole final hop keeps feature frames and attention masks aligned.
-        padded_samples = max(
-            self.feature_extractor.n_samples,
-            max((len(wav) + self._hop_length - 1) // self._hop_length
-                for wav in audios) * self._hop_length,
-        )
         audio_inputs = self.feature_extractor(
             audios,
             sampling_rate=self.sampling_rate,
             return_attention_mask=True,
             return_tensors='pt',
             padding='max_length',
-            max_length=padded_samples,
+            max_length=whisper_window_samples(self.feature_extractor, max(map(len, audios)), truncate=False),
             truncation=False,
             device=self._feature_device,
         )
