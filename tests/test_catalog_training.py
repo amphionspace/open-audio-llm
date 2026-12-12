@@ -965,9 +965,12 @@ def test_grpo_catalog_audio_survives_swift_rollout_requests(catalog_config):
     not os.environ.get("OAL_TEST_QWEN3_ASR_HF_DIR"),
     reason="requires a native Transformers Qwen3-ASR checkpoint and CUDA",
 )
-def test_native_grpo_trains_two_steps_with_vllm(catalog_config, tmp_path):
+@pytest.mark.parametrize("world_size", [1, 2])
+def test_native_grpo_trains_two_steps_with_vllm(catalog_config, tmp_path, world_size):
     import open_audio_llm.integrations.ms_swift as integration
 
+    if torch.cuda.device_count() < world_size:
+        pytest.skip(f"requires {world_size} visible GPUs")
     plugins = Path(integration.__file__).parent
     config = tmp_path / "grpo.json"
     output = tmp_path / "training"
@@ -977,14 +980,14 @@ def test_native_grpo_trains_two_steps_with_vllm(catalog_config, tmp_path):
     catalog_config["rollout"] = {"engine": "vllm", "gpu_memory_utilization": 0.15, "max_model_len": 1024}
     config.write_text(json.dumps(catalog_config))
     training = subprocess.run([
-        sys.executable, "-m", "torch.distributed.run", "--standalone", "--nproc_per_node=1",
+        sys.executable, "-m", "torch.distributed.run", "--standalone", f"--nproc_per_node={world_size}",
         "--module", "open_audio_llm.integrations.ms_swift.train", "grpo",
         "--data_config", str(config), "--rlhf_type", "grpo", "--model", os.environ["OAL_TEST_QWEN3_ASR_HF_DIR"],
         "--external_plugins", str(plugins / "register_qwen3_asr.py"), str(plugins / "rewards/plugin.py"),
         "--model_type", "amphion_asr_1.7b", "--use_hf", "true", "--check_model", "false",
         "--tuner_type", "full", "--torch_dtype", "bfloat16", "--attn_impl", "sdpa",
         "--reward_funcs", "qwen3_asr_presence", "--beta", "0", "--use_vllm", "false",
-        "--per_device_train_batch_size", "2", "--gradient_accumulation_steps", "1",
+        "--per_device_train_batch_size", str(2 // world_size), "--gradient_accumulation_steps", "1",
         "--num_generations", "2", "--max_completion_length", "16", "--max_steps", "2",
         "--dataloader_num_workers", "0", "--save_strategy", "no", "--eval_strategy", "no",
         "--logging_steps", "1", "--report_to", "none", "--add_version", "false", "--output_dir", str(output),
@@ -995,6 +998,7 @@ def test_native_grpo_trains_two_steps_with_vllm(catalog_config, tmp_path):
     logs = [json.loads(line) for line in (output / "logging.jsonl").read_text().splitlines()]
     steps = [row for row in logs if "grad_norm" in row]
     assert [row["global_step/max_steps"] for row in steps] == ["1/2", "2/2"]
+    assert all(row["presence_contrast/groups"] == 1 for row in steps)
     assert all(np.isfinite(row["grad_norm"]) for row in steps)
     assert any(row["grad_norm"] > 0 for row in steps)
 
