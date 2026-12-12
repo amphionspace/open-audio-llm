@@ -35,14 +35,16 @@ class DuplexConfig(AudioLLMConfig):
         yield_heads: int = 8,
         ffn_mult: int = 4,
         control_slots: int = 5,
-        # Text loss weights, as in D2 (arXiv 2610.17124): silence is nearly every frame and
-        # opening or closing a reply is one token, so padding is weighted down and the two
-        # turn tokens up. D2's ablation loses turn-taking when either is left at 1.
+        # The defaults are AmphionLive-1.0's published loss: padding, which is nearly every
+        # frame, weighted down to 0.05, and nothing weighted up. A weight w on a class moves
+        # its logit by about log w, so each of these also moves the decoding thresholds.
+        # D2 (arXiv 2610.17124) puts 20 on the tokens that open and close a reply; here
+        # that, and a weight on the one positive frame of an interruption, are arms to
+        # compare at a fixed rate of early starts and false stops.
         pad_loss_weight: float = 0.05,
-        turn_token_loss_weight: float = 20.0,
+        turn_token_loss_weight: float = 1.0,
         yield_loss_weight: float = 1.0,
-        # One frame per interruption is positive; public systems weight such rare events.
-        yield_pos_weight: float = 20.0,
+        yield_pos_weight: float = 1.0,
         # The yield head reads a learned null state instead of the Thinker state on
         # this share of frames, and on whole text-writing spans with the span rate.
         yield_hidden_drop_frame: float = 0.3,

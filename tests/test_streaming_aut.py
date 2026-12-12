@@ -7,12 +7,12 @@ from open_audio_llm.configuration_audio_llm import AudioTowerConfig
 N_MELS = 16
 
 
-def tower(attention: str, window: int = 96, seed: int = 0) -> StreamingAuTTower:
+def tower(attention: str, window: int = 96, seed: int = 0, chunk: int = 1) -> StreamingAuTTower:
     torch.manual_seed(seed)
     config = AudioTowerConfig(
         type="streaming_aut", d_model=32, encoder_layers=2, encoder_attention_heads=4,
         encoder_ffn_dim=64, downsample_hidden_size=8, num_mel_bins=N_MELS,
-        attention=attention, window_frames=window,
+        attention=attention, window_frames=window, causal_chunk_frames=chunk,
     )
     return StreamingAuTTower(config).eval()
 
@@ -65,6 +65,18 @@ def test_causal_frames_do_not_read_later_audio():
         second, _ = model(changed, lengths)
     assert torch.allclose(first[:, :17], second[:, :17], atol=1e-6)
     assert not torch.allclose(first[:, 17], second[:, 17], atol=1e-6)
+
+
+def test_chunked_causal_frames_ignore_batch_padding():
+    model = tower("causal", chunk=2)
+    features = torch.randn(1, 3 * MEL_PER_FRAME, N_MELS)
+    padded = torch.cat([features, torch.randn(1, MEL_PER_FRAME, N_MELS)], dim=1)
+    lengths = torch.tensor([3 * MEL_PER_FRAME])
+    with torch.no_grad():
+        alone, _ = model(features, lengths)
+        batched, _ = model(padded, lengths)
+    # the third frame shares its chunk with the padding frame
+    assert torch.allclose(alone, batched[:, :3], atol=1e-6)
 
 
 def test_block_attention_does_read_later_audio():

@@ -136,6 +136,7 @@ def build_duplex(args: DuplexArguments, bf16: bool) -> DuplexThinker:
     model = DuplexThinker(config, language_model=language_model)
     load_tower(model.audio_tower, args.audio_tower_weights)
     apply_lora(model, args.lora_rank, args.lora_alpha, args.lora_dropout, args.lora_targets)
+    state = {}
     if args.init_from:
         from safetensors.torch import load_file
 
@@ -145,6 +146,9 @@ def build_duplex(args: DuplexArguments, bf16: bool) -> DuplexThinker:
         unexpected = model.load_state_dict(state, strict=False).unexpected_keys
         if unexpected:
             raise ValueError(f"{args.init_from}: unexpected tensors {unexpected[:5]}")
+    if args.connector_lr <= 0 and not any(key.startswith("connector.") for key in state):
+        raise ValueError("the connector would stay frozen at its random start: give --init_from "
+                         "a checkpoint with an aligned connector, or set --connector_lr")
     set_trainable(model, connector=args.connector_lr > 0)
     if args.llm_gradient_checkpointing:
         language_model.gradient_checkpointing_enable()
@@ -191,8 +195,11 @@ class StageTrainer(Trainer):
         common = {"collate_fn": self.collate_fn, "num_workers": workers, "pin_memory": True,
                   "persistent_workers": workers > 0}
         if sampler is not None:
+            # The frame-budget sampler deals its batches out to the ranks itself.
             return DataLoader(dataset, batch_sampler=sampler, **common)
-        return DataLoader(dataset, batch_size=batch_size, shuffle=shuffle, **common)
+        # As in `Trainer`: accelerate gives each rank its own share of a plain loader.
+        return self.accelerator.prepare(
+            DataLoader(dataset, batch_size=batch_size, shuffle=shuffle, **common))
 
     def get_train_dataloader(self):
         return self._loader(self.train_dataset, self.batch_sampler,
@@ -301,7 +308,7 @@ def train_distill(argv: list[str]):
         if section not in data:
             return None
         return WaveDataset(data[section]["manifests"], seconds=data[section].get("seconds", 30.0),
-                           seed=training.seed)
+                           fixed_crops=section == "validation")
 
     training.learning_rate = stage.attention_lr
     trainer = StageTrainer(

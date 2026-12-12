@@ -117,9 +117,12 @@ class WaveDataset(Dataset):
     Each line is `{"audio": path}` with optional `start` and `duration` in seconds and
     `channel` (an index; all channels are averaged without it). Speech, sound events,
     music and noise each come as their own manifests so the mix is explicit.
+
+    A recording longer than `seconds` gives a new random crop each time it comes up, so
+    epochs keep reaching new audio; `fixed_crops` pins one crop per line, for validation.
     """
 
-    def __init__(self, manifests: list[str], *, seconds: float = 30.0, seed: int = 0):
+    def __init__(self, manifests: list[str], *, seconds: float = 30.0, fixed_crops: bool = False):
         self.items: list[dict] = []
         for manifest in manifests:
             for line in Path(manifest).read_text().splitlines():
@@ -129,13 +132,13 @@ class WaveDataset(Dataset):
             raise ValueError("the distillation set is empty")
         frame = HOP * MEL_PER_FRAME
         self.samples = int(seconds * 16000) // frame * frame
-        self.seed = seed
+        self.fixed_crops = fixed_crops
         self._filters = None
 
     def __len__(self) -> int:
         return len(self.items)
 
-    def _wave(self, item: dict, generator: torch.Generator) -> torch.Tensor:
+    def _wave(self, item: dict, generator: torch.Generator | None) -> torch.Tensor:
         import soundfile as sf
 
         with sf.SoundFile(item["audio"]) as handle:
@@ -160,7 +163,8 @@ class WaveDataset(Dataset):
         return torch.from_numpy(np.ascontiguousarray(samples))[: self.samples]
 
     def __getitem__(self, index: int) -> dict:
-        generator = torch.Generator().manual_seed(self.seed * 1_000_003 + index)
+        # Without a generator the crop comes from the loader worker's own random stream.
+        generator = torch.Generator().manual_seed(index) if self.fixed_crops else None
         wave = self._wave(self.items[index], generator)
         if wave.shape[0] < 16000:
             wave = F.pad(wave, (0, 16000 - wave.shape[0]))

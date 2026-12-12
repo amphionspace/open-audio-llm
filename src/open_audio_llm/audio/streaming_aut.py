@@ -162,6 +162,9 @@ class StreamingAuTTower(AudioTower):
                 query = torch.arange(start, end, device=x.device)[:, None]
                 key = torch.arange(left, right, device=x.device)[None, :]
                 mask = (key // chunk <= query // chunk) & (query - key <= lookback)
+                if chunk > 1:
+                    # The later frames of a chunk may be batch padding; no frame reads those.
+                    mask = mask & (valid[:, None, None, left:right] | (key <= query))
                 parts.append(F.scaled_dot_product_attention(
                     q[:, :, start:end], k[:, :, left:right], v[:, :, left:right], attn_mask=mask))
         return attn.merge(torch.cat(parts, dim=2))

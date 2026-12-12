@@ -3,6 +3,10 @@
 Whisper clamps each clip to 8 units below the clip's loudest bin, so a frame's value
 depends on audio that arrives later. A live model cannot have that, so here the floor
 follows the loudest bin *seen so far*.
+
+The framing is Whisper's: mel frame m is a 400-sample window centred on sample 160 * m.
+The last mel frame of an 80 ms block therefore reads 40 samples (2.5 ms) of the next
+block, and a live front end has to hold a block that long before it can be encoded.
 """
 
 from __future__ import annotations

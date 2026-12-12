@@ -140,6 +140,7 @@ def test_training_forward_backpropagates_through_checkpointed_loss():
 
 def test_text_loss_weights_padding_down_and_turn_tokens_up():
     model = tiny_model().eval()
+    model.config.turn_token_loss_weight = 20.0
     sequence, _, _ = session()
     features = torch.randn(sequence.frame_slots.shape[0], 16)
     batch = batch_of(sequence, features)
@@ -159,6 +160,7 @@ def test_text_loss_weights_padding_down_and_turn_tokens_up():
 
 def test_yield_loss_weights_the_rare_positive_frame():
     model = tiny_model().eval()
+    model.config.yield_pos_weight = 20.0
     sequence, _, _ = session()
     batch = batch_of(sequence, torch.randn(sequence.frame_slots.shape[0], 16))
     batch.pop("labels")

@@ -110,3 +110,8 @@ def test_wave_dataset_reads_regions_channels_and_resamples(tmp_path):
     batch = collate_waves([data[0], data[3]])
     assert batch["teacher_features"].shape[:2] == (2, 200)
     assert batch["feature_lens"].tolist() == [200, data[3]["teacher_features"].shape[0]]
+    # a long recording gives a new crop each time in training and the same one in validation
+    torch.manual_seed(0)
+    assert not torch.equal(data[0]["teacher_features"], data[0]["teacher_features"])
+    fixed = WaveDataset([str(manifest)], seconds=2.0, fixed_crops=True)
+    assert torch.equal(fixed[0]["teacher_features"], fixed[0]["teacher_features"])
