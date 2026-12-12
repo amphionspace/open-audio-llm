@@ -251,6 +251,33 @@ def test_ts_auxiliary_inputs_extract_each_clip_once(audio_template, monkeypatch)
     assert len(calls) == len(clips)
 
 
+@pytest.mark.parametrize("audio_template", ["qwen3"], indirect=True)
+@pytest.mark.parametrize("after_audio", [False, True])
+def test_failed_ts_encode_does_not_reuse_features_on_retry(audio_template, monkeypatch, after_audio):
+    from transformers import WhisperFeatureExtractor
+
+    module, template = audio_template
+    template._feature_extractor = WhisperFeatureExtractor(feature_size=128)
+    inputs = SimpleNamespace(audios=[np.ones(3200, dtype=np.float32)], extra_kwargs={
+        "mix_wav": np.ones(4800, dtype=np.float32),
+    })
+
+    def fail_encoding(self, inputs):
+        if after_audio:
+            self.replace_tag("audio", 0, inputs)
+        raise ValueError("text encoding failed")
+
+    monkeypatch.setattr(module.Template, "_encode", fail_encoding)
+    with pytest.raises(ValueError, match="text encoding failed"):
+        template._encode(inputs)
+    assert not hasattr(inputs, "_ts_sep_mel")
+    monkeypatch.setattr(module.Template, "_encode", lambda self, inputs: self.replace_tag("audio", 0, inputs) and {})
+    inputs.extra_kwargs["mix_wav"] = np.zeros(8000, dtype=np.float32)
+    result = template._encode(inputs)
+    assert result["input_features"].shape[-1] == 20 + 50
+    assert not hasattr(inputs, "_ts_sep_mel")
+
+
 def test_ts_encode_aligns_activity_to_mixture_mel_frames_and_collates_with_padding(monkeypatch):
     from transformers import WhisperFeatureExtractor
 

@@ -554,11 +554,12 @@ class Qwen3ASRTemplate(Template):
             self._drop_mix_source(inputs)
             try:
                 encoded = super()._encode(inputs)
+                feat, mask, enroll_n = inputs._ts_sep_mel
             finally:
                 del inputs._audio_llm_waveforms
                 del inputs._ts_mix_wav
-            feat, mask, enroll_n = inputs._ts_sep_mel
-            del inputs._ts_sep_mel
+                if hasattr(inputs, '_ts_sep_mel'):
+                    del inputs._ts_sep_mel
             if clean is not None:
                 encoded['clean_input_features'] = self._clean_mel(clean, feat, enroll_n)
             policy = (getattr(inputs, 'extra_kwargs', None) or {}).get('audio_augmentation')
