@@ -23,7 +23,7 @@ from vllm.model_executor.models.qwen2_5_omni_thinker import (
 )
 from vllm.model_executor.models.qwen3 import Qwen3ForCausalLM
 from vllm.model_executor.models.qwen3_asr import (
-    Qwen3ASRDummyInputsBuilder,
+    Qwen3ASRDummyInputsBuilder as NativeQwen3ASRDummyInputsBuilder,
 )
 from vllm.model_executor.models.qwen3_asr import (
     Qwen3ASRForConditionalGeneration as NativeQwen3ASRForConditionalGeneration,
@@ -148,7 +148,29 @@ class Qwen3ASRProcessingInfo(NativeQwen3ASRProcessingInfo):
         return feature_extractor
 
 
+class Qwen3ASRDummyInputsBuilder(NativeQwen3ASRDummyInputsBuilder):
+    def get_dummy_mm_data(self, seq_len, mm_counts, mm_options):
+        if not tsasr_sep_enabled():
+            return super().get_dummy_mm_data(seq_len, mm_counts, mm_options)
+        extractor = self.info.get_feature_extractor()
+        return {"audio": self._get_dummy_audios(
+            length=int(MAX_ENROLL_SECONDS * extractor.sampling_rate) + extractor.n_samples,
+            num_audios=mm_counts.get("audio", 0),
+            overrides=mm_options.get("audio"),
+        )}
+
+
 class Qwen3ASRMultiModalProcessor(NativeQwen3ASRMultiModalProcessor):
+    def get_dummy_inputs(self, seq_len, mm_counts, mm_options):
+        inputs = super().get_dummy_inputs(seq_len, mm_counts, mm_options)
+        if tsasr_sep_enabled() and mm_counts.get("audio"):
+            audio = inputs.mm_data_items.get_items("audio", AudioProcessorItems).get(0)
+            extractor = self.info.get_feature_extractor()
+            hops = max(1, len(audio) // (2 * extractor.hop_length))
+            seconds = hops * extractor.hop_length / extractor.sampling_rate
+            inputs.hf_processor_mm_kwargs = {"enroll_seconds": min(seconds, MAX_ENROLL_SECONDS)}
+        return inputs
+
     def _call_hf_processor(
         self,
         hf_data: Mapping[str, object],
