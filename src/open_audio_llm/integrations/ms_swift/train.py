@@ -9,6 +9,7 @@ import time
 import logging
 import torch
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 
 from swift.arguments import RLHFArguments, SftArguments
@@ -164,10 +165,6 @@ class CatalogTrainingMixin:
             message_format=message_format,
             collect_metrics=getattr(self.args, "performance_logging", False),
         )
-        if grpo and config.get("grpo") is not None:
-            from .grpo_prompts import GRPOPromptPlan
-
-            train = GRPOPromptPlan(train, **config["grpo"])
         validation = None
         if config.get("validation"):
             raw_eval = grpo or getattr(self.args, "predict_with_generate", False)
@@ -178,6 +175,15 @@ class CatalogTrainingMixin:
                 grpo=grpo,
                 message_format=message_format,
             )
+        if grpo:
+            from .grpo_prompts import GRPOPromptPlan, prepare_grpo_prompt
+
+            if config.get("grpo") is not None:
+                train = GRPOPromptPlan(train, **config["grpo"])
+            else:
+                train.encode = partial(prepare_grpo_prompt, sampling_rate=train.sampling_rate)
+            if validation is not None:
+                validation.encode = partial(prepare_grpo_prompt, sampling_rate=validation.sampling_rate)
         logging.getLogger(__name__).warning(
             "Catalog metadata ready: train=%d validation=%d load_seconds=%.3f",
             len(train), len(validation) if validation is not None else 0,

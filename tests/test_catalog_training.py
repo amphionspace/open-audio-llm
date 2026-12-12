@@ -1,3 +1,4 @@
+import base64
 import json
 import random
 from io import BytesIO
@@ -936,6 +937,25 @@ def test_grpo_reuses_group_audio_and_keeps_reference_out_of_prompt(catalog_confi
     assert group[0] == group[1] == group[2]
     assert all(m["role"] != "assistant" for m in group[0]["messages"])
     assert "hello" in group[0]["solution"]
+
+
+def test_grpo_catalog_audio_survives_swift_rollout_requests(catalog_config):
+    from swift.rl_core.data import GRPOSample
+
+    from open_audio_llm.integrations.ms_swift.train import CatalogTrainingMixin
+
+    pipeline = CatalogTrainingMixin()
+    pipeline.args = SimpleNamespace(_catalog_config=catalog_config, rlhf_type="grpo")
+    train, validation = pipeline._prepare_dataset()
+    for dataset in (train, validation):
+        raw = CatalogSwiftDataset(catalog_config, training=dataset.training, grpo=True)[0]["audios"][0]
+        expected = sf.read(BytesIO(raw), dtype="float32")[0] if isinstance(raw, bytes) else raw
+        sample = GRPOSample.from_row(dataset[0])
+        sample.request_id = "test"
+        request = sample.to_infer_request()
+        audio, rate = sf.read(BytesIO(base64.b64decode(request.audios[0])), dtype="float32")
+        assert rate == dataset.sampling_rate
+        np.testing.assert_array_equal(audio, expected)
 
 
 def test_grpo_deepspeed_scheduler_keeps_parameter_groups_aligned():
