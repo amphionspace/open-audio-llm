@@ -40,10 +40,11 @@ def native_language(language: str) -> str:
 def _wav_bytes(waveform, sampling_rate):
     from io import BytesIO
 
-    import soundfile as sf
+    import numpy as np
+    from scipy.io import wavfile
 
     buffer = BytesIO()
-    sf.write(buffer, waveform, sampling_rate, format="WAV", subtype="FLOAT")
+    wavfile.write(buffer, sampling_rate, np.asarray(waveform, dtype=np.float32))
     return buffer.getvalue()
 
 
