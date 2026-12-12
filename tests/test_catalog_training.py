@@ -999,6 +999,57 @@ def test_native_grpo_trains_two_steps_with_vllm(catalog_config, tmp_path):
     assert any(row["grad_norm"] > 0 for row in steps)
 
 
+@pytest.mark.parametrize(
+    "world_size,shuffle,accumulation,global_step,consumed",
+    [(1, False, 1, 1, 1), (1, True, 2, 3, 6), (2, True, 5, 3, 11)],
+)
+def test_grpo_resume_keeps_prompt_order(world_size, shuffle, accumulation, global_step, consumed):
+    from accelerate import skip_first_batches
+    from accelerate.data_loader import prepare_data_loader
+    from swift.rlhf_trainers import GRPOTrainer
+    from torch.utils.data import DataLoader
+    from trl.trainer.utils import RepeatSampler
+
+    from open_audio_llm.integrations.ms_swift.train import GRPOTrainingCallback
+
+    def make_loader():
+        dataset = list(range(6 * world_size))
+        sampler = RepeatSampler(dataset, mini_repeat_count=2, batch_size=2 * world_size,
+                                repeat_count=2, shuffle=shuffle, seed=42)
+        return prepare_data_loader(DataLoader(dataset, sampler=sampler, batch_size=4),
+                                   num_processes=world_size, process_index=world_size - 1)
+
+    def make_trainer():
+        return SimpleNamespace(
+            model=SimpleNamespace(training=True), template=SimpleNamespace(sequence_parallel_size=1),
+            args=SimpleNamespace(steps_per_generation=2, report_to=[], gradient_accumulation_steps=accumulation,
+                                 ignore_data_skip=False),
+            num_iterations=1, _step=0, _buffered_inputs=None,
+            _generate_and_score_completions=lambda batch: batch.chunk(2),
+        )
+
+    def prompts(trainer, loader):
+        result = []
+        for batch in loader:
+            result.append(GRPOTrainer._prepare_inputs(trainer, batch).tolist())
+            trainer._step += 1
+        return result
+
+    uninterrupted = make_trainer()
+    loader = make_loader()
+    expected = prompts(uninterrupted, loader) + prompts(uninterrupted, loader)
+    resumed = make_trainer()
+    loader = make_loader()
+    GRPOTrainingCallback(resumed, None).on_train_begin(
+        resumed.args, SimpleNamespace(global_step=global_step), None, train_dataloader=loader,
+    )
+    assert resumed._step == consumed
+    actual = prompts(resumed, skip_first_batches(loader, consumed % len(loader)))
+    if consumed < len(loader):
+        actual += prompts(resumed, loader)
+    assert actual == expected[consumed:]
+
+
 def test_grpo_deepspeed_scheduler_keeps_parameter_groups_aligned():
     from open_audio_llm.integrations.ms_swift.train import CatalogTrainingMixin
 
