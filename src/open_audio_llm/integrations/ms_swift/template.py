@@ -124,12 +124,15 @@ class AudioLLMTemplate(Template):
             return_tensors="pt",
         )
         attention_mask = audio_inputs.pop("attention_mask")
-        encoded["feature_lens"] = attention_mask.sum(dim=-1).long()
+        feature_lens = attention_mask.sum(dim=-1).long()
+        if (feature_lens <= 0).any():
+            raise ValueError(f"AudioLLMTemplate: zero-length audio (feature_lens={feature_lens.tolist()})")
+        encoded["feature_lens"] = feature_lens
         # WhisperFeatureExtractor returns (B, n_mels, T); the model consumes B,T,F.
-        max_frames = int(encoded["feature_lens"].max().item())
+        max_frames = int(feature_lens.max().item())
         features = augment_features(
             audio_inputs["input_features"][..., :max_frames],
-            encoded["feature_lens"],
+            feature_lens,
             (getattr(inputs, "extra_kwargs", None) or {}).get("audio_augmentation"),
         )
         encoded["input_features"] = (
@@ -156,6 +159,8 @@ class AudioLLMTemplate(Template):
             return result
 
         slot_counts = {features.shape[0] for features in feature_batches}
+        if len(feature_batches) != len(batch):
+            slot_counts.add(0)
         if len(slot_counts) != 1:
             raise ValueError(
                 "Mixed audio-slot counts in one batch are not supported; "

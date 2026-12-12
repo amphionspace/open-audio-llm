@@ -54,3 +54,25 @@ def test_audio_rollout_matches_placeholder_counts_to_projected_slots(connector_t
     slots = model.embed_multimodal(**inputs.get_data())
     assert [slot.shape for slot in slots] == [(count, 8) for count in counts]
     assert all(slot.dtype == torch.bfloat16 for slot in slots)
+
+
+@pytest.mark.parametrize("connector_type, frames", [("mean_pool", 0), ("mlp_downsample", 1)])
+def test_rollout_rejects_audio_without_a_projected_token(connector_type, frames):
+    pytest.importorskip("vllm")
+    from open_audio_llm.integrations.vllm.plugin.model import (
+        AudioLLMDummyInputs,
+        AudioLLMProcessingInfo,
+        AudioLLMProcessor,
+    )
+
+    config = AudioLLMConfig(
+        connector_config={"type": connector_type, "downsample_rate": 2},
+        default_speech_token_id=13,
+    )
+    info = AudioLLMProcessingInfo(SimpleNamespace(get_hf_config=lambda: config, tokenizer=object()))
+    processor = AudioLLMProcessor(info, AudioLLMDummyInputs(info))
+    inputs = SimpleNamespace(get_data=lambda: {"feature_lens": [frames + 1, frames]})
+    (update,) = processor._get_prompt_updates({}, {}, inputs)
+    assert update.replacement(0) == [13]
+    with pytest.raises(ValueError, match="too short"):
+        update.replacement(1)
