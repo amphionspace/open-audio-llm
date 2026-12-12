@@ -465,6 +465,8 @@ class AmphionASRForConditionalGeneration(AmphionASRPreTrainedModel):
         where all audio segments are concatenated along the batch dim.
         """
         cfg = self.config
+        if cfg.default_speech_token_id is None or cfg.default_speech_token_id < 0:
+            raise ValueError("Audio input requires a valid default_speech_token_id")
         batch_size = input_ids.shape[0]
         if attention_mask is None:
             attention_mask = torch.ones_like(input_ids, dtype=torch.bool)
@@ -488,6 +490,8 @@ class AmphionASRForConditionalGeneration(AmphionASRPreTrainedModel):
                 (cfg.end_speech_token_id, 3),
             ]
             for token_id, weight_idx in _prompt_map:
+                if token_id is None or token_id < 0:
+                    continue
                 positions = (active_ids == token_id).nonzero(as_tuple=True)[0]
                 for p in positions:
                     active_embeds[p] = self.prompt_embedding.weight[weight_idx].to(

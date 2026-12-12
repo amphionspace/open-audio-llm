@@ -193,6 +193,28 @@ def test_amphion_zipformer_processor_uses_kaldi_fbank(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("backend", ["whisper", "kaldi_fbank"])
+def test_amphion_processor_preserves_waveform_batches(tmp_path, backend):
+    _save_text_model(tmp_path / "base", 16, False)
+    processor = AmphionASRProcessor(
+        tokenizer=AutoTokenizer.from_pretrained(tmp_path / "base"), feature_extractor_type=backend,
+    )
+    waveforms = torch.stack([torch.zeros(3200), torch.linspace(-1, 1, 3200)])
+    expected = processor(audio=list(waveforms.numpy()))
+    for audio in (waveforms, waveforms.numpy()):
+        batch = processor(audio=audio)
+        assert batch["input_ids"].shape[0] == 2
+        assert batch["feature_lens"].tolist() == [20, 20]
+        torch.testing.assert_close(batch["input_features"], expected["input_features"])
+    single = processor(audio=waveforms[1].tolist())
+    torch.testing.assert_close(single["input_features"], expected["input_features"][1:])
+    with pytest.raises(ValueError, match="empty audio"):
+        processor(audio=[waveforms[0], waveforms[1, :0]])
+    if backend == "kaldi_fbank":
+        with pytest.raises(ValueError, match="25 ms"):
+            processor(audio=waveforms[:, :160])
+
+
+@pytest.mark.parametrize("backend", ["whisper", "kaldi_fbank"])
 def test_amphion_processor_returns_numpy_for_audio_and_text(tmp_path, backend):
     _save_text_model(tmp_path / "base", 16, False)
     processor = AmphionASRProcessor(
