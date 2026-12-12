@@ -189,6 +189,22 @@ def test_prefix_continuation_scores_the_forced_prefix(threshold):
     assert "prompt_logprobs" not in response
 
 
+@pytest.mark.parametrize("token_logprob, rejected", [(-1.3, True), (-0.1, False)])
+def test_numbered_tokens_use_decoded_bytes_for_asr_markers(threshold, token_logprob, rejected):
+    upstream = completion(HEADER + ["字", "<|im_end|>"], [0, 0, 0, token_logprob, -0.01])
+    logprobs = upstream["choices"][0]["logprobs"]
+    for index, entry in enumerate(logprobs["content"]):
+        entry["bytes"] = list(entry["token"].encode())
+        entry["token"] = f"token_id:{index}"
+    request = {"model": "asr", "messages": AUDIO, "logprobs": True, "return_tokens_as_token_ids": True}
+    _, _, body = run(gate.ConfidenceGate(FakeVLLM(upstream)), request)
+    response = json.loads(body)
+    report = response["amphion_confidence"]
+    assert report["head_tokens"] == 1
+    assert report["rejected"] is rejected
+    assert response["choices"][0]["logprobs"] == (None if rejected else logprobs)
+
+
 def test_client_logprobs_are_kept_when_passed(threshold):
     tokens = HEADER + ["好", "<|im_end|>"]
     _, _, body = run(gate.ConfidenceGate(FakeVLLM(completion(tokens, [0, 0, 0, -0.1, -0.1]))),
