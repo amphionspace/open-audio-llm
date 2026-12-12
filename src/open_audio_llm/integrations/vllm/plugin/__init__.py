@@ -4,6 +4,23 @@ Custom architectures are registered only when selected by the runtime configurat
 """
 
 
+def _validate_tsasr_request_mm_kwargs(*, mm_processor_kwargs, media_io_kwargs, trust_request_mm_kwargs):
+    """Allow only the TS-ASR split point through the vLLM 0.32 online request guard."""
+    from vllm.entrypoints.generate.base.protocol import validate_request_mm_kwargs
+    from vllm.exceptions import VLLMValidationError
+
+    if mm_processor_kwargs and mm_processor_kwargs.keys() == {"enroll_seconds"}:
+        seconds = mm_processor_kwargs["enroll_seconds"]
+        if isinstance(seconds, bool) or not isinstance(seconds, (int, float)):
+            raise VLLMValidationError("enroll_seconds must be a number", parameter="mm_processor_kwargs")
+        mm_processor_kwargs = None
+    validate_request_mm_kwargs(
+        mm_processor_kwargs=mm_processor_kwargs,
+        media_io_kwargs=media_io_kwargs,
+        trust_request_mm_kwargs=trust_request_mm_kwargs,
+    )
+
+
 def register():
     import os
 
@@ -48,6 +65,11 @@ def register():
 
     # Speculative draft for checkpoints with a jointly trained MTP module (``<checkpoint>/mtp``).
     vllm_mtp.register()
+
+    if enable_ts_sep:
+        from vllm.renderers import online_renderer
+
+        online_renderer.validate_request_mm_kwargs = _validate_tsasr_request_mm_kwargs
 
     if enable_target_sot:
         ModelRegistry.register_model(

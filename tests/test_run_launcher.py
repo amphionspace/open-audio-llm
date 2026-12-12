@@ -160,6 +160,7 @@ def test_tsasr_configuration_preserves_sep_and_global_attention_without_ambient_
     assert env["AMPHION_TSASR_INSERT_SEP"] == "1"
     assert env["COT_AUDIO_CHUNKED_ATTN"] == "0"
     args = command(ts)
+    assert "--trust-request-mm-kwargs" not in args
     overrides = json.loads(args[args.index("--hf-overrides") + 1])
     assert (
         overrides["thinker_config"]["audio_config"]["n_window_infer"]
