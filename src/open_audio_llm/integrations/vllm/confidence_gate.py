@@ -75,25 +75,32 @@ def transcript_prefix(request):
     if not request.get("continue_final_message") or not messages:
         return None
     last = messages[-1]
-    if last.get("role") != "assistant" or not isinstance(last.get("content"), str):
+    if not isinstance(last, dict) or last.get("role") != "assistant":
         return None
-    head, marker, text = last["content"].partition(ASR_TEXT)
+    content = last.get("content")
+    if isinstance(content, list):
+        content = "\n".join(
+            part["text"] for part in content
+            if isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str)
+        )
+    if not isinstance(content, str):
+        return None
+    _, marker, text = content.partition(ASR_TEXT)
     return text if marker else None
 
 
 def prompt_transcript_logprobs(prompt_logprobs):
     """Logprobs of the prompt tokens after the last ``<asr_text>`` (the forced prefix)."""
     values = []
-    for entry in prompt_logprobs or ():
+    for entry in reversed(prompt_logprobs or ()):
         if not entry:
             continue
         # The prompt token itself comes first; any further entries are top-k alternatives.
         first = next(iter(entry.values()))
         if first.get("decoded_token") == ASR_TEXT:
-            values = []
-        else:
-            values.append(first["logprob"])
-    return values
+            return values[::-1]
+        values.append(first["logprob"])
+    return []
 
 
 def _token_text(entry):
@@ -118,7 +125,7 @@ def decide(request, response, threshold):
         text = content.partition(ASR_TEXT)[2]
     else:
         head_lp = prompt_transcript_logprobs(response.get("prompt_logprobs"))
-        text = prefix + content
+        text = content.partition(ASR_TEXT)[2] if request.get("echo") else prefix + content
     for entry in tokens:
         if len(head_lp) >= HEAD_TOKENS:
             break
