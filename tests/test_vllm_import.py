@@ -87,6 +87,31 @@ def test_audio_rollout_matches_placeholder_counts_to_projected_slots(connector_t
     torch.testing.assert_close(model.embed_multimodal(**combined), slots)
 
 
+@pytest.mark.parametrize("enabled", [False, True])
+def test_mtp_target_requires_separator_only_for_tsasr(monkeypatch, enabled):
+    pytest.importorskip("vllm")
+    from open_audio_llm.tsasr import vllm_backend as backend
+
+    def init_tower(tower, config, prefix):
+        torch.nn.Module.__init__(tower)
+        tower.conv2d1 = torch.nn.Linear(2, 2, bias=False)
+
+    monkeypatch.setattr(backend.Qwen3OmniMoeAudioEncoder, "__init__", init_tower)
+    monkeypatch.setenv("AMPHION_TSASR_INSERT_SEP", str(int(enabled)))
+    model = object.__new__(backend.Qwen3ASRForConditionalGeneration)
+    torch.nn.Module.__init__(model)
+    model.audio_tower = backend.Qwen3ASRAudioEncoder(SimpleNamespace(d_model=2))
+    conv = ("model.audio_tower.conv2d1.weight", torch.ones(2, 2))
+    separator = ("thinker.audio_tower.sep_token.weight", torch.tensor([0.25, 0.5]))
+    required = set(dict(model.named_parameters()))
+    missing = required - model.load_weights(iter([conv]))
+    assert missing == ({"audio_tower.sep_token.weight"} if enabled else set())
+    assert model.load_weights(iter([conv, separator])) == required
+    torch.testing.assert_close(model.audio_tower.conv2d1.weight, conv[1])
+    if enabled:
+        torch.testing.assert_close(model.audio_tower.sep_token.weight, separator[1])
+
+
 def test_tsasr_validates_each_requests_enrollment_before_extraction(monkeypatch):
     pytest.importorskip("vllm")
     from transformers import WhisperFeatureExtractor
