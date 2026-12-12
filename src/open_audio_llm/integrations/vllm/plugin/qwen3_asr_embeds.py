@@ -40,6 +40,8 @@ from vllm.multimodal.parse import (
 )
 from vllm.multimodal.processing import PromptReplacement, PromptUpdate
 
+from open_audio_llm.integrations.vllm.processor import prepare_qwen3_waveforms
+
 
 def _qwen3asr_embed_field_config(hf_inputs: Mapping[str, torch.Tensor]):
     fields = _qwen3asr_field_config(hf_inputs)
@@ -113,6 +115,10 @@ class Qwen3ASREmbedDummyInputsBuilder(Qwen3ASRDummyInputsBuilder):
 
 
 class Qwen3ASREmbedMultiModalProcessor(Qwen3ASRMultiModalProcessor):
+    def _call_hf_processor(self, hf_data, hf_kwargs):
+        hf_data, hf_kwargs = prepare_qwen3_waveforms(self.info, hf_data, hf_kwargs)
+        return super()._call_hf_processor(hf_data, hf_kwargs)
+
     def _get_mm_fields_config(
         self,
         hf_inputs: BatchFeature,

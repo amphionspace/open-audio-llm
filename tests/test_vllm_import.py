@@ -6,7 +6,10 @@ import torch
 
 from open_audio_llm.audio.base import IdentityAudioTower
 from open_audio_llm.configuration_audio_llm import AudioLLMConfig, AudioTowerConfig
-from open_audio_llm.integrations.vllm.processor import estimate_audio_tokens
+from open_audio_llm.integrations.vllm.processor import (
+    estimate_audio_tokens,
+    prepare_qwen3_waveforms,
+)
 from open_audio_llm.integrations.vllm.triton_audio_embed import TritonAudioEmbedding
 
 
@@ -33,6 +36,26 @@ def test_vllm_token_estimate_uses_tower_and_connector_rate():
     tower = IdentityAudioTower(AudioTowerConfig(input_dim=4, output_dim=4))
     out = estimate_audio_tokens(tower, torch.tensor([10, 6]), connector_downsample=2)
     assert out.tolist() == [5, 3]
+
+
+def test_qwen3_waveforms_keep_partial_hops_and_mask_short_clip_padding():
+    from transformers import WhisperFeatureExtractor
+
+    extractor = WhisperFeatureExtractor(feature_size=128)
+    info = SimpleNamespace(get_feature_extractor=lambda: extractor)
+    sizes = [1, 160, 200, 201, 480, 1281, 16001]
+    clips = [np.linspace(-1, 1, size, dtype=np.float32) for size in sizes]
+    data, options = prepare_qwen3_waveforms(info, {"audio": clips}, {"truncation": False})
+    assert list(map(len, clips)) == sizes
+    assert data["audio"][4] is clips[4]
+    for clip, size in zip(data["audio"], sizes, strict=True):
+        batch = extractor(
+            clip, sampling_rate=16000, return_attention_mask=True, return_tensors="pt",
+            truncation=options["truncation"], **options["audio_kwargs"],
+        )
+        assert batch["attention_mask"].sum().item() == (size + 159) // 160
+    with pytest.raises(ValueError, match="empty audio"):
+        prepare_qwen3_waveforms(info, {"audio": [clips[0], clips[0][:0]]}, {})
 
 
 @pytest.mark.parametrize(
