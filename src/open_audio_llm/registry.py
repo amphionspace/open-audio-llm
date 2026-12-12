@@ -24,15 +24,17 @@ class ComponentRegistry(Generic[T]):
 
         return _decorator(factory) if factory is not None else _decorator
 
-    def build(self, key: str, *args: Any, **kwargs: Any) -> T:
+    def resolve(self, key: str) -> Callable[..., T]:
         try:
-            factory = self._items[key]
+            return self._items[key]
         except KeyError as exc:
             raise ValueError(
                 f"Unsupported {self.name}: {key!r}. "
                 f"Available: {sorted(self._items)}"
             ) from exc
-        return factory(*args, **kwargs)
+
+    def build(self, key: str, *args: Any, **kwargs: Any) -> T:
+        return self.resolve(key)(*args, **kwargs)
 
     def keys(self) -> list[str]:
         return sorted(self._items)
