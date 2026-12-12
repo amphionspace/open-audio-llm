@@ -111,10 +111,20 @@ def native_messages(record: AudioRecord, hotwords: str, think: str | None = None
     else:
         language = native_language(record.language)
     # Reject unknown language codes rather than teaching them as output tokens.
-    from qwen_asr.inference.utils import validate_language
-
     if record.target.strip():
-        validate_language(language)
+        from transformers import __version__ as transformers_version
+
+        if transformers_version.startswith("5."):
+            from transformers.models.qwen3_asr.processing_qwen3_asr import (
+                LANGUAGE_CODE_TO_NAME,
+            )
+
+            if language not in LANGUAGE_CODE_TO_NAME.values():
+                raise ValueError(f"Unsupported language: {language}")
+        else:
+            from qwen_asr.inference.utils import validate_language
+
+            validate_language(language)
     else:
         language = "None"
     context = ts_system(hotwords) if record.task == "ts_asr" else ""

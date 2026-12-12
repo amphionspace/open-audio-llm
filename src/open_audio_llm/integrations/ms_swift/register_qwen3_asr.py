@@ -99,6 +99,7 @@ import os
 import torch
 import torch.nn.functional as F
 from transformers import PreTrainedModel
+from transformers import __version__ as transformers_version
 
 from swift.model import (
     Model,
@@ -143,6 +144,7 @@ def _get_n_audio_tokens(wav, hop_length: int) -> int:
 
 
 logger = get_logger()
+NATIVE_ASR = transformers_version.startswith('5.')
 
 # -----------------------------------------------------------------------
 # 1. Architecture mapping
@@ -151,9 +153,9 @@ logger = get_logger()
 register_model_arch(
     MultiModelKeys(
         'amphion_asr_1.7b',
-        language_model=['thinker.model', 'thinker.lm_head'],
-        vision_tower='thinker.audio_tower',
-        aligner=[
+        language_model=['model.language_model', 'lm_head'] if NATIVE_ASR else ['thinker.model', 'thinker.lm_head'],
+        vision_tower='model.audio_tower' if NATIVE_ASR else 'thinker.audio_tower',
+        aligner=['model.multi_modal_projector'] if NATIVE_ASR else [
             'thinker.audio_tower.proj1',
             'thinker.audio_tower.proj2',
             'thinker.audio_tower.sep_token',
@@ -259,12 +261,27 @@ class Qwen3ASRLoader(ModelLoader):
             _Cls._swift_patched = True
 
     def get_config(self, model_dir: str):
+        if NATIVE_ASR:
+            from transformers import Qwen3ASRConfig
+
+            config = Qwen3ASRConfig.from_pretrained(model_dir)
+            if getattr(config, 'thinker_config', None) is not None:
+                raise ValueError('Convert the thinker checkpoint with open_audio_llm.scripts.convert_qwen3_asr first')
+            if getattr(config, 'target_sot_audio', False) or os.environ.get('OPEN_AUDIO_LLM_TARGET_SOT') == '1':
+                raise ValueError('Target SOT requires the qwen-asr training environment')
+            return config
         # AutoConfig.from_pretrained() is called here by ms-swift.
         # qwen3_asr must be registered in AutoConfig BEFORE this call.
         self._import_qwen_asr()
         return super().get_config(model_dir)
 
     def get_model(self, model_dir: str, *args, **kwargs) -> PreTrainedModel:
+        if NATIVE_ASR:
+            from transformers import Qwen3ASRForConditionalGeneration
+
+            self.auto_model_cls = Qwen3ASRForConditionalGeneration
+            return super().get_model(model_dir, *args, **kwargs)
+
         from pathlib import Path
         from transformers import AutoModel
 
@@ -676,6 +693,10 @@ class Qwen3ASRTemplate(Template):
             )
         if input_features:
             max_frames = max(features.shape[-1] for features in input_features)
+            if NATIVE_ASR:
+                if 'enroll_n_frames' in res or any('enrollment_lengths' in item for item in batch):
+                    raise ValueError('SEP audio requires the qwen-asr training environment')
+                max_frames = (max_frames + 99) // 100 * 100
             input_features = [
                 F.pad(features, (0, max_frames - features.shape[-1]))
                 for features in input_features
@@ -685,7 +706,10 @@ class Qwen3ASRTemplate(Template):
                 for mask in feature_attention_mask
             ]
             res['input_features'] = torch.concat(input_features)
-            res['feature_attention_mask'] = torch.concat(feature_attention_mask)
+            if NATIVE_ASR:
+                res['input_features'] = res['input_features'].to(self.model_info.torch_dtype)
+            mask_key = 'input_features_mask' if NATIVE_ASR else 'feature_attention_mask'
+            res[mask_key] = torch.concat(feature_attention_mask)
         if any(b.get('twin_enroll_features') is not None for b in batch):
             twins = [b.get('twin_enroll_features') for b in batch]
             reference = next(t for t in twins if t is not None)
@@ -737,7 +761,7 @@ register_model(
         model_arch='amphion_asr_1.7b',
         architectures=['Qwen3ASRForConditionalGeneration'],
         is_multimodal=True,
-        requires=['qwen_asr', 'librosa'],
+        requires=['transformers>=5.19', 'librosa'] if NATIVE_ASR else ['qwen_asr', 'librosa'],
         tags=['audio'],
     ))
 

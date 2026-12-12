@@ -1436,6 +1436,30 @@ def test_eval_dataloader_keeps_workers_without_forking_cuda_process(catalog_conf
     assert loader.multiprocessing_context.get_start_method() == "forkserver"
 
 
+def test_catalog_eval_loader_cache_tracks_dataset_identity():
+    from open_audio_llm.integrations.ms_swift.catalog_loader import get_catalog_eval_dataloader
+
+    trainer = SimpleNamespace(
+        args=SimpleNamespace(
+            dataloader_num_workers=0, dataloader_pin_memory=False,
+            dataloader_prefetch_factor=None, dataloader_drop_last=False, eval_batch_size=1,
+        ),
+        eval_dataset=["default"],
+        data_collator=list,
+        accelerator=SimpleNamespace(prepare=lambda loader: loader),
+        _get_eval_sampler=lambda dataset: None,
+    )
+    default = get_catalog_eval_dataloader(trainer)
+    assert default is get_catalog_eval_dataloader(trainer, trainer.eval_dataset)
+    assert list(get_catalog_eval_dataloader(trainer, ["other"])) == [["other"]]
+    assert list(get_catalog_eval_dataloader(trainer)) == [["default"]]
+    trainer.eval_dataset = {"eval": ["named"]}
+    named = get_catalog_eval_dataloader(trainer, "eval")
+    assert named is get_catalog_eval_dataloader(trainer, "eval")
+    trainer.eval_dataset["eval"] = ["replaced"]
+    assert list(get_catalog_eval_dataloader(trainer, "eval")) == [["replaced"]]
+
+
 def test_catalog_loader_does_not_advance_model_rng(catalog_config):
     from open_audio_llm.integrations.ms_swift.catalog_loader import (
         install_catalog_loader,

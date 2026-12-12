@@ -9,38 +9,8 @@
 | --- | --- | --- |
 | 基础 | `pip install -e .` | 模型组件与 CLI |
 | 训练 / 数据 / 开发 | `pip install -e ".[hf,swift,data,dev]"` | ms-swift SFT/GRPO、Catalog 在线数据、测试 |
-| vLLM 推理 | `pip install -e ".[vllm]" -c constraints/vllm-cu128.txt` | 评测与对比用的 vLLM 0.17 |
 | vLLM serving | 见下文“vLLM serving 环境”，约束 `constraints/vllm-serving.txt`；镜像按 `docker/Dockerfile.vllm-serving` 构建 | 交付包、`open-audio-llm serve`、Compose 镜像与部署模型评测（vLLM 0.32，CUDA 12.9） |
 | 实验跟踪 | `pip install -e ".[tracking]"` | W&B 同步 |
-
-## vLLM 推理环境
-
-vLLM 部署环境必须先固定 vLLM/PyTorch 的 CUDA 版本。不要在空环境里直接安装
-未约束的最新版 vLLM；例如 `vllm 0.24` 会解析到 CUDA 13 的 PyTorch wheel，
-在只支持 CUDA 12.8 的驱动上会导致 `Failed to infer device type`。
-
-```bash
-source /path/to/miniconda3/etc/profile.d/conda.sh
-conda create -n vllm python=3.12 -y
-conda activate vllm
-
-cd /path/to/open-audio-llm
-python -m pip install -U pip
-python -m pip install -e ".[vllm]" -c constraints/vllm-cu128.txt
-python -m pip check
-python - <<'PY'
-import torch
-import vllm
-
-print("torch", torch.__version__, torch.version.cuda)
-print("cuda", torch.cuda.is_available(), torch.cuda.device_count())
-print("vllm", vllm.__version__)
-PY
-```
-
-通过标准：`torch.version.cuda` 为 `12.8`，`torch.cuda.is_available()` 为 `True`，
-且 `vllm` 为 `0.17.0`。如果宿主机驱动不是 CUDA 12.8，请先按驱动版本调整
-`constraints/vllm-cu128.txt`，再安装。
 
 ## vLLM serving 环境
 
@@ -54,10 +24,11 @@ conda create -n vllm-serving-032 python=3.11 -y
 conda activate vllm-serving-032
 cd /path/to/open-audio-llm
 python -m pip install -U pip
-python -m pip install -e ".[vllm-serving]" -c constraints/vllm-serving.txt \
+python -m pip install -e ".[vllm]" -c constraints/vllm-serving.txt \
   --extra-index-url https://wheels.vllm.ai/0.32.0/cu129 \
   --extra-index-url https://download.pytorch.org/whl/cu129 \
   --extra-index-url https://download.pytorch.org/whl/cpu
+python -m pip check
 python -c 'import torch, vllm.model_executor.models.qwen3_asr; print(torch.__version__, torch.version.cuda, vllm.__version__)'
 ```
 
@@ -67,8 +38,43 @@ python -c 'import torch, vllm.model_executor.models.qwen3_asr; print(torch.__ver
 该路径还需要系统 C 编译器（例如 Debian/Ubuntu 的 `build-essential`），否则
 Torch Inductor/Triton 可能在模型 warmup 时失败。
 
-GRPO 的训练进程内 rollout 仍在训练环境里用 vLLM 0.18（见
-[训练入口](../guides/training.md)），两边共用的插件代码（`qwen3_asr_embeds.py`）兼容两个版本。
+GRPO 的 vLLM rollout 也以 0.32.0 为目标，见[训练入口](../guides/training.md)。
+`requirements.txt` 用于独立训练环境，不要与这份 CUDA 约束混装。
+`qwen-asr==0.0.6` 要求 Transformers 4.57.6，不能与上述环境共存；
+依赖它的训练任务不能直接启用进程内 rollout。独立 server 示例使用通用 Audio-LLM 后端，
+也需要兼容的 ms-swift；仓库 CI 的 `ms-swift==4.5.3` 要求 `transformers<5.17.0`，
+不适用于上述环境。ms-swift 的 server 模式也会在训练端检查本地 vLLM。
+
+在上述 0.32 环境中，`ms-swift==4.6.2` 已通过 `pip check` 和单卡 Qwen3-ASR-0.6B
+解码器权重重载测试。可用本地 checkpoint 复现：
+
+```bash
+python -m pip install -c constraints/vllm-serving.txt 'ms-swift==4.6.2' pytest
+CUDA_VISIBLE_DEVICES=0 OAL_TEST_QWEN3_ASR_DIR=/path/to/Qwen3-ASR-0.6B \
+  python -m pytest -q tests/test_grpo_vllm_rollout.py
+```
+
+该测试从 checkpoint 读取文本权重，只在内存中替换一个参数并从 vLLM 读回。
+
+### Qwen3-ASR 普通语音训练
+
+在上述环境中使用 Transformers 5.19 原生模型，不安装 `qwen-asr`。如果原始
+`config.json` 包含 `thinker_config`，先转换到**不存在的新目录**，不要直接用
+`AutoModel` 加载旧权重。已有原生 `audio_config`、`text_config` 的模型跳过转换。
+
+```bash
+python -m open_audio_llm.scripts.convert_qwen3_asr \
+  --source /path/to/Qwen3-ASR-0.6B --output /path/to/Qwen3-ASR-0.6B-hf
+CUDA_VISIBLE_DEVICES=0 OAL_TEST_QWEN3_ASR_HF_DIR=/path/to/Qwen3-ASR-0.6B-hf \
+  python -m pytest -q tests/test_grpo_vllm_rollout.py::test_native_policy_training_and_rollout_share_audio_and_weights
+```
+
+转换已在 0.6B 单文件、1.7B 分片模型上验证。0.6B 重载后全部 612 个张量与原件
+一致，单卡合成音频测试覆盖训练前向、反向、策略与 rollout 音频向量对齐、vLLM
+文本权重同步及同一 prompt 的两次单 token 采样，检查返回的 prompt 和 logprob 数量。
+不代表识别效果或完整 GRPO 训练已验证。TRL 0.29.1 仍会提示
+vLLM 0.32 不在其支持列表中。含 SEP 的 TS-ASR、Target SOT 仍使用旧训练环境，
+转换器不会丢弃这些模型的 SEP 权重。
 
 ## 评测环境
 
