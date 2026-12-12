@@ -36,6 +36,12 @@ class TritonAudioEmbedding:
 
     @property
     def frames(self) -> np.ndarray:
+        if self.projector_out.ndim != 2 or self.projector_out.shape[1] == 0:
+            raise ValueError(f"Expected PROJECTOR_OUT shaped (frames, hidden_size), got {self.projector_out.shape}")
+        if not 0 < self.projector_len <= len(self.projector_out):
+            raise ValueError(
+                f"Invalid PROJECTOR_LEN={self.projector_len} for {len(self.projector_out)} available frames"
+            )
         return np.asarray(self.projector_out[: self.projector_len], dtype=np.float32)
 
 

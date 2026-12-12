@@ -7,6 +7,26 @@ import torch
 from open_audio_llm.audio.base import IdentityAudioTower
 from open_audio_llm.configuration_audio_llm import AudioLLMConfig, AudioTowerConfig
 from open_audio_llm.integrations.vllm.processor import estimate_audio_tokens
+from open_audio_llm.integrations.vllm.triton_audio_embed import TritonAudioEmbedding
+
+
+def test_triton_embedding_only_forwards_valid_projector_frames():
+    padded = np.arange(40, dtype=np.float16).reshape(5, 8)
+    frames = TritonAudioEmbedding(padded, 3, []).frames
+    assert frames.dtype == np.float32
+    np.testing.assert_array_equal(frames, padded[:3])
+
+
+@pytest.mark.parametrize("length", [-1, 0, 6])
+def test_triton_embedding_rejects_invalid_projector_lengths(length):
+    with pytest.raises(ValueError, match="PROJECTOR_LEN"):
+        _ = TritonAudioEmbedding(np.zeros((5, 8)), length, []).frames
+
+
+@pytest.mark.parametrize("shape", [(5,), (5, 0), (1, 5, 8)])
+def test_triton_embedding_requires_a_single_frame_matrix(shape):
+    with pytest.raises(ValueError, match="PROJECTOR_OUT"):
+        _ = TritonAudioEmbedding(np.zeros(shape), 1, []).frames
 
 
 def test_vllm_token_estimate_uses_tower_and_connector_rate():
