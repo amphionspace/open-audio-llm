@@ -72,7 +72,10 @@ class Qwen3ASREmbedMultiModalDataParser(Qwen3ASRMultiModalDataParser):
     ) -> ModalityDataItems[Any, Any] | None:
         if isinstance(data, dict) and "audio_embeds" in data:
             embeds = data["audio_embeds"]
-        elif (isinstance(data, torch.Tensor) and data.ndim >= 2) or self.is_embeddings(data):
+        elif self.is_embeddings(data) or (
+            isinstance(data, torch.Tensor)
+            and (data.ndim >= 4 or (data.ndim == 2 and data.shape[-1] == self.expected_hidden_size))
+        ):
             embeds = data
         else:
             return super()._parse_audio_data(data)

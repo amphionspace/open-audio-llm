@@ -7,19 +7,22 @@ import torch
 pytest.importorskip("vllm")
 
 
-def test_qwen3_tensor_waveform_uses_audio_processor():
+@pytest.mark.parametrize("hidden_size, shape", [(16, (3200,)), (16, (2, 3200)), (None, (2, 3200))])
+def test_qwen3_tensor_waveform_uses_audio_processor(hidden_size, shape):
     from vllm.multimodal.parse import AudioProcessorItems
 
     from open_audio_llm.integrations.vllm.plugin.qwen3_asr_embeds import (
         Qwen3ASREmbedMultiModalDataParser,
     )
 
-    parser = Qwen3ASREmbedMultiModalDataParser(target_sr=16000, expected_hidden_size=16)
-    waveform = torch.linspace(-1, 1, 3200)
+    parser = Qwen3ASREmbedMultiModalDataParser(target_sr=16000, expected_hidden_size=hidden_size)
+    waveform = torch.linspace(-1, 1, int(np.prod(shape))).reshape(shape)
     items = parser.parse_mm_data({"audio": waveform})
-    assert items.get_all_counts() == {"audio": 1}
+    clips = waveform.reshape(-1, 3200)
+    assert items.get_all_counts() == {"audio": len(clips)}
     raw = items.get_items("audio", AudioProcessorItems)
-    np.testing.assert_array_equal(raw.get(0), waveform.numpy())
+    for index, clip in enumerate(clips):
+        np.testing.assert_array_equal(raw.get(index), clip.numpy())
 
 
 @pytest.mark.parametrize("shape", [(7, 16), (1, 7, 16), (1, 1, 7, 16)])
@@ -46,7 +49,9 @@ def test_embeddings_bypass_hf_processor(shape, wrapped):
     assert update.replacement(0) == [42] * 7
 
 
-@pytest.mark.parametrize("embeds", [torch.zeros(1, 7, 15), [torch.zeros(5, 16), torch.zeros(3, 15)]])
+@pytest.mark.parametrize("embeds", [
+    torch.zeros(7, 15), torch.zeros(1, 7, 15), [torch.zeros(5, 16), torch.zeros(3, 15)],
+])
 def test_qwen3_embedding_width_matches_model(embeds):
     from open_audio_llm.integrations.vllm.plugin.qwen3_asr_embeds import (
         Qwen3ASREmbedMultiModalDataParser,
