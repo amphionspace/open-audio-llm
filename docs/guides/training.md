@@ -133,6 +133,8 @@ Qwen3-ASR（`--model_type amphion_asr_1.7b`）用 `--reward_funcs qwen3_asr_accu
 
 新执行自动分配 `attempts/编号`。恢复失败执行必须显式指定已有记录，且任务声明支持恢复；完成记录不会默认重跑。训练的模型/优化器恢复路径写在 YAML 的 `--resume_from_checkpoint` 中，不接受环境或 CLI 覆盖。只保存模型时，须作为新训练初始化，不能宣称恢复优化器。
 
+普通 Catalog SFT 和 GRPO 恢复训练时会检查 `trainer_state.json`、`optimizer.pt` 和 `scheduler.pt`。轻量上传的 checkpoint 即使带有步数记录，也可能缺少优化器和调度器。此时请用 `--model` 初始化新训练，或取回完整 checkpoint。DeepSpeed 和 FSDP 沿用各自的恢复流程。
+
 GRPO 在数据、种子、并行度和批次配置不变时，默认接续原来的 prompt 采样顺序和组内位置。未保存的 rollout 会用恢复后的模型重新生成，不保证生成内容逐字相同。显式设置 `--ignore_data_skip true` 时不恢复采样位置。
 
 每次训练和评测同步启动 CPU W&B 记录器。只有远端 run URL 和启动指标核验通过后，才启动任务；退出后再次核验上传指标和远端结束状态。默认 entity 为 `1016097967-amphion`，project 为 `open-audio-llm`。

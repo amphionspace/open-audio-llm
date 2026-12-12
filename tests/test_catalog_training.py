@@ -1607,6 +1607,28 @@ def test_catalog_loader_does_not_advance_model_rng(catalog_config):
     assert torch.equal(state, torch.get_rng_state())
 
 
+@pytest.mark.parametrize("mode", ["sft", "grpo"])
+def test_catalog_full_resume_requires_optimizer_and_scheduler(mode, tmp_path, monkeypatch):
+    from open_audio_llm.integrations.ms_swift import train
+
+    arguments = train.CatalogSftArguments if mode == "sft" else train.CatalogRLHFArguments
+    parent = train.SftArguments if mode == "sft" else train.RLHFArguments
+    monkeypatch.setattr(parent, "__post_init__", lambda self: None)
+    monkeypatch.setattr(train, "read_data_config", lambda path: {"train": []})
+    options = {"data_config": "training.json", "resume_from_checkpoint": str(tmp_path)}
+    (tmp_path / "trainer_state.json").write_text('{"global_step": 1}')
+    with pytest.raises(ValueError, match=r"optimizer\.pt, scheduler\.pt.*--model"):
+        arguments(**options)
+    arguments(**options, resume_only_model=True)
+    arguments(**options, deepspeed="zero2")
+    arguments(**options, fsdp="full_shard")
+    (tmp_path / "optimizer.pt").touch()
+    with pytest.raises(ValueError, match=r"missing scheduler\.pt"):
+        arguments(**options)
+    (tmp_path / "scheduler.pt").touch()
+    arguments(**options)
+
+
 def test_sft_pipeline_passes_continuous_options_to_catalog_loader(monkeypatch):
     from open_audio_llm.integrations.ms_swift import catalog_loader
     from open_audio_llm.integrations.ms_swift.train import CatalogTrainingMixin
