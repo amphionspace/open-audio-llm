@@ -58,6 +58,32 @@ def test_audio_llm_forward_smoke(model):
     assert out.logits.shape[0] == 1
 
 
+def test_amphion_labeled_forward_preserves_tuple_output(model):
+    from open_audio_llm.integrations.hf import modeling_amphion_asr as amphion
+
+    config = amphion.AmphionASRConfig(
+        encoder_type="qwen3omni",
+        audio_encoder_config={
+            "d_model": 32, "encoder_layers": 1, "encoder_attention_heads": 4,
+            "encoder_ffn_dim": 64, "downsample_hidden_size": 8, "output_dim": 16, "n_window": 50,
+        },
+        text_config=model.config.text_config,
+        projector_config={"encoder_dim": 32, "llm_dim": 8},
+        default_speech_token_id=9, start_text_token_id=6, end_text_token_id=7,
+        start_speech_token_id=8, end_speech_token_id=10,
+    )
+    exported = amphion.AmphionASRForConditionalGeneration(config).eval()
+    ids = torch.tensor([[6, 9, 7, 1]])
+    batch = {
+        "input_ids": ids, "input_features": torch.randn(1, 20, 128),
+        "feature_lens": torch.tensor([20]), "labels": ids, "use_cache": False,
+    }
+    structured = exported(**batch, return_dict=True)
+    result = exported(**batch, return_dict=False)
+    assert isinstance(result, tuple)
+    torch.testing.assert_close(result, (structured.loss, structured.logits))
+
+
 @pytest.mark.parametrize("audio", [True, False])
 @pytest.mark.parametrize("return_dict", [True, False])
 @pytest.mark.parametrize("num_return_sequences", [1, 2])
