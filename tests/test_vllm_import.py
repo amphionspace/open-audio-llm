@@ -87,6 +87,37 @@ def test_audio_rollout_matches_placeholder_counts_to_projected_slots(connector_t
     torch.testing.assert_close(model.embed_multimodal(**combined), slots)
 
 
+def test_tsasr_validates_each_requests_enrollment_before_extraction(monkeypatch):
+    pytest.importorskip("vllm")
+    from transformers import WhisperFeatureExtractor
+
+    from open_audio_llm.tsasr import vllm_backend as backend
+
+    monkeypatch.setenv("AMPHION_TSASR_INSERT_SEP", "1")
+    monkeypatch.setenv("AMPHION_TSASR_ENROLL_SEC", "3")
+    extractor = WhisperFeatureExtractor(feature_size=128)
+    hf_processor = SimpleNamespace(feature_extractor=extractor)
+    context = SimpleNamespace(
+        get_hf_processor=lambda *args, **kwargs: hf_processor,
+        call_hf_processor=lambda processor, data, kwargs: processor.feature_extractor(
+            data["audio"], sampling_rate=16000, return_tensors="pt", padding=True, return_attention_mask=True,
+        ),
+    )
+    processor = object.__new__(backend.Qwen3ASRMultiModalProcessor)
+    processor.info = backend.Qwen3ASRProcessingInfo(context)
+    assert processor.info.get_supported_mm_limits() == {"audio": 1}
+    data = {"audio": [np.zeros(64000, dtype=np.float32)]}
+    for invalid in (1e-9, 0.005, 3.001, 30.01, [], True, "invalid", float("nan")):
+        with pytest.raises(ValueError, match="enroll_seconds"):
+            processor._call_hf_processor(data, {"enroll_seconds": invalid})
+    for options, frames in [({"enroll_seconds": 0.01}, 1), ({"enroll_seconds": 2.35}, 235), ({}, 300)]:
+        batch = processor._call_hf_processor(data, options)
+        assert batch["enroll_feature_lengths"].tolist() == [frames]
+        assert backend.REQUEST_ENROLL_SEC.get() is None
+    monkeypatch.setenv("AMPHION_TSASR_INSERT_SEP", "0")
+    assert processor.info.get_supported_mm_limits() == {"audio": None}
+
+
 def test_rollout_preserves_whisper_frames_with_bounded_padding():
     pytest.importorskip("vllm")
     from open_audio_llm.integrations.vllm.plugin.model import (
