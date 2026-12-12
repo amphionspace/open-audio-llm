@@ -14,8 +14,8 @@ from open_audio_llm.audio.target_sot import (
     encode_segments,
     extract_segments,
 )
-from open_audio_llm.data.target_sot import target_prompt
 from open_audio_llm.integrations.vllm import require_vllm_version
+from open_audio_llm.sot_prompts import TIMESTAMP_SYSTEM, target_prompt
 
 
 def read_waveform(path, sampling_rate=16000):
@@ -71,8 +71,6 @@ class TargetSOTVLLM:
 
     def transcribe(self, mixture, enrollments, mode="all", *, max_tokens=4096):
         from vllm import SamplingParams
-
-        from open_audio_llm.data.sot import TIMESTAMP_SYSTEM
 
         if enrollments:
             prompt = target_prompt(len(enrollments), mode)
