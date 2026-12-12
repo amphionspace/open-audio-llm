@@ -135,6 +135,38 @@ def test_rollout_syncs_once_per_step_and_retries_a_failed_sync():
     ]
 
 
+@pytest.mark.parametrize("fail", [False, True])
+def test_catalog_shuts_down_in_process_vllm_only_after_success(fail):
+    from open_audio_llm.integrations.ms_swift.train import CatalogTrainingMixin
+
+    events = []
+    core = SimpleNamespace(shutdown=lambda: events.append("shutdown"))
+    engine = object.__new__(VllmAudioRolloutEngine)
+    engine.llm = SimpleNamespace(llm_engine=SimpleNamespace(engine_core=core))
+
+    class ParentPipeline:
+        def train(self, trainer):
+            events.append("train")
+            if fail:
+                raise RuntimeError("rank failed")
+            return "finished"
+
+    class Pipeline(CatalogTrainingMixin, ParentPipeline):
+        pass
+
+    pipeline = Pipeline()
+    pipeline.args = SimpleNamespace(rlhf_type="grpo", _catalog_config={"train": [{}], "rollout": {"engine": "vllm"}})
+    trainer = SimpleNamespace(args=SimpleNamespace(deepspeed=None), train_dataset=[], add_callback=lambda callback: None)
+    with patch("open_audio_llm.integrations.ms_swift.grpo_vllm_rollout.install_vllm_rollout", return_value=engine):
+        if fail:
+            with pytest.raises(RuntimeError, match="rank failed"):
+                pipeline.train(trainer)
+            assert events == ["train"]
+        else:
+            assert pipeline.train(trainer) == "finished"
+            assert events == ["train", "shutdown"]
+
+
 def test_rollout_worker_can_unpickle_external_plugin_metadata():
     swift_model = pytest.importorskip("swift.model")
     from swift.template import TEMPLATE_MAPPING

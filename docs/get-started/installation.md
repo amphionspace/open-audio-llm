@@ -74,9 +74,19 @@ CUDA_VISIBLE_DEVICES=0 OAL_TEST_QWEN3_ASR_HF_DIR=/path/to/Qwen3-ASR-0.6B-hf \
 prompt 的两次单 token 采样和 logprob 返回。测试通过 `GRPOTrainer` 触发 rollout，
 确认同一步只同步一次；用 SGD 更新文本模型末层归一化权重并推进 `global_step` 后，
 下一次 rollout 从 vLLM 读回的权重与策略模型逐元素相等。
-测试未运行完整 GRPO 训练，也不衡量识别效果。TRL 0.29.1 仍会提示
-vLLM 0.32 不在其支持列表中。含 SEP 的 TS-ASR、Target SOT 仍使用旧训练环境，
-转换器不会丢弃这些模型的 SEP 权重。
+
+要验证训练入口，还需安装 Catalog 数据依赖（`data` extra）和 `rapidfuzz`、`pypinyin`、
+`ujson`。以下用例通过 `torchrun` 在单卡上运行两步 GRPO，使用临时生成的合成音频、
+`qwen3_asr_presence` 和 `presence_contrast`，检查训练步数、梯度及 vLLM 进程组清理。
+它不保存 checkpoint、不上传日志，也不衡量识别效果。
+
+```bash
+CUDA_VISIBLE_DEVICES=0 OAL_TEST_QWEN3_ASR_HF_DIR=/path/to/Qwen3-ASR-0.6B-hf \
+  python -m pytest -q tests/test_catalog_training.py::test_native_grpo_trains_two_steps_with_vllm
+```
+
+TRL 0.29.1 仍会提示 vLLM 0.32 不在其支持列表中。含 SEP 的 TS-ASR、Target SOT
+仍使用旧训练环境，转换器不会丢弃这些模型的 SEP 权重。
 
 ## 评测环境
 

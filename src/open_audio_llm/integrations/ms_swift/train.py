@@ -263,6 +263,7 @@ class CatalogTrainingMixin:
             raise ValueError("joint_mtp_weight in SFT needs supervised_head_loss, without a draft head, a data "
                              "objective, packed_text, Liger or a retention teacher")
         original_create_optimizer = None
+        rollout_engine = None
         if getattr(self.args, "rlhf_type", None) == "grpo":
             config = self.args._catalog_config
             # A grpo prompt plan draws replay-weighted prompts once; GRPO's sampler then repeats them.
@@ -290,7 +291,7 @@ class CatalogTrainingMixin:
             if config.get("rollout"):
                 from .grpo_vllm_rollout import install_vllm_rollout
 
-                install_vllm_rollout(trainer, config["rollout"])
+                rollout_engine = install_vllm_rollout(trainer, config["rollout"])
             else:
                 # Sampled completions must not contain audio placeholder tokens: one <|audio_pad|> in a completion
                 # makes the scoring forward scatter more audio positions than there are features (masked_scatter
@@ -433,7 +434,7 @@ class CatalogTrainingMixin:
                                     float(paired.get("gap", 20.0)))
             logging.getLogger(__name__).warning("Paired look-alike loss: %s", paired)
         try:
-            return super().train(trainer)
+            result = super().train(trainer)
         finally:
             if original_create_optimizer is not None:
                 trainer.create_optimizer = original_create_optimizer
@@ -446,6 +447,9 @@ class CatalogTrainingMixin:
             performance = getattr(trainer, "catalog_performance", None)
             if performance is not None:
                 performance.close()
+        if rollout_engine is not None:
+            rollout_engine.shutdown()
+        return result
 
 
 class CatalogSft(CatalogTrainingMixin, SwiftSft):
