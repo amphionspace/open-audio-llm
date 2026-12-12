@@ -14,6 +14,7 @@ from transformers import (
     PreTrainedTokenizerFast,
     Qwen3Config,
     Qwen3ForCausalLM,
+    WhisperFeatureExtractor,
 )
 
 from open_audio_llm import AudioLLMForConditionalGeneration
@@ -146,11 +147,12 @@ def test_amphion_export_loads_with_auto_model(tmp_path, monkeypatch, tied):
     torch.testing.assert_close(actual, expected)
 
 
-def test_amphion_processor_batches_default_prompts_and_preserves_explicit_slots(tmp_path, monkeypatch):
+@pytest.mark.parametrize("mel_bins", [80, 128])
+def test_amphion_processor_batches_default_prompts_and_preserves_explicit_slots(tmp_path, monkeypatch, mel_bins):
     _save_text_model(tmp_path / "base", 16, False)
     torch.save({}, tmp_path / "checkpoint.pt")
     torch.save({}, tmp_path / "encoder.pt")
-    (tmp_path / "encoder.json").write_text(json.dumps({"d_model": 32}))
+    (tmp_path / "encoder.json").write_text(json.dumps({"d_model": 32, "num_mel_bins": mel_bins}))
     output = _export_amphion(tmp_path, monkeypatch)
     processor = AmphionASRProcessor.from_pretrained(output, trust_remote_code=True, local_files_only=True)
     speech_id = json.loads((output / "config.json").read_text())["default_speech_token_id"]
@@ -159,11 +161,27 @@ def test_amphion_processor_batches_default_prompts_and_preserves_explicit_slots(
     assert batch["input_ids"].shape[0] == 2
     assert (batch["input_ids"] == speech_id).sum(-1).tolist() == [1, 1]
     assert batch["feature_lens"].tolist() == [20, 101]
-    assert batch["input_features"].shape == (2, 101, 128)
+    assert batch["input_features"].shape == (2, 101, mel_bins)
     combined = processor(audio=audio, text=processor.build_speech_placeholder() * 2)
     assert (combined["input_ids"] == speech_id).sum(-1).tolist() == [2]
     short = processor(audio=np.zeros(160, dtype=np.float32))
     assert short["feature_lens"].tolist() == [1]
-    assert short["input_features"].shape == (1, 1, 128)
+    assert short["input_features"].shape == (1, 1, mel_bins)
     with pytest.raises(ValueError, match="empty audio"):
         processor(audio=np.zeros(0, dtype=np.float32))
+
+
+@pytest.mark.parametrize("override, expected", [([], 80), (["--feature-size", "128"], 128)])
+def test_audio_llm_export_infers_whisper_width_unless_overridden(tmp_path, override, expected):
+    source = tmp_path / "base"
+    output = tmp_path / "converted"
+    _save_text_model(source, 16, False)
+    encoder = tmp_path / "encoder.json"
+    encoder.write_text(json.dumps({"num_mel_bins": 80, "d_model": 32}))
+    args = build_parser().parse_args([
+        "--llm-path", str(source), "--output-dir", str(output),
+        "--encoder-type", "qwen3asr", "--encoder-config", str(encoder), *override,
+    ])
+    convert_checkpoint(args)
+    extractor = WhisperFeatureExtractor.from_pretrained(output)
+    assert extractor.feature_size == expected

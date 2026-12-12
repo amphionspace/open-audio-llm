@@ -339,7 +339,7 @@ def convert_checkpoint(args: argparse.Namespace) -> Path:
         from transformers import WhisperFeatureExtractor
 
         WhisperFeatureExtractor(
-            feature_size=args.feature_size,
+            feature_size=config.audio_tower_config.input_dim if args.feature_size is None else args.feature_size,
             sampling_rate=args.sampling_rate,
         ).save_pretrained(out_dir)
 
@@ -378,7 +378,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--llm-dim", type=int, default=2048)
     parser.add_argument("--downsample-rate", "--ds-rate", dest="downsample_rate", type=int, default=1)
     parser.add_argument("--feature-extractor-type", default="whisper")
-    parser.add_argument("--feature-size", type=int, default=128)
+    parser.add_argument("--feature-size", type=int, help="Whisper Mel bins (defaults to the audio tower input width)")
     parser.add_argument("--sampling-rate", type=int, default=16000)
     parser.add_argument("--merge-lora", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--lora-alpha", type=float, default=16.0)
