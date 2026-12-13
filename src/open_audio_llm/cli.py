@@ -13,7 +13,7 @@ import signal
 import subprocess
 import sys
 import time
-from contextlib import contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -42,7 +42,7 @@ from .run_config import (
     resolve_data_paths,
     with_credentials,
 )
-from .storage import StorageError, preflight_problems, pull, push, remote_path
+from .storage import StorageError, preflight_problems, push, remote_path, restored_input
 
 # W&B is only a record (user, 2026-12-04): a recorder that cannot reach W&B never fails, stops or delays the run. A dead
 # recorder is restarted this often; it resumes the same W&B run and uploads what it has not seen from the saved logs.
@@ -388,6 +388,7 @@ def execute(config, attempt):
     tracker = None
     backfill = None
     storage = config.get("storage")
+    inputs = ExitStack()
     restored = []
     dog = None
     try:
@@ -404,11 +405,9 @@ def execute(config, attempt):
             problems = preflight_problems(storage, attempt)
             if problems:
                 raise ValueError("Object storage is unusable: " + "; ".join(problems))
-        for target in (storage or {}).get("restore", []):
-            if not Path(target).exists():
-                # Restored inputs are a task-scoped copy; object storage stays authoritative.
+        for target in sorted(set((storage or {}).get("restore", []))):
+            if inputs.enter_context(restored_input(target, storage)):
                 restored.append(target)
-                pull(remote_path(target, storage), target, storage)
         if restored:
             status["storage_restored"] = restored
         if not config["recording"].get("resuming"):
@@ -611,8 +610,7 @@ def execute(config, attempt):
         for sig, handler in original.items():
             signal.signal(sig, handler)
         unregister(os.getpid(), config["runtime"].get("gpus", []))
-        for target in restored:
-            shutil.rmtree(target, ignore_errors=True)
+        inputs.close()
         write_json(attempt / "status.json", status)
         update_readme(attempt / "README.md", status)
         if storage:
