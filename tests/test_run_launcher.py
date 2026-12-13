@@ -1115,6 +1115,21 @@ def test_cluster_train_submits_job_and_records_it(tmp_path):
     assert "sk-test" not in "".join(args)
 
 
+@pytest.mark.parametrize("extra", [["--dry-run"], []])
+def test_cluster_rejects_an_attempt_outside_storage_before_submission(tmp_path, capsys, extra):
+    path, config = cluster_recipe(tmp_path)
+    config["storage"] = {
+        "executable": {"path": "bin/ab"},
+        "remote": "whai:open-audio-llm",
+        "local_root": {"path": "other-worktree"},
+    }
+    path.write_text(yaml.safe_dump(config))
+    assert main(["train", "--config", str(path), *extra]) == 2
+    assert "outside storage.local_root" in capsys.readouterr().err
+    assert not (tmp_path / "sco/args").exists()
+    assert not (tmp_path / "tasks/prepare/attempts/001").exists()
+
+
 def test_cluster_train_checks_data_risks_before_submitting(tmp_path, monkeypatch):
     path, _ = cluster_recipe(tmp_path)
     import open_audio_llm.data_streams as ds

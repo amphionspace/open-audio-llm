@@ -150,6 +150,8 @@ def allocate(config_path, resume=None, dry_run=False):
         config["recording"]["resuming"] = True
     else:
         config = load_config(config_path, attempt)
+    if config.get("storage"):
+        remote_path(attempt, config["storage"])
     if not dry_run:
         directory.mkdir(parents=True, exist_ok=True)
         if not resume:

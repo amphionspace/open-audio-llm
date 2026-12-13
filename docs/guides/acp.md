@@ -58,7 +58,9 @@ open-audio-llm train --config examples/configs/train/sft-acp.yaml --dry-run   # 
 open-audio-llm train --config examples/configs/train/sft-acp.yaml             # 提交，执行状态为 submitted
 ```
 
-提交前会检查配置引用的所有本地文件都在挂载路径内，例如 `~/...` 会被拒绝。提交成功后，执行记录的 `status.json` 写入 `cluster.job`（如 `pt-xxxxxxxx`）。任务启动后，rank 0 运行 `open-audio-llm cluster run --attempt <执行目录>`，按普通执行流程更新状态（原提交记录保留在 `history`）；其他节点等 rank 0 进入 `running` 后加入同一个 torchrun。实验编排遇到已提交的任务会停下，等它完成后再运行依赖它的任务。
+提交前会检查配置引用的本地文件是否在挂载路径内。配置对象存储时，预览和提交都会检查执行目录是否在 `storage.local_root` 下。从其他 worktree 复制配置后，可先用 `--dry-run` 核对路径。
+
+提交成功后，执行记录的 `status.json` 写入 `cluster.job`（如 `pt-xxxxxxxx`）。任务启动后，rank 0 运行 `open-audio-llm cluster run --attempt <执行目录>`，按普通执行流程更新状态（原提交记录保留在 `history`）。其他节点等 rank 0 进入 `running` 后加入同一个 torchrun。实验编排遇到已提交的任务会停下，等它完成后再运行依赖它的任务。
 
 查看任务：
 
