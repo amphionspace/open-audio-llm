@@ -17,7 +17,6 @@ from vllm.model_executor.models.utils import (
 )
 from vllm.multimodal import MULTIMODAL_REGISTRY
 from vllm.multimodal.inputs import MultiModalFieldConfig
-from vllm.multimodal.parse import MultiModalDataParser
 from vllm.multimodal.processing import (
     BaseDummyInputsBuilder,
     BaseMultiModalProcessor,
@@ -28,6 +27,7 @@ from vllm.multimodal.processing import (
 from open_audio_llm.integrations.hf.processing_amphion_asr import (
     extract_whisper_features,
 )
+from open_audio_llm.integrations.vllm.plugin.audio_parser import MonoAudioDataParser
 from open_audio_llm.integrations.vllm.processor import estimate_audio_tokens
 from open_audio_llm.merge import SlotMerger
 from open_audio_llm.modeling_audio_llm import audio_tower_registry, connector_registry
@@ -40,7 +40,7 @@ class AudioLLMProcessingInfo(BaseProcessingInfo):
         return WhisperFeatureExtractor(feature_size=tower.input_dim, sampling_rate=16000)
 
     def get_data_parser(self):
-        return MultiModalDataParser(target_sr=self.extractor.sampling_rate, target_channels=1)
+        return MonoAudioDataParser(target_sr=self.extractor.sampling_rate)
 
     def get_supported_mm_limits(self):
         return {"audio": self.get_hf_config().merge_config.max_audio_slots}
