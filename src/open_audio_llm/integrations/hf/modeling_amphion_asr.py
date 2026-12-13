@@ -223,19 +223,19 @@ class ZipformerAudioEncoderWrapper(AudioEncoderWrapper):
     def forward(
         self, features_btf: torch.Tensor, feature_lens: torch.Tensor,
     ) -> Tuple[torch.Tensor, torch.Tensor]:
-        too_short = feature_lens < self._MIN_FRAMES
-        if too_short.any():
-            feature_lens = feature_lens.clone()
-            feature_lens[too_short] = self._MIN_FRAMES
-        encoder_outs, encoder_lens = self.encoder(features_btf, feature_lens)
-        if too_short.any():
-            encoder_lens = encoder_lens.clone()
-            encoder_lens[too_short] = 0
-        return encoder_outs, encoder_lens
+        max_frames = int(feature_lens.max())
+        if max_frames < self._MIN_FRAMES:
+            width = max(self.encoder.encoder.encoder_dim)
+            return features_btf.new_empty((len(feature_lens), 0, width)), torch.zeros_like(feature_lens)
+        encoder_outs, encoder_lens = self.encoder(
+            features_btf[:, :max_frames], feature_lens.clamp_min(self._MIN_FRAMES)
+        )
+        return encoder_outs, encoder_lens.masked_fill(feature_lens < self._MIN_FRAMES, 0)
 
     @staticmethod
     def get_output_lengths(input_lengths):
-        return ((input_lengths - 7) // 2 + 1) // 2
+        lengths = ((input_lengths - 7) // 2 + 1) // 2
+        return lengths.clamp_min(0) if torch.is_tensor(lengths) else max(0, lengths)
 
 
 # ---------------------------------------------------------------------------
