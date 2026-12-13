@@ -208,3 +208,6 @@
 - 对话 CE 流的音频（`ctx_kl_train.py` `Dialogues`，池 `train_final4` 的 mixed）全是朗读短句：aishellmix（AISHELL-2 原句）97 万、KeSpeech 80 万、MagicData 56 万、AISHELL 12 万、AISHELL-3 6 万、AISHELL-2 2 万，中位 4.2 秒；按人轮流拼接、加人工底噪，普通识别格式答案为所有人的话，每 2 步一个微批、权重 1。不是对话，形态和鼎桥“几个人按稿念”一样。
 - 它要修的 scene-asr（`police_scene_bench@v1-20261028`）目录里标着 `synthetic: full`：单句拼成场景、部分 TTS。所以“去掉对话流就丢后面说话人”是在模拟评测上测的，真实对话里是否存在还没验证。
 - 下一步：请数据线做真实对话的“全转”普通识别评测（请求 4，`probe-owner/HANDOFF-allspk.md`），先用证据门校准 scene-asr 的结论（11.17 是否真丢、12.05 / nodlg 差多少），再决定对话流是去掉还是换成真实对话数据。
+- pairdlg 守门：机主混入 15/14，scene-asr 他人丢轮 −128（与 12.05 相当），合成 TS 持平 12.05。
+- **GPT-6.3 独立根因分析**（`review/out-rootcause.md`，给的是代码和数据文件）与上面一致，并补了一条：阶段 2 直接 CE 的 TS 样本全是阿语（`t32-ce-data-noctx-r7.yaml` 的 online_mix TS 84,713 权重均为阿语），中文 TS 只在回放里向老师（E31+L0）做 KL；对话流却每 2 步直接用 CE 奖励一段中文“轮流朗读全转”（第七轮约 7.7 万段）。中文侧只有“全转”被直接训练，“只转注册的人”没有对等的直接信号。它建议的最便宜区分实验第一项就是真实对话的“全转”普通识别校准（已请数据线，请求 4）。
+- 自查实验（进行中，`scripts/dialog_ts_margin.py` + `job_t42_dialog_margin.sh`）：用对话流同样的生成法、换成模拟器的 dev 说话人造 300 段拼接朗读对话，另取 317 个真实对话窗口，在“目标说完、换别人说”的每个位置比较“接别人 − 停下 / 接目标下一句”，对比 11.17、E31+L0、第四轮、第五轮、12.05、nodlg、pairdlg。
