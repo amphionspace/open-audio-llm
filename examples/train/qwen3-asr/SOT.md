@@ -18,9 +18,9 @@ v2 配方覆盖 1～5 人、中文/英文/中英同场，以及 0、0～20%、20
 具体重叠参数和源语料策略见
 [`AmphionData/docs/multispeaker-synthesis.md`](../../../../AmphionData/docs/multispeaker-synthesis.md)。
 
-仓库按相邻目录引用，可用 `AMPHION_DATA_ROOT` 覆盖位置。合成使用 AmphionData
-自己的 Python 3.11 环境，`AMPHION_DATA_PYTHON` 可覆盖解释器路径；训练环境不需要
-安装 AmphionData。已有完整产物时可直接跳到下方训练视图准备。
+合成使用相邻仓库 AmphionData 的 Python 3.11 环境。按本机目录填写
+`examples/configs/synthesize/sot.yaml` 中的 `runtime.python`、`runtime.pythonpath`、
+`--recipe`、`--catalog` 和 `--roots`。已有完整产物时可直接准备训练视图。
 
 ```bash
 open-audio-llm synthesize --config examples/configs/synthesize/sot.yaml
@@ -29,6 +29,11 @@ open-audio-llm synthesize --config examples/configs/synthesize/sot.yaml
 合成命令保留 v1 默认参数；上面的 v2 配方和样本数需显式指定。迁移不改变 v1/v2
 版本号、说话人划分或采样算法，既有成品可以继续使用。输出的 `catalog.jsonl`
 是本地可消费声明，注册到 `audio-data-contract/catalog/` 仍走独立发布流程。
+
+示例按首次执行的编号 `001` 衔接各步。重跑时请根据上一步已完成的执行目录更新输入。
+
+- 在 `examples/configs/prepare/sot.yaml` 中把 `--data-root` 指向合成执行的 `artifacts/`，其中应有 `catalog.jsonl` 和 `heldout-speakers.json`。
+- 在 `examples/configs/train/sot.yaml` 中把 `data.config` 指向准备执行的 `artifacts/train-data.yaml`。训练前的 CPU 检查共用这个路径。
 
 ```bash
 open-audio-llm prepare --config examples/configs/prepare/sot.yaml
@@ -48,6 +53,8 @@ dev/test 说话人，v2 复用 v1 的源池划分，避免旧训练污染新开�
 旧训练继续运行时，先固定新配方、Catalog、roots 和源码快照，并执行下面的数据检查。
 该命令不加载模型，不启动试训；它核对可复用缓存，准备缺失索引，实例化真实
 `CatalogBatchSampler` 检查配额，再读取每个训练/验证来源的最短和最长样本。
+
+独立检查前，将 `examples/configs/prepare/catalog.yaml` 的 `data.config` 从默认的 TS 回放配方改为上一步生成的 `train-data.yaml`，并让 `--world-size`、`--batch-size` 与 `train/sot.yaml` 的 `preflight` 一致。
 
 ```bash
 open-audio-llm prepare --config examples/configs/prepare/catalog.yaml
