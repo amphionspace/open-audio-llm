@@ -356,6 +356,29 @@ def test_storage_retry_publishes_handoff_before_cleanup(tmp_path, monkeypatch, f
         assert location in (root / "README.md").read_text()
 
 
+def test_storage_sync_waits_for_acp_before_deleting_a_queued_checkpoint(tmp_path, monkeypatch, capsys):
+    from open_audio_llm import cluster
+
+    storage, bucket = fake_storage(tmp_path)
+    path = recipe(tmp_path, storage)
+    attempt = tmp_path / "runs/prepare/attempts/001"
+    checkpoint = save(attempt / "artifacts/training", 7)
+    record = attempt / "status.json"
+    status = {"execution": "submitted", "cluster": {"kind": "acp", "job": "pt-queued"}}
+    record.write_text(json.dumps(status))
+    job = {"job": "pt-queued", "acp_state": "STARTING"}
+    monkeypatch.setattr(cluster, "job_status", lambda config, prior: job)
+    args = ["storage", "sync", "--config", str(path), "--attempt", str(attempt)]
+    assert main(args) == 2
+    assert "pt-queued" in capsys.readouterr().err
+    assert json.loads(record.read_text()) == status
+    assert checkpoint.exists() and not bucket.exists()
+    job["acp_state"] = "SUSPENDED"
+    assert main(args) == 0
+    assert not checkpoint.exists()
+    assert (bucket / checkpoint.relative_to(tmp_path) / "optimizer.pt").is_file()
+
+
 def test_sync_reports_only_unresolved_checkpoint_uploads(tmp_path):
     from open_audio_llm import cli
 

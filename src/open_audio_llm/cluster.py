@@ -256,9 +256,9 @@ def job_status(config_path, attempt):
         raise ValueError("No ACP job recorded for this attempt")
     job = submission["job"]
     workspace = submission["workspace"]
-    cluster = resolve_values(yaml.safe_load(config_path.read_text())["cluster"], config_path.absolute().parent)
-    if cluster.get("kind") != "acp" or cluster["workspace"] != workspace:
-        raise ValueError("The ACP workspace does not match the recorded submission")
+    cluster = resolve_values(yaml.safe_load(config_path.read_text()).get("cluster") or {}, config_path.absolute().parent)
+    if cluster.get("kind") != "acp" or cluster.get("workspace") != workspace:
+        raise ValueError(f"Use a config matching the recorded ACP workspace to check job {job}")
     if not isinstance(job, str) or not job.startswith("pt-"):
         raise ValueError("Invalid ACP training job ID")
     process = subprocess.run(

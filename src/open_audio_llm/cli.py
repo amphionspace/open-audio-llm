@@ -120,6 +120,21 @@ def attempt_lock(attempt):
     return execution_lock(attempt.parent / f".{attempt.name}.lock")
 
 
+@contextmanager
+def idle_task_lock(config_path, directory, selected):
+    from .cluster import job_status, pending_jobs
+
+    previous = pending_jobs(directory, selected)
+    for prior in previous:
+        job = job_status(config_path, prior)
+        if job["acp_state"] not in {"SUSPENDED", "FAILED", "SUCCEEDED", "DELETED"}:
+            raise ValueError(f"ACP job {job['job']} for {prior} is {job['acp_state']}. Wait for the job to finish")
+    with execution_lock(directory / ".execution.lock"):
+        if pending_jobs(directory, selected) != previous:
+            raise ValueError("The pending ACP jobs changed during the check. Verify the latest attempt before retrying")
+        yield
+
+
 def latest_attempt(directory):
     return max((path for path in directory.glob("[0-9]*") if path.name.isdigit()),
                key=lambda path: int(path.name), default=None)
@@ -630,17 +645,7 @@ def run_recipe(path, resume=None, dry_run=False):
     raw = yaml.safe_load(path.read_text())
     directory = Path(absolute(raw["recording"]["attempts_dir"]["path"], path.parent))
     directory.mkdir(parents=True, exist_ok=True)
-    if raw.get("cluster"):
-        from .cluster import job_status, pending_jobs
-
-        previous = pending_jobs(directory, resume)
-        for prior in previous:
-            job = job_status(path, prior)
-            if job["acp_state"] not in {"SUSPENDED", "FAILED", "SUCCEEDED", "DELETED"}:
-                raise ValueError(f"ACP job {job['job']} for {prior} is {job['acp_state']}. Refusing duplicate submission")
-    with execution_lock(directory / ".execution.lock"):
-        if raw.get("cluster") and pending_jobs(directory, resume) != previous:
-            raise ValueError("The pending ACP jobs changed during the check. Verify the latest attempt before retrying")
+    with idle_task_lock(path, directory, resume):
         config, attempt = allocate(path, resume, dry_run)
         with attempt_lock(attempt):
             if "cluster" in config:
@@ -756,7 +761,7 @@ def storage_sync(config_path, attempt):
     storage = load_record_config(config_path, attempt).get("storage")
     if not storage:
         raise ValueError("The config has no storage section")
-    with execution_lock(directory / ".execution.lock"), attempt_lock(attempt):
+    with idle_task_lock(config_path, directory, attempt), attempt_lock(attempt):
         status = read_status(attempt)
         checkpoints = [
             path for path in sorted(attempt.glob("artifacts/**/checkpoint-[0-9]*"))
