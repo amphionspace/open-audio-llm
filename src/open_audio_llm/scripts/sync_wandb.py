@@ -150,21 +150,28 @@ def training_rows(training, resume_from_checkpoint):
         return
 
 
-def collect_events(root, *, resume_from_checkpoint=None):
+def training_events(training, resume_from_checkpoint, *, name=None):
     events = {}
-    for step, row in training_rows(root / "training", resume_from_checkpoint):
+    metric_prefix = f"{name}/" if name else ""
+    event_prefix = f"{name}:" if name else ""
+    for step, row in training_rows(training, resume_from_checkpoint):
         if "loss" in row:
             kind = "train"
             keys = TRAIN_KEYS if "global_step/max_steps" in row else (*TRAIN_KEYS, "cosine", "norm_ratio")
-            values = {f"train/{key}": value for key, value in row.items()
+            values = {f"train/{metric_prefix}{key}": value for key, value in row.items()
                       if key in keys or key.startswith(TRAIN_PREFIXES)}
         elif "eval_loss" in row:
             kind = "validation"
-            values = {f"validation/{key.removeprefix('eval_')}": value
+            values = {f"validation/{metric_prefix}{key.removeprefix('eval_')}": value
                       for key, value in row.items() if key.startswith("eval_")}
         else:
             continue
-        events[f"{kind}:{step}"] = {"global_step": step, **numeric(values)}
+        events[f"{kind}:{event_prefix}{step}"] = {"global_step": step, **numeric(values)}
+    return events
+
+
+def collect_events(root, *, resume_from_checkpoint=None):
+    events = training_events(root / "training", resume_from_checkpoint)
     for row in read_jsonl(root / "training/performance-rank0.jsonl"):
         step = row["step"]
         values = {f"perf/rank0/{key}": value for key, value in row.items()

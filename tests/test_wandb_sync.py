@@ -95,6 +95,31 @@ def test_training_rows_carry_the_speaker_activity_metrics(tmp_path):
     }
 
 
+def test_parallel_trainers_keep_independent_histories_at_the_same_step(tmp_path):
+    from open_audio_llm.run_tracking import collect_metrics
+
+    training = tmp_path / "training"
+    task = {"kind": "train", "executable": "env", "arguments": {"--output_dir": str(training)}}
+    config = {"task": task, "tracking": {}}
+    for name, loss in (("seed0", 1.2), ("seed1", 0.8), ("backup", 2.0)):
+        checkpoint = training / name / "checkpoint-50"
+        checkpoint.mkdir(parents=True)
+        if name != "backup":
+            (checkpoint.parent / "train.log").touch()
+        rows = [{"step": 50, "loss": loss}, {"step": 50, "eval_loss": loss}]
+        (checkpoint / "trainer_state.json").write_text(json.dumps({"log_history": rows}))
+    (training / "seed1/checkpoint-100").mkdir()
+    (training / "seed1/checkpoint-100/trainer_state.json").write_text('{"log_history":')
+    assert collect_metrics(config) == {
+        "train:seed0:50": {"global_step": 50, "train/seed0/loss": 1.2},
+        "train:seed1:50": {"global_step": 50, "train/seed1/loss": 0.8},
+        "validation:seed0:50": {"global_step": 50, "validation/seed0/loss": 1.2},
+        "validation:seed1:50": {"global_step": 50, "validation/seed1/loss": 0.8},
+    }
+    (training / "logging.jsonl").write_text('{"global_step/max_steps":"50/100","loss":0.5}\n')
+    assert collect_metrics(config) == {"train:50": {"global_step": 50, "train/loss": 0.5}}
+
+
 def test_plain_trainer_recovers_only_this_attempt_from_the_latest_complete_state(tmp_path):
     from open_audio_llm.run_tracking import collect_metrics
 
