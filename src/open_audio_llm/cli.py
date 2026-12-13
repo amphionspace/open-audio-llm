@@ -203,6 +203,8 @@ def backend_preflight(config, env):
 
 def amphion_eval_check(config, attempt):
     """Refuse to train when AmphionEval would reject the evaluation or the handoff."""
+    from packaging.version import Version
+
     evaluation = config["evaluation"]
     cmd = [evaluation["python"], "-m", "amphion_eval.cli", "open-audio-llm", "check",
            "--config", evaluation["config"]]
@@ -217,9 +219,16 @@ def amphion_eval_check(config, attempt):
             "AmphionEval check did not run (needs amphion-eval >= 0.3.0, see requirements-eval.txt): "
             + (process.stdout + process.stderr).strip()[-1000:]
         ) from None
+    if not isinstance(report, dict) or not isinstance(report.get("ok"), bool):
+        raise TypeError("AmphionEval check must return a JSON object with a boolean ok field")
+    if report["ok"] and process.returncode:
+        raise RuntimeError(f"AmphionEval check exited with code {process.returncode} despite reporting success")
     write_json(attempt / "amphion-eval-check.json", report)
-    if not report.get("ok"):
+    if not report["ok"] or report.get("problems"):
         raise ValueError("AmphionEval config check failed: " + "; ".join(report.get("problems", [])))
+    version = report.get("amphion_eval_version")
+    if not isinstance(version, str) or Version(version) < Version("0.3.0"):
+        raise ValueError("AmphionEval check requires amphion_eval_version >= 0.3.0")
     if report.get("handoff_schema") != HANDOFF_SCHEMA_VERSION:
         raise ValueError(
             f"AmphionEval {report.get('amphion_eval_version')} reads handoff schema "
