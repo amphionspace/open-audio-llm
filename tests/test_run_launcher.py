@@ -301,6 +301,19 @@ def test_tsasr_configuration_preserves_sep_and_global_attention_without_ambient_
     )
 
 
+@pytest.mark.parametrize("run_id, expected", [(None, "catalog-sft-003"), ("custom-id", "custom-id")])
+def test_training_worker_uses_recorder_run_id(tmp_path, monkeypatch, run_id, expected):
+    monkeypatch.setenv("WANDB_RUN_ID", "unrelated-run")
+    config = {
+        "runtime": {},
+        "task": {"kind": "train"},
+        "tracking": {"enabled": True, "name": "catalog-sft", "run_id": run_id},
+    }
+    env = child_environment(config, tmp_path / "003/effective.yaml")
+    assert env["WANDB_RUN_ID"] == expected
+    assert env["WANDB_MODE"] == "disabled" and env["WANDB_DISABLED"] == "true"
+
+
 def test_train_requires_tracking_and_generates_distributed_command(tmp_path):
     path, config = recipe(tmp_path)
     config["task"] = {

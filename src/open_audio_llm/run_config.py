@@ -53,6 +53,7 @@ BUSINESS_ENV = {
     "AMPHION_SPEC_PORT",
     "WANDB_MODE",
     "WANDB_DISABLED",
+    "WANDB_RUN_ID",
 }
 
 
@@ -256,6 +257,14 @@ def task_arguments(task, options):
     return tokens
 
 
+def tracking_run_id(tracking, attempt):
+    if tracking.get("run_id"):
+        return str(tracking["run_id"])
+    if tracking.get("name"):
+        return f"{tracking['name']}-{attempt.name}"
+    return None
+
+
 def runtime_environment(config, effective_file=None):
     runtime = config["runtime"]
     settings = {}
@@ -288,6 +297,11 @@ def runtime_environment(config, effective_file=None):
         from .data_streams import ENV
 
         settings[ENV] = str(effective_file)
+        tracking = config.get("tracking", {})
+        if tracking.get("enabled"):
+            run_id = tracking_run_id(tracking, Path(effective_file).parent)
+            if run_id:
+                settings["WANDB_RUN_ID"] = run_id
     if config["task"]["kind"] == "train":
         # The CPU recorder owns W&B; DDP workers only write their existing metrics.
         settings.update(WANDB_MODE="disabled", WANDB_DISABLED="true")
