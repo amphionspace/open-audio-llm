@@ -77,6 +77,7 @@ class TargetSOTVLLM:
             prompt = TIMESTAMP_SYSTEM
         else:
             raise ValueError("targets_only requires enrollments")
+        params = SamplingParams(temperature=0, max_tokens=max_tokens)
         waves = [read_waveform(p) for p in [*enrollments, mixture]]
         if any(not 1 <= len(w) / 16000 <= 5 for w in waves[:-1]):
             raise ValueError("Supply enrollment clips of 1--5 seconds")
@@ -95,7 +96,7 @@ class TargetSOTVLLM:
             embeddings = encode_segments(self.tower, features[0].to(next(self.tower.parameters())), lengths).cpu()
         result = self.engine.generate(
             [{"prompt": text, "multi_modal_data": {"audio": {"audio_embeds": embeddings.unsqueeze(0)}}}],
-            SamplingParams(temperature=0, max_tokens=max_tokens), use_tqdm=False,
+            params, use_tqdm=False,
         )[0].outputs[0]
         if result.finish_reason in {"abort", "error"}:
             raise RuntimeError(f"vLLM target SOT request ended with {result.finish_reason}")

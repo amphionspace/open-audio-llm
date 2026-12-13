@@ -285,6 +285,22 @@ def test_full_forward_and_checkpoint_round_trip(tmp_path):
     assert model.thinker.audio_tower.sep_token.weight.grad is not None
 
 
+def test_vllm_rejects_invalid_sampling_before_audio_io(monkeypatch):
+    import sys
+
+    from open_audio_llm.integrations.vllm import target_sot as module
+
+    def sampling_params(*, temperature, max_tokens):
+        assert max_tokens == 0
+        raise ValueError("invalid max_tokens")
+
+    monkeypatch.setitem(sys.modules, "vllm", SimpleNamespace(SamplingParams=sampling_params))
+    monkeypatch.setattr(module, "read_waveform", lambda path: pytest.fail("unexpected audio read"))
+    runner = object.__new__(module.TargetSOTVLLM)
+    with pytest.raises(ValueError, match="invalid max_tokens"):
+        runner.transcribe("mixture", [], max_tokens=0)
+
+
 def test_vllm_request_uses_same_segment_embeddings(monkeypatch):
     import sys
 
