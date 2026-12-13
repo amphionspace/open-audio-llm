@@ -18,6 +18,8 @@ from pathlib import Path
 
 import yaml
 
+from .gpu_guard import EXIT_BREACH, ROOT_ENV, Watchdog, guarded_gpus, policy, register, unregister
+from .gpu_guard import preflight as gpu_preflight
 from .handoff import HANDOFF_SCHEMA_VERSION
 from .integrations.vllm import require_vllm_version
 from .run_config import (
@@ -316,7 +318,16 @@ def execute(config, attempt):
     backfill = None
     storage = config.get("storage")
     restored = []
+    dog = None
     try:
+        # Per-card memory cap of a shared host (gpu_guard): refuse before anything starts.
+        gpus = config["runtime"].get("gpus", [])
+        problems = gpu_preflight(gpus, config["runtime"].get("gpu_memory_mib"))
+        if problems:
+            raise ValueError("GPU memory budget: " + "; ".join(problems))
+        if guarded_gpus(gpus, policy()):
+            register(os.getpid(), gpus, config["runtime"]["gpu_memory_mib"])
+            env[ROOT_ENV] = str(os.getpid())
         if storage:
             # Fail before training rather than at the first checkpoint upload.
             problems = preflight_problems(storage, attempt)
@@ -435,7 +446,13 @@ def execute(config, attempt):
             children.append(process)
             status.update(execution="running", pid=process.pid)
             write_json(attempt / "status.json", status)
+            dog = Watchdog(os.getpid(), config["runtime"].get("gpus", []))
             while process.poll() is None:
+                breach = dog.check()
+                if breach:
+                    status["gpu_guard"] = f"stopped: {breach}"
+                    dog.terminate()
+                    break
                 if (
                     backfill is not None
                     and (tracker is None or tracker.poll() is not None)
@@ -444,10 +461,14 @@ def execute(config, attempt):
                 ):
                     tracker, tracker_started = start_tracker()
                 time.sleep(0.1)
-            code = process.returncode
+            code = process.wait()
             status["process_exit_code"] = code
             if code < 0:
                 code = 128 - code
+            if status.get("gpu_guard"):
+                code = EXIT_BREACH
+            if dog.active:
+                status["gpu_peak_mib"] = dog.peak
         result_path = config.get("recording", {}).get("result")
         if result_path and Path(result_path).exists():
             result = json.loads(Path(result_path).read_text())
@@ -510,6 +531,7 @@ def execute(config, attempt):
                     child.wait()
         for sig, handler in original.items():
             signal.signal(sig, handler)
+        unregister(os.getpid(), config["runtime"].get("gpus", []))
         for target in restored:
             shutil.rmtree(target, ignore_errors=True)
         write_json(attempt / "status.json", status)
@@ -660,6 +682,82 @@ def storage_sync(config_path, attempt):
     return 0
 
 
+def gpu_guard_command(options):
+    from . import gpu_guard
+
+    if options.operation == "status":
+        rule = gpu_guard.policy()
+        state = gpu_guard.cards() if rule else {}
+        print(json.dumps({"policy": rule, "cards": {g: {k: state[g][k] for k in ("used", "total")}
+                                                    | {"guarded_claims_mib": gpu_guard._claims(g)}
+                                                    for g in (rule or {}).get("gpus", []) if g in state}}, indent=1))
+        return 0
+    gpus = [int(g) for g in options.gpus.split(",") if g.strip()]
+    if options.operation == "wait-free":
+        busy = gpu_guard.wait_free(gpus, below_mib=options.below_mib, timeout=options.timeout)
+        if busy:
+            print(f"still held by this user after {options.timeout:.0f}s (MiB): {busy}", file=sys.stderr)
+            return 3
+        return 0
+    command = options.command[1:] if options.command[:1] == ["--"] else options.command
+    if not command:
+        raise ValueError("gpu-guard run needs a command after --")
+    return gpu_guard.run(command, gpus, options.need_mib, options.log)
+
+
+def evidence_command(options):
+    from . import evidence
+
+    if options.operation == "check":
+        problems = evidence.check_record(options.record)
+        print("\n".join(problems) if problems else "evidence record passes")
+        return 1 if problems else 0
+
+    def load(spec):
+        name, run = spec.split("=", 1)
+        return name, evidence.load_run(run, options.select, options.cluster_key)
+
+    if options.operation == "profile":
+        (bname, base), (cname, cand) = load(options.base), load(options.cand)
+        result = evidence.profile(base, cand)
+        result.update(base=bname, cand=cname)
+        options.out.mkdir(parents=True, exist_ok=True)
+        write_json(options.out / "profile.json", result)
+        spec, unresolved = evidence.listening_spec(result, options.roots, f"{cname} vs {bname}")
+        if spec["items"]:
+            write_json(options.out / "listening-spec.json", spec)
+        lines = [f"# {cname} vs {bname}", "",
+                 f"样本 {result['samples']}，独立录音（n_eff）{result['n_eff']}，参考类型 {result['reference_kinds']}，"
+                 f"变差 {result['worse']}、变好 {result['better']}", ""]
+        if result["needs_listening"]:
+            lines += ["**需要人或音频模型听**：" + "；".join(result["needs_listening"])
+                      + (f"（听审题：listening-spec.json，`amphion-data review build`）" if spec["items"] else ""), ""]
+        for c in result["cases"]:
+            lines += [f"- `{c['id']}`（{c['cluster']}，错字 +{c['delta_errors']}）多出：{' / '.join(c['inserted_by_cand']) or '无'}",
+                      f"  - 参考：{c['reference']}", f"  - {bname}：{c['base']}", f"  - {cname}：{c['cand']}"]
+        if unresolved:
+            lines += ["", f"未找到音频文件：{', '.join(unresolved[:10])}"]
+        (options.out / "profile.md").write_text("\n".join(lines) + "\n")
+        print(options.out / "profile.md")
+        return 0
+    if options.operation == "calibrate":
+        contrasts = []
+        for spec in options.contrast:
+            name, rest = spec.split("=", 1)
+            base_run, cand_run, expect = rest.split(",")
+            contrasts.append((name, evidence.load_run(base_run, options.select, options.cluster_key),
+                              evidence.load_run(cand_run, options.select, options.cluster_key), expect))
+        result = evidence.calibrate(contrasts, options.metric)
+    else:
+        (bname, base) = load(options.base)
+        runs = dict([(bname, base)] + [load(spec) for spec in options.run])
+        result = evidence.effect(runs, options.metric, bname)
+    options.out.parent.mkdir(parents=True, exist_ok=True)
+    write_json(options.out, result)
+    print(json.dumps(result, ensure_ascii=False, indent=1))
+    return 0 if result.get("pass", True) else 1
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
@@ -695,6 +793,45 @@ def main(argv=None):
         dest="operation", required=True
     ).add_parser("run")
     cluster_parser.add_argument("--attempt", type=Path, required=True)
+    guard = sub.add_parser("gpu-guard", help="per-card GPU memory cap of a shared host").add_subparsers(
+        dest="operation", required=True
+    )
+    guard_run = guard.add_parser("run", help="run a command under the cap: refuse, or stop it on a breach")
+    guard_run.add_argument("--gpus", required=True, help="physical GPU indices, comma-separated")
+    guard_run.add_argument("--need-mib", type=int, help="measured per-card peak of the job")
+    guard_run.add_argument("--log", help="append the peak / stop line here")
+    guard_run.add_argument("command", nargs=argparse.REMAINDER)
+    guard_wait = guard.add_parser("wait-free", help="wait until this user's earlier processes released the cards")
+    guard_wait.add_argument("--gpus", required=True)
+    guard_wait.add_argument("--below-mib", type=int, default=512)
+    guard_wait.add_argument("--timeout", type=float, default=300)
+    guard.add_parser("status", help="the host's cap and what this user holds per card")
+    evidence = sub.add_parser("evidence", help="evidence gates for iterating on a regression").add_subparsers(
+        dest="operation", required=True
+    )
+
+    def runs_option(p, name, **kw):
+        p.add_argument(name, action="append", metavar="NAME=RUN_DIR", **kw)
+
+    prof = evidence.add_parser("profile", help="sample-by-sample comparison of the failing set + listening spec")
+    prof.add_argument("--base", required=True, metavar="NAME=RUN_DIR")
+    prof.add_argument("--cand", required=True, metavar="NAME=RUN_DIR")
+    prof.add_argument("--out", type=Path, required=True)
+    calib = evidence.add_parser("calibrate", help="does a proxy set reproduce the problem's known contrasts?")
+    calib.add_argument("--contrast", action="append", required=True,
+                       metavar="NAME=BASE_RUN,CAND_RUN,increase|decrease")
+    calib.add_argument("--out", type=Path, required=True)
+    eff = evidence.add_parser("effect", help="differences vs a base run with recording-clustered intervals")
+    eff.add_argument("--base", required=True, metavar="NAME=RUN_DIR")
+    runs_option(eff, "--run", required=True)
+    eff.add_argument("--out", type=Path, required=True)
+    for p in (prof, calib, eff):
+        p.add_argument("--metric", default="error_rate", choices=["error_rate", "inserted_rate", "inserted", "nonempty"])
+        p.add_argument("--select", help="keep samples whose id or source contains this")
+        p.add_argument("--cluster-key", help="record field naming the source recording, e.g. labels.scenario")
+        p.add_argument("--roots", default="/workspace/data/registry/roots.json", help="roots.json for audio paths")
+    check = evidence.add_parser("check", help="would a training launch with this evidence record pass?")
+    check.add_argument("record", type=Path)
     options = parser.parse_args(argv)
     try:
         if options.action == "cluster":
@@ -703,6 +840,10 @@ def main(argv=None):
             return run(options.attempt)
         if options.action == "storage":
             return storage_sync(options.config, options.attempt)
+        if options.action == "gpu-guard":
+            return gpu_guard_command(options)
+        if options.action == "evidence":
+            return evidence_command(options)
         if options.action == "experiment":
             return experiment(options)
         if options.action == "deploy":

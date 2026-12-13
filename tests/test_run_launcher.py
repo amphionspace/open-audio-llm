@@ -299,6 +299,10 @@ def test_train_requires_tracking_and_generates_distributed_command(tmp_path):
     assert main(["train", "--config", str(path), "--dry-run"]) == 2
     config["tracking"] = {"enabled": True}
     path.write_text(yaml.safe_dump(config))
+    with pytest.raises(ValueError, match="Evidence gate"):
+        load_config(path, tmp_path / "attempt")
+    config["evidence"] = {"waiver": "unit test of the launch command only"}
+    path.write_text(yaml.safe_dump(config))
     loaded = load_config(path, tmp_path / "attempt")
     assert command(loaded) == [
         sys.executable,
@@ -670,6 +674,7 @@ def cluster_recipe(tmp_path):
         pythonpath=[{"path": "."}],
     )
     config["tracking"] = {"enabled": True, "name": "acp-test"}
+    config["evidence"] = {"waiver": "unit test of cluster submission only"}
     config["cluster"] = {
         "kind": "acp",
         "sco_home": {"path": "sco"},

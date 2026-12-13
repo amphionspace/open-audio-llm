@@ -310,6 +310,7 @@ def test_training_command_receives_storage_from_yaml(tmp_path):
         "task": {"kind": "train", "module": "trainer"},
         "storage": storage,
         "tracking": {"enabled": True},
+        "evidence": {"waiver": "unit test of the trainer arguments only"},
     }
     path = tmp_path / "train.yaml"
     path.write_text(yaml.safe_dump(config))
