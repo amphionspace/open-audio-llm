@@ -167,9 +167,9 @@ def qwen3_context(monkeypatch):
         extra_special_tokens={"audio_token": "<audio>", "audio_bos_token": "<bos>", "audio_eos_token": "<eos>"},
     )
 
-    def make_context(native=False, window=50, sampling_rate=16000):
+    def make_context(native=False, window=50, sampling_rate=16000, hop_length=160):
         extractor_type = Qwen3ASRFeatureExtractor if native else WhisperFeatureExtractor
-        extractor = extractor_type(feature_size=128, sampling_rate=sampling_rate)
+        extractor = extractor_type(feature_size=128, sampling_rate=sampling_rate, hop_length=hop_length)
         hf_processor = Qwen3ASRProcessor(feature_extractor=extractor, tokenizer=tokenizer)
         monkeypatch.setattr(InputProcessingContext, "get_hf_processor", lambda *args, **kwargs: hf_processor)
         config = MultiModalConfig()
@@ -215,8 +215,8 @@ def test_qwen3_audio_request_options_match_scoped_options(native, qwen3_context)
 
 
 @pytest.mark.parametrize("native", [False, True])
-@pytest.mark.parametrize("sampling_rate", [16000, 24000])
-def test_qwen3_waveform_tail_matches_training_padding(qwen3_context, native, sampling_rate):
+@pytest.mark.parametrize("sampling_rate, hop_length", [(16000, 160), (24000, 160), (24000, 240)])
+def test_qwen3_waveform_tail_matches_training_padding(qwen3_context, native, sampling_rate, hop_length):
     from vllm.multimodal.processing.context import TimingContext
     from vllm.multimodal.processing.inputs import ProcessorInputs
 
@@ -226,7 +226,8 @@ def test_qwen3_waveform_tail_matches_training_padding(qwen3_context, native, sam
         Qwen3ASREmbedProcessingInfo,
     )
 
-    info = Qwen3ASREmbedProcessingInfo(qwen3_context(native, sampling_rate=sampling_rate))
+    context = qwen3_context(native, sampling_rate=sampling_rate, hop_length=hop_length)
+    info = Qwen3ASREmbedProcessingInfo(context)
     processor = Qwen3ASREmbedMultiModalProcessor(info, Qwen3ASREmbedDummyInputsBuilder(info))
     extractor = info.get_feature_extractor()
     generator = np.random.default_rng(12)

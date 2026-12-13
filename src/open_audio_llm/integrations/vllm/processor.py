@@ -33,6 +33,9 @@ def process_qwen3_waveforms(processor, hf_data, hf_kwargs, process):
         """Keep the final STFT window in zero padding, as in the training template."""
         if max(len(clip), min_length) <= extractor.n_fft // 2:
             width = minimum
+        elif len(clip) < min_length and min_length % hop and options.get("padding", True) in (True, "longest"):
+            audio_kwargs = {"pad_to_multiple_of": hop, **hf_kwargs.get("audio_kwargs", {})}
+            return dict(hf_kwargs, audio_kwargs=audio_kwargs)
         elif options.get("padding", True) in (True, "longest") and min_length <= len(clip) < extractor.n_samples:
             tail = extractor.n_fft + (-extractor.n_fft % hop)
             width = min(len(clip) + tail, extractor.n_samples)

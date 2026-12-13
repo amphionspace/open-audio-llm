@@ -93,10 +93,12 @@ def test_qwen3_truncates_before_aligning_partial_hops(limit):
     torch.testing.assert_close(actual["input_features"], expected["input_features"])
 
 
-@pytest.mark.parametrize("limit, frames", [(160, 1), (161, 2), (16000, 50)])
-def test_qwen3_native_minimum_is_preserved_with_truncation(limit, frames):
+@pytest.mark.parametrize("hop, limit, frames", [
+    (160, 160, 1), (160, 161, 2), (160, 16000, 50), (240, 1000, 5), (240, 16000, 34),
+])
+def test_qwen3_native_minimum_is_preserved_with_truncation(hop, limit, frames):
     native = pytest.importorskip("transformers.models.qwen3_asr")
-    extractor = native.Qwen3ASRFeatureExtractor()
+    extractor = native.Qwen3ASRFeatureExtractor(hop_length=hop)
     processor = SimpleNamespace(info=SimpleNamespace(get_feature_extractor=lambda: extractor))
     options = {"audio_kwargs": {"truncation": True, "padding": True, "max_length": limit}}
 
@@ -109,7 +111,7 @@ def test_qwen3_native_minimum_is_preserved_with_truncation(limit, frames):
     data = {"audio": [np.ones(160, dtype=np.float32)]}
     actual = process_qwen3_waveforms(processor, data, options, process)
     assert actual["input_features_mask"].sum().item() == frames
-    if limit == 16000:
+    if limit == 16000 and hop == 160:
         expected = process(data, options)
         torch.testing.assert_close(actual["input_features_mask"], expected["input_features_mask"])
         torch.testing.assert_close(actual["input_features"], expected["input_features"])
