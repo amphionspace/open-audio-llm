@@ -34,11 +34,17 @@ def collect_metrics(config):
     arguments = task.get("arguments", {})
     output = arguments.get("--output_dir")
     if task["kind"] == "train" and output:
-        from .scripts.sync_wandb import collect_events
+        from .scripts.sync_wandb import collect_events, training_events
 
-        if Path(output).name != "training":
+        training = Path(output)
+        if training.name != "training":
             raise ValueError("Tracked training output must end in /training")
-        events.update(collect_events(Path(output).parent, resume_from_checkpoint=arguments.get("--resume_from_checkpoint")))
+        resume = arguments.get("--resume_from_checkpoint")
+        events.update(collect_events(training.parent, resume_from_checkpoint=resume))
+        if task.get("executable") and not (training / "logging.jsonl").exists() and not any(training.glob("checkpoint-*")):
+            for log in sorted(training.glob("*/train.log")):
+                if log.is_file() and not log.parent.is_symlink():
+                    events.update(training_events(log.parent, resume, name=log.parent.name))
     for source in config["tracking"].get("metrics", []):
         path = Path(source["file"])
         if not path.exists():
