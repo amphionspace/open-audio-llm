@@ -169,5 +169,6 @@ def test_serving_chat_template_opens_a_think_block_only_when_asked():
     plain = template.render(messages=messages, add_generation_prompt=True)
     assert plain.endswith("<|im_start|>system\nHotwords: 楂<|im_end|>\n<|im_start|>user\n"
                           "<|audio_start|><|audio_pad|><|audio_end|><|im_end|>\n<|im_start|>assistant\n")
-    assert template.render(messages=messages, add_generation_prompt=True, enable_thinking=False) == plain
+    for disabled in (False, None, 0, 1, "false", "off", "true"):
+        assert template.render(messages=messages, add_generation_prompt=True, enable_thinking=disabled) == plain
     assert template.render(messages=messages, add_generation_prompt=True, enable_thinking=True) == plain + "<think>\n"
