@@ -212,6 +212,19 @@ def test_default_split_keeps_the_native_outputs(ts_extractor):
     assert "enroll_feature_lengths" not in extract(ts_extractor, [wav])
 
 
+def test_training_rejects_empty_clips_but_keeps_silence(ts_extractor, monkeypatch):
+    from open_audio_llm.tsasr.sep_token import extract_enroll_mix_mel
+
+    monkeypatch.setenv("AMPHION_TSASR_INSERT_SEP", "0")
+    silence = np.zeros(160, dtype=np.float32)
+    for clips in [(silence[:0], silence), (silence, silence[:0])]:
+        with pytest.raises(ValueError, match="empty audio"):
+            extract_enroll_mix_mel(ts_extractor, *clips)
+    features, mask, boundary = extract_enroll_mix_mel(ts_extractor, silence, silence)
+    assert boundary == 1
+    assert features.shape[-1] == mask.sum().item() == 2
+
+
 @pytest.mark.parametrize("mix_samples", [1, 160, 1281])
 def test_training_preserves_short_and_partial_mixture_frames(ts_extractor, monkeypatch, mix_samples):
     from open_audio_llm.tsasr.sep_token import extract_enroll_mix_mel
