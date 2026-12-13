@@ -955,10 +955,26 @@ def test_deployment_rejects_credentials_before_rendering(tmp_path, capsys, monke
         assert not (tmp_path / "compose.yaml").exists()
 
 
+@pytest.mark.parametrize("tag", ["$RUNTIME_TAG", "${RUNTIME_TAG}", "$$$RUNTIME_TAG"])
+def test_deployment_rejects_interpolated_runtime_tags(tmp_path, capsys, monkeypatch, tag):
+    path = tmp_path / "deploy.yaml"
+    path.write_text(yaml.safe_dump({
+        "version": 1,
+        "output": {"path": "compose.yaml"},
+        "compose": {"services": {"serving": {"gpus": "all", "image": f"runtime:{tag}"}}},
+    }))
+    monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: pytest.fail("unexpected Compose invocation"))
+    for extra in (["--dry-run"], []):
+        assert main(["deploy", "--config", str(path), *extra]) == 2
+        assert "interpolation" in capsys.readouterr().err
+        assert not (tmp_path / "compose.yaml").exists()
+
+
 def test_deployment_preview_keeps_inherited_credentials_unresolved(tmp_path, monkeypatch, capsys):
     path = tmp_path / "deploy.yaml"
     monkeypatch.setenv("VLLM_API_KEY", "test-private-value")
-    service = {"gpus": "all", "environment": ["VLLM_API_KEY", "VLLM_USE_FASTOKENS=1"]}
+    service = {"gpus": "all", "environment": ["VLLM_API_KEY", "VLLM_USE_FASTOKENS=1"],
+               "command": ["sh", "-c", "echo $$HOSTNAME"]}
     path.write_text(yaml.safe_dump({
         "version": 1,
         "output": {"path": "compose.yaml"},
