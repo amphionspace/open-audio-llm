@@ -1198,6 +1198,21 @@ def test_cluster_rechecks_an_active_attempt_before_resubmitting(tmp_path, capsys
     assert not (attempt.parent / "002").exists()
 
 
+def test_pending_acp_resume_needs_the_workspace_even_if_the_recipe_changed(tmp_path, capsys):
+    path, config = cluster_recipe(tmp_path)
+    config["task"]["resume_supported"] = True
+    path.write_text(yaml.safe_dump(config))
+    args = ["train", "--config", str(path)]
+    assert main(args) == 0
+    attempt = tmp_path / "tasks/prepare/attempts/001"
+    saved = (attempt / "status.json").read_bytes()
+    del config["cluster"]
+    path.write_text(yaml.safe_dump(config))
+    assert main([*args, "--resume", str(attempt)]) == 2
+    assert "workspace" in capsys.readouterr().err
+    assert (attempt / "status.json").read_bytes() == saved
+
+
 def test_cluster_allows_new_attempt_after_suspension(tmp_path, monkeypatch):
     from open_audio_llm import cluster
 
