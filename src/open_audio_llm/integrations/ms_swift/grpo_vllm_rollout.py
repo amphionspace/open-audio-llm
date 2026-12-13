@@ -133,21 +133,19 @@ class VllmAudioRolloutEngine:
 
     @torch.no_grad()
     def sync_weights(self, model) -> int:
-        first_sync = self.synced_step is None
-
         def load(vllm_model):
             loaded = vllm_model.load_weights(policy_weights(model))
-            if first_sync:
-                expected = {name for name, _ in vllm_model.named_parameters() if not name.startswith("audio_tower.")}
-                missing = expected - set(loaded)
-                if missing:
-                    raise ValueError(f"policy weights did not cover vLLM parameters: {sorted(missing)[:10]}")
+            expected = {name for name, _ in vllm_model.named_parameters() if not name.startswith("audio_tower.")}
+            missing = expected.difference(loaded)
+            if missing:
+                raise ValueError(f"policy weights did not cover vLLM parameters: {sorted(missing)[:10]}")
             return len(loaded)
 
         (count,) = self.llm.apply_model(load)
-        if first_sync:
+        if not self.llm.reset_prefix_cache():
+            raise RuntimeError("vLLM prefix cache reset failed after loading policy weights")
+        if self.synced_step is None:
             logger.warning("vLLM rollout: first weight sync loaded %d tensors", count)
-        self.llm.reset_prefix_cache()
         return count
 
     @torch.no_grad()
