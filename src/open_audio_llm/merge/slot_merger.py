@@ -70,6 +70,12 @@ class SlotMerger(nn.Module):
                         f"Audio at batch index {i}, slot {slot_idx} is too short "
                         "for the configured tower and connector"
                     )
+                available = selected_features[slot_idx].shape[1]
+                if feat_len > available:
+                    raise ValueError(
+                        f"Audio at batch index {i}, slot {slot_idx} declares {feat_len} "
+                        f"projected frames but only {available} are available"
+                    )
                 embed_parts.append(active_embeds[current:pos])
                 embed_parts.append(selected_features[slot_idx][i, :feat_len])
                 if label_parts is not None and active_labels is not None:

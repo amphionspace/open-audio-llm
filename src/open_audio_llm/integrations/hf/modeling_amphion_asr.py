@@ -520,6 +520,11 @@ class AmphionASRForConditionalGeneration(AmphionASRPreTrainedModel):
                     raise ValueError(
                         f"Audio at index {audio_cursor} is too short for the configured encoder and projector"
                     )
+                if feat_len > speech_features.shape[1]:
+                    raise ValueError(
+                        f"Audio at index {audio_cursor} declares {feat_len} projected frames "
+                        f"but only {speech_features.shape[1]} are available"
+                    )
 
                 embed_parts.append(active_embeds[current_start:pos])
                 embed_parts.append(speech_features[audio_cursor, :feat_len])
