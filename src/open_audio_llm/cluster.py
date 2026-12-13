@@ -260,11 +260,20 @@ def job_status(config_path, attempt):
         raise ValueError(f"Use a config matching the recorded ACP workspace to check job {job}")
     if not isinstance(job, str) or not job.startswith("pt-"):
         raise ValueError("Invalid ACP training job ID")
-    process = subprocess.run(
-        [str(Path(cluster["sco_home"]) / "bin/sco"), "acp", "jobs", "describe",
-         f"--workspace-name={workspace}", job, "--format=json"],
-        env=sco_environment(cluster), capture_output=True, text=True, timeout=30, check=True,
-    )
+    try:
+        process = subprocess.run(
+            [str(Path(cluster["sco_home"]) / "bin/sco"), "acp", "jobs", "describe",
+             f"--workspace-name={workspace}", job, "--format=json"],
+            env=sco_environment(cluster), capture_output=True, text=True, timeout=30, check=True,
+        )
+    except subprocess.CalledProcessError as exc:
+        diagnostic = f"{exc.stdout}\n{exc.stderr}".lower()
+        if "code=write_state_failed" in diagnostic and "no space left on device" in diagnostic:
+            raise ValueError(
+                "sco could not write its runtime state (No space left on device). "
+                "Check free space and directory quota for sco_home. ACP job status is unknown."
+            ) from None
+        raise
     remote = json.loads(process.stdout)
     if not isinstance(remote, dict) or remote.get("name") != job or remote.get("workspace_name") != workspace:
         raise ValueError("ACP returned a different job or workspace")
