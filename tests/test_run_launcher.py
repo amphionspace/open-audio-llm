@@ -1036,10 +1036,64 @@ def test_experiment_waits_for_cluster_completion(
         return
     assert state in error and "--task" not in error
     attempts = tmp_path / "tasks/prepare/attempts"
+    assert shlex.split(error.splitlines()[-1]) == [
+        "open-audio-llm", "cluster", "status", "--config", str(upstream),
+        "--attempt", str(attempts / "001"),
+    ]
     assert not (attempts / "002").exists()
     (attempts / "001/status.json").write_text(json.dumps({"execution": "completed"}))
     assert main(args) == 0
     assert (followup / "tasks/prepare/attempts/001/artifacts/observed.json").is_file()
+
+
+@pytest.mark.parametrize("execution", ["submitted", "running"])
+def test_cluster_status_compares_the_latest_submission_without_writing(tmp_path, capsys, execution):
+    path, _ = cluster_recipe(tmp_path)
+    attempt = tmp_path / "001"
+    attempt.mkdir()
+    submission = {"execution": "submitted", "cluster": {
+        "kind": "acp", "workspace": "workspace-test", "job": "pt-test1234",
+    }}
+    status = submission if execution == "submitted" else {"execution": execution, "history": [submission]}
+    record = attempt / "status.json"
+    record.write_text(json.dumps(status))
+    remote = {"name": "pt-test1234", "workspace_name": "workspace-test", "state": "SUSPENDED",
+              "suspend_time": "2026-10-09T15:05:47Z", "roles": [{"startup_script": "private"}]}
+    (tmp_path / "sco/bin/sco").write_text(
+        '#!/bin/sh\nset -eu\n[ "$SCO_ACCESS_KEY_SECRET" = "sk-test" ]\n'
+        'printf "%s\\n" "$@" > "$SCO_HOME/args"\n'
+        f"echo '{json.dumps(remote)}'\n"
+    )
+    assert main(["cluster", "status", "--config", str(path), "--attempt", str(attempt)]) == 0
+    assert json.loads(capsys.readouterr().out) == {
+        "execution": execution, "acp_state": "SUSPENDED", "job": "pt-test1234",
+        "workspace": "workspace-test", "start_time": None, "suspend_time": remote["suspend_time"],
+    }
+    assert (tmp_path / "sco/args").read_text().splitlines() == [
+        "acp", "jobs", "describe", "--workspace-name=workspace-test", "pt-test1234", "--format=json",
+    ]
+    assert list(attempt.iterdir()) == [record]
+    assert record.read_text() == json.dumps(status)
+
+
+def test_cluster_status_does_not_reuse_an_older_job_or_print_diagnostics(tmp_path, capsys):
+    path, _ = cluster_recipe(tmp_path)
+    previous = {"execution": "submitted", "cluster": {
+        "kind": "acp", "workspace": "workspace-test", "job": "pt-old",
+    }}
+    status = {"execution": "failed", "cluster": {"kind": "acp"}, "history": [previous]}
+    record = tmp_path / "status.json"
+    record.write_text(json.dumps(status))
+    args = ["cluster", "status", "--config", str(path), "--attempt", str(tmp_path)]
+    assert main(args) == 2
+    assert "No ACP job" in capsys.readouterr().err
+    assert not (tmp_path / "sco/args").exists()
+
+    record.write_text(json.dumps(previous))
+    (tmp_path / "sco/bin/sco").write_text('#!/bin/sh\necho "$SCO_ACCESS_KEY_SECRET" >&2\nexit 1\n')
+    assert main(args) == 2
+    output = capsys.readouterr()
+    assert not output.out and "sk-test" not in output.err
 
 
 def test_cluster_train_submits_job_and_records_it(tmp_path):

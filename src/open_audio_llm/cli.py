@@ -661,8 +661,9 @@ def experiment(options):
         directory = Path(
             absolute(raw["recording"]["attempts_dir"]["path"], recipe.parent)
         )
-        statuses = [read_status(p) for p in sorted(directory.glob("[0-9]*"))]
-        finished = bool(statuses and statuses[-1].get("execution") == "completed")
+        last_attempt = max(directory.glob("[0-9]*"), default=None)
+        latest = read_status(last_attempt) if last_attempt else {}
+        finished = latest.get("execution") == "completed"
         if finished:
             completed.add(task["id"])
         if options.task and task["id"] != options.task:
@@ -672,12 +673,16 @@ def experiment(options):
             continue
         if not set(task.get("depends_on", [])) <= completed:
             raise ValueError(f"{task['id']}: dependencies have not completed")
-        if not options.task and statuses and not options.dry_run:
-            state = statuses[-1].get("execution")
+        if not options.task and last_attempt and not options.dry_run:
+            state = latest.get("execution")
             if state in pending_states:
-                raise ValueError(
-                    f"{task['id']}: 上次执行记录为 {state}，请先核实任务状态，完成后再运行实验"
-                )
+                message = f"{task['id']}: 上次执行记录为 {state}，请先核实任务状态，完成后再运行实验"
+                if raw.get("cluster", {}).get("kind") == "acp" and state != "submitting":
+                    message += "\n" + shlex.join([
+                        "open-audio-llm", "cluster", "status", "--config", str(recipe),
+                        "--attempt", str(last_attempt),
+                    ])
+                raise ValueError(message)
             raise ValueError(
                 f"{task['id']}: select --task for a new attempt or --task and --resume to resume"
             )
@@ -853,11 +858,13 @@ def main(argv=None):
     ).add_parser("sync")
     sync_parser.add_argument("--config", type=Path, required=True)
     sync_parser.add_argument("--attempt", type=Path, required=True)
-    # Runs inside a submitted cluster job; the attempt was allocated at submission.
     cluster_parser = sub.add_parser("cluster").add_subparsers(
         dest="operation", required=True
-    ).add_parser("run")
-    cluster_parser.add_argument("--attempt", type=Path, required=True)
+    )
+    cluster_parser.add_parser("run").add_argument("--attempt", type=Path, required=True)
+    status_parser = cluster_parser.add_parser("status", help="show the recorded and live ACP states")
+    status_parser.add_argument("--config", type=Path, required=True)
+    status_parser.add_argument("--attempt", type=Path, required=True)
     guard = sub.add_parser("gpu-guard", help="per-card GPU memory cap of a shared host").add_subparsers(
         dest="operation", required=True
     )
@@ -912,8 +919,11 @@ def main(argv=None):
     options = parser.parse_args(argv)
     try:
         if options.action == "cluster":
-            from .cluster import run
+            from .cluster import job_status, run
 
+            if options.operation == "status":
+                print(json.dumps(job_status(options.config, options.attempt), ensure_ascii=False))
+                return 0
             return run(options.attempt)
         if options.action == "storage":
             return storage_sync(options.config, options.attempt)
@@ -946,7 +956,7 @@ def main(argv=None):
         KeyError,
         OSError,
         yaml.YAMLError,
-        subprocess.CalledProcessError,
+        subprocess.SubprocessError,
     ) as exc:
         print(str(exc), file=sys.stderr)
         return 2

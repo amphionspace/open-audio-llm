@@ -14,7 +14,7 @@ from pathlib import Path
 
 import yaml
 
-from .run_config import child_environment, command
+from .run_config import child_environment, command, resolve_values
 
 # sco accepts the shared SenseCore key from AmphionKeys under its own names.
 SCO_CREDENTIALS = {
@@ -212,6 +212,41 @@ def submit(config, attempt):
     print(json.dumps({"attempt": str(attempt), "execution": status["execution"],
                       "job": status["cluster"].get("job")}, ensure_ascii=False))
     return code
+
+
+def job_status(config_path, attempt):
+    from .cli import read_status
+
+    status = read_status(attempt)
+    submission = status.get("cluster")
+    if submission is None and status.get("history"):
+        previous = status["history"][-1]
+        if previous.get("execution") == "submitted":
+            submission = previous.get("cluster")
+    if not submission or submission.get("kind") != "acp" or not submission.get("job"):
+        raise ValueError("No ACP job recorded for this attempt")
+    job = submission["job"]
+    workspace = submission["workspace"]
+    cluster = resolve_values(yaml.safe_load(config_path.read_text())["cluster"], config_path.absolute().parent)
+    if cluster.get("kind") != "acp" or cluster["workspace"] != workspace:
+        raise ValueError("The ACP workspace does not match the recorded submission")
+    if not isinstance(job, str) or not job.startswith("pt-"):
+        raise ValueError("Invalid ACP training job ID")
+    process = subprocess.run(
+        [str(Path(cluster["sco_home"]) / "bin/sco"), "acp", "jobs", "describe",
+         f"--workspace-name={workspace}", job, "--format=json"],
+        env=sco_environment(cluster), capture_output=True, text=True, timeout=30, check=True,
+    )
+    remote = json.loads(process.stdout)
+    if not isinstance(remote, dict) or remote.get("name") != job or remote.get("workspace_name") != workspace:
+        raise ValueError("ACP returned a different job or workspace")
+    if not isinstance(remote.get("state"), str) or not remote["state"].strip():
+        raise ValueError("ACP returned no job state")
+    return {
+        "job": job, "workspace": workspace, "execution": status["execution"],
+        "acp_state": remote["state"], "start_time": remote.get("start_time"),
+        "suspend_time": remote.get("suspend_time"),
+    }
 
 
 def placement():
