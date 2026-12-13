@@ -121,6 +121,37 @@ def evaluation_metrics(summary, task):
     return values
 
 
+def latest_trainer_history(training):
+    saved = training / "trainer-history.json"
+    history = json.loads(saved.read_bytes()) if saved.is_file() else {}
+    checkpoints = [path for path in training.glob("checkpoint-*") if re.fullmatch(r"checkpoint-\d+", path.name)]
+    for checkpoint in sorted(checkpoints, key=lambda path: int(path.name.split("-")[1]), reverse=True):
+        step = int(checkpoint.name.split("-")[1])
+        if step < history.get("global_step", -1):
+            break
+        source = checkpoint / "trainer_state.json"
+        if checkpoint.is_symlink() or source.is_symlink():
+            continue
+        try:
+            state = json.loads(source.read_bytes())
+        except (FileNotFoundError, json.JSONDecodeError):
+            continue
+        if "log_history" in state:
+            return {"global_step": step, "log_history": state["log_history"]}
+    return history
+
+
+def preserve_trainer_history(training):
+    if (training / "logging.jsonl").exists():
+        return
+    history = latest_trainer_history(training)
+    if history:
+        target = training / "trainer-history.json"
+        temporary = target.with_suffix(".tmp")
+        temporary.write_text(json.dumps(history) + "\n")
+        temporary.replace(target)
+
+
 def training_rows(training, resume_from_checkpoint):
     """Read the live Swift log or the newest complete Transformers Trainer history."""
     log = training / "logging.jsonl"
@@ -136,18 +167,9 @@ def training_rows(training, resume_from_checkpoint):
         match = re.fullmatch(r"checkpoint-(\d+)", source.name)
         if match and source.parent.resolve() != training.resolve():
             previous_step = int(match[1])
-    checkpoints = [path for path in training.glob("checkpoint-*") if re.fullmatch(r"checkpoint-\d+", path.name)]
-    for checkpoint in sorted(checkpoints, key=lambda path: int(path.name.split("-")[1]), reverse=True):
-        try:
-            state = json.loads((checkpoint / "trainer_state.json").read_bytes())
-        except (FileNotFoundError, json.JSONDecodeError):
-            continue
-        if "log_history" not in state:
-            continue
-        for row in state["log_history"]:
-            if row["step"] > previous_step:
-                yield row["step"], row
-        return
+    for row in latest_trainer_history(training).get("log_history", []):
+        if row["step"] > previous_step:
+            yield row["step"], row
 
 
 def training_events(training, resume_from_checkpoint, *, name=None):

@@ -57,7 +57,7 @@ YAML 只使用 PyYAML，无多层继承。`runtime` 指定解释器、工作目�
 
 使用项目的 ms-swift 训练入口且 `--output_dir` 为 `{attempt}/artifacts/training` 时，启动器默认设置 `--add_version: false`。每次执行已有独立编号，W&B 记录器直接从该目录读取 `logging.jsonl` 和 `performance-rank0.jsonl`。显式开启 `--add_version` 会让 ms-swift 再建版本子目录，记录器无法从默认位置读取这些日志。
 
-原生 Transformers `Trainer` 没有生成 `logging.jsonl` 时，记录器读取最新写完的 `checkpoint-<步数>/trainer_state.json` 中的 `log_history`。曲线会在保存 checkpoint 后更新，尚未保存的步骤无法从中补录。通过 `--resume_from_checkpoint` 从其他执行目录的 `checkpoint-<步数>` 恢复时，只同步恢复点之后的记录。在同一训练目录内恢复时保留完整历史。
+原生 Transformers `Trainer` 没有生成 `logging.jsonl` 时，记录器读取最新写完的 `checkpoint-<步数>/trainer_state.json` 中的 `log_history`。曲线会在保存 checkpoint 后更新，尚未保存的步骤无法从中补录。训练结束自动上传或手动 `storage sync` 清理本地 checkpoint 前，启动器在各训练输出目录保留 `trainer-history.json`，方便之后离线预览和补录。通过 `--resume_from_checkpoint` 从其他执行目录的 `checkpoint-<步数>` 恢复时，只同步恢复点之后的记录。在同一训练目录内恢复时保留完整历史。
 
 用 `task.executable` 在一次执行中启动多路训练时，每路可以写入 `training/<名称>/`，并在该目录保留 `train.log`。当 `training/` 顶层没有 `logging.jsonl` 或 `checkpoint-*` 时，记录器按这些一级子目录分别读取训练历史。`train.log` 只用于识别目录，指标仍来自结构化日志或 checkpoint。不同路在相同步数的指标分别保存在 `train/<名称>/` 和 `validation/<名称>/` 下，预览的 `training_events` 是各路训练事件数之和。
 
