@@ -313,9 +313,10 @@ def test_vllm_request_uses_same_segment_embeddings(monkeypatch):
         apply_chat_template=lambda messages, **kwargs: messages[0]["content"] + messages[1]["content"],
         encode=lambda text: [1] * 20)
     runner.processor = SimpleNamespace(feature_extractor=extractor, tokenizer=tokenizer)
-    runner.engine, runner.backend, runner.max_model_len = engine, "vllm", 16384
+    runner.engine, runner.backend = engine, "vllm"
     features, lengths = extract_segments(extractor, list(wavs.values()))
     expected = encode_segments(runner.tower, features[0], lengths)
+    runner.max_model_len = 20 - 1 + len(expected) + 4096
     monkeypatch.setitem(sys.modules, "vllm", SimpleNamespace(SamplingParams=lambda **kwargs: kwargs))
     result = runner.transcribe("mixture", ["ref"], "targets_only")
     assert result == {"prediction": "", "finish_reason": "stop", "backend": "vllm", "duration": 2}
@@ -323,7 +324,8 @@ def test_vllm_request_uses_same_segment_embeddings(monkeypatch):
     torch.testing.assert_close(request["multi_modal_data"]["audio"]["audio_embeds"], expected.unsqueeze(0), rtol=0, atol=0)
     assert request["prompt"].startswith(target_prompt(1, "targets_only"))
     assert request["prompt"].count("<|audio_pad|>") == 1
-    runner.max_model_len = 25
+    wavs["mixture"] = np.zeros(32001, dtype=np.float32)
+    monkeypatch.setattr(module, "extract_segments", lambda *args: pytest.fail("oversized audio reached Mel extraction"))
     with pytest.raises(ValueError, match="no audio was truncated"):
-        runner.transcribe("mixture", ["ref"])
+        runner.transcribe("mixture", ["ref"], "targets_only")
     assert len(calls) == 1

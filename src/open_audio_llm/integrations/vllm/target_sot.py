@@ -13,6 +13,7 @@ from open_audio_llm.audio.target_sot import (
     checkpoint_tensors,
     encode_segments,
     extract_segments,
+    segment_tokens,
 )
 from open_audio_llm.integrations.vllm import require_vllm_version
 from open_audio_llm.sot_prompts import TIMESTAMP_SYSTEM, target_prompt
@@ -81,15 +82,17 @@ class TargetSOTVLLM:
         waves = [read_waveform(p) for p in [*enrollments, mixture]]
         if any(not 1 <= len(w) / 16000 <= 5 for w in waves[:-1]):
             raise ValueError("Supply enrollment clips of 1--5 seconds")
-        features, lengths = extract_segments(self.processor.feature_extractor, waves)
-        with torch.inference_mode():
-            embeddings = encode_segments(self.tower, features[0].to(next(self.tower.parameters())), lengths).cpu()
         messages = [{"role": "system", "content": prompt},
                     {"role": "user", "content": "<|audio_start|><|audio_pad|><|audio_end|>"}]
         text = self.processor.tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
-        prompt_tokens = len(self.processor.tokenizer.encode(text)) - 1 + len(embeddings)
+        hop = self.processor.feature_extractor.hop_length
+        frames = [(len(wave) + hop - 1) // hop for wave in waves]
+        prompt_tokens = len(self.processor.tokenizer.encode(text)) - 1 + segment_tokens(frames)
         if prompt_tokens + max_tokens > self.max_model_len:
             raise ValueError("Mixture, enrollments and output exceed max_model_len; no audio was truncated")
+        features, lengths = extract_segments(self.processor.feature_extractor, waves)
+        with torch.inference_mode():
+            embeddings = encode_segments(self.tower, features[0].to(next(self.tower.parameters())), lengths).cpu()
         result = self.engine.generate(
             [{"prompt": text, "multi_modal_data": {"audio": {"audio_embeds": embeddings.unsqueeze(0)}}}],
             SamplingParams(temperature=0, max_tokens=max_tokens), use_tqdm=False,
