@@ -988,6 +988,31 @@ def test_deployment_preview_keeps_inherited_credentials_unresolved(tmp_path, mon
     assert preview["command"][-2:] == ["config", "--quiet"]
 
 
+@pytest.mark.parametrize("volume, allowed", [
+    ({"type": "bind", "source": "./weights", "target": "/models"}, False),
+    ({"type": "bind", "source": "./weights", "target": "/models", "read_only": True}, True),
+    ("./weights:/models/main:ro,z", True),
+    ("./weights:/models/main:ro,rw", False),
+    ("./weights:/models", False),
+    ("./weights:/data/../models/main", False),
+    ("./cache:/models-cache:rw", True),
+])
+def test_deployment_protects_model_mounts_in_both_compose_forms(tmp_path, capsys, volume, allowed):
+    path = tmp_path / "deploy.yaml"
+    path.write_text(yaml.safe_dump({
+        "version": 1, "output": {"path": "compose.yaml"},
+        "compose": {"services": {"serving": {"gpus": "all", "volumes": [volume]}}},
+    }))
+    result = main(["deploy", "--config", str(path), "--dry-run"])
+    output = capsys.readouterr()
+    if allowed:
+        assert result == 0
+        assert yaml.safe_load(output.out)["compose"]["services"]["serving"]["volumes"] == [volume]
+    else:
+        assert result == 2
+        assert "Model mounts must remain read-only" in output.err
+
+
 def test_deployment_renders_paths_readonly_models_and_no_environment_overrides(
     monkeypatch,
 ):
