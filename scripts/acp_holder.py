@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 import yaml
 
 from open_audio_llm.cluster import JOB_PREFIX, LEGACY_JOB_PREFIX, refresh_sco, sco_environment
+from open_audio_llm.run_config import resolve_values
 
 GPUS_PER_NODE = 8
 # User, 2026-11-16: holder jobs end in -free so they read as idle capacity at a glance; AmphionASR as a whole
@@ -85,8 +86,10 @@ def main():
     args = parser.parse_args()
     if not 1 <= args.nodes <= MAX_NODES:
         parser.error(f"--nodes must be between 1 and {MAX_NODES}")
-    config = yaml.safe_load(open(args.config))
-    cluster, python = config["cluster"], config["runtime"]["python"]
+    path = Path(args.config).absolute()
+    config = yaml.safe_load(path.read_text())
+    cluster = resolve_values(config["cluster"], path.parent)
+    python = resolve_values(config["runtime"]["python"], path.parent)
     while True:
         refresh_sco(cluster)
         base = ["acp", "jobs", "list", f"--workspace-name={cluster['workspace']}", f"--aec2-name={cluster['aec2']}", "--state=RUNNING"]
@@ -95,6 +98,8 @@ def main():
             # A failed or empty listing reads as 0 nodes and would submit a holder next to running jobs
             # (2026-11-04 18:16Z: an extra third node).
             print(f"{datetime.now(timezone.utc):%F %T}Z jobs list failed (exit {code}): {table[-200:]!r}", flush=True)
+            if args.once:
+                return 1
             time.sleep(args.interval)
             continue
         held = asr_nodes(table)

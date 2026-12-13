@@ -119,7 +119,8 @@ def test_legacy_prefix_in_tracking_name_is_rejected(tmp_path):
     cluster.check(config)
 
 
-@pytest.mark.parametrize("listing", [(1, "Error: 404 page not found"), (0, ""), (0, "Error: token expired\n")])
+@pytest.mark.parametrize("listing", [(1, "Error: 404 page not found"), (0, ""), (0, "Error: token expired\n"),
+                                     (0, "No jobs found\n")])
 def test_holder_skips_the_round_when_the_job_listing_is_unusable(tmp_path, monkeypatch, listing):
     # 2026-11-04: a failed listing read as 0 nodes and submitted a third node; 9/9 agent fixes missed the exit-0 cases.
     import importlib.util
@@ -131,6 +132,8 @@ def test_holder_skips_the_round_when_the_job_listing_is_unusable(tmp_path, monke
     calls = []
 
     def run_sco(cluster, *args):
+        assert cluster["sco_home"] == str(tmp_path / "sco")
+        assert cluster["credentials"] == str(tmp_path / "keys.env")
         calls.append(args)
         return listing if "list" in args else (0, "|   GPU_NUMBER    |  40  |  32  |  8  |  0 |\n")
 
@@ -138,11 +141,14 @@ def test_holder_skips_the_round_when_the_job_listing_is_unusable(tmp_path, monke
         raise StopIteration
 
     config = tmp_path / "train.yaml"
-    config.write_text('{"cluster": {"workspace": w, "aec2": a}, "runtime": {"python": p}}')
+    config.write_text('cluster: {workspace: w, aec2: a, sco_home: {path: sco}, credentials: {path: keys.env}}\n'
+                      'runtime: {python: p}\n')
     monkeypatch.setattr(holder, "run_sco", run_sco)
     monkeypatch.setattr(holder, "refresh_sco", lambda cluster: False)
     monkeypatch.setattr(holder.time, "sleep", stop)
     monkeypatch.setattr(sys, "argv", ["acp_holder.py", "--config", str(config)])
     with pytest.raises(StopIteration):
         holder.main()
-    assert not any("create" in args for args in calls)
+    sys.argv.append("--once")
+    assert holder.main() == 1
+    assert len(calls) == 2 and all("list" in args for args in calls)
