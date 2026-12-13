@@ -21,7 +21,7 @@ def test_stereo_clips_are_downmixed_before_resampling(rate):
     from open_audio_llm.tsasr.vllm_backend import Qwen3ASRProcessingInfo
 
     extractor = SimpleNamespace(sampling_rate=16000)
-    info = SimpleNamespace(extractor=extractor, get_feature_extractor=lambda: extractor,
+    info = SimpleNamespace(extractor=extractor, sampling_rate=16000, get_feature_extractor=lambda: extractor,
                            _get_expected_hidden_size=lambda: 16)
     stereo = np.random.default_rng(17).standard_normal((2, rate), dtype=np.float32)
     for processing in (AmphionASRProcessingInfo, AudioLLMProcessingInfo,
@@ -157,7 +157,7 @@ def test_amphion_spec_handles_raw_audio_without_tokenizing_text():
     parser = MultiModalDataParser(target_sr=16000, target_channels=1)
     items = parser.parse_mm_data({"audio": [np.ones(3, dtype=np.float32), np.ones(5, dtype=np.float32)]})
     processor = object.__new__(AmphionASRMultiModalProcessor)
-    processor.info = SimpleNamespace(_get_feat_type=lambda: "whisper")
+    processor.info = SimpleNamespace(_get_feat_type=lambda: "whisper", sampling_rate=16000)
     processor._extract_features_single = lambda audio, rate, kind: (torch.ones(len(audio), 2), len(audio))
     result = processor._apply_hf_processor_main(items, {})
     assert set(result) == {"audio_features", "audio_lens"}
@@ -178,7 +178,10 @@ def test_amphion_reuses_whisper_extractor_only_within_model(tmp_path):
     )
 
     def processing_info(path, backend):
-        config = SimpleNamespace(model=path, hf_config=SimpleNamespace(feature_extractor_type=backend))
+        config = SimpleNamespace(
+            model=path, revision=None,
+            hf_config=SimpleNamespace(feature_extractor_type=backend, audio_encoder_config={}),
+        )
         return AmphionASRProcessingInfo(SimpleNamespace(model_config=config, tokenizer=object()))
 
     for width in (80, 128):
@@ -189,6 +192,35 @@ def test_amphion_reuses_whisper_extractor_only_within_model(tmp_path):
         assert extractor.feature_size == width
         assert info.get_feature_extractor() is extractor
     assert processing_info(tmp_path / "no-whisper-config", "kaldi_fbank").get_feature_extractor() is None
+
+
+def test_amphion_parser_and_dummy_audio_use_checkpoint_window(tmp_path):
+    from transformers import WhisperFeatureExtractor
+    from vllm.multimodal.parse import AudioProcessorItems
+
+    from open_audio_llm.integrations.vllm.plugin.legacy_amphion_asr.amphion_asr import (
+        AmphionASRDummyInputsBuilder,
+        AmphionASRMultiModalProcessor,
+        AmphionASRProcessingInfo,
+    )
+
+    extractor = WhisperFeatureExtractor(feature_size=80, sampling_rate=24000, hop_length=320, chunk_length=2)
+    extractor.save_pretrained(tmp_path)
+    model = SimpleNamespace(
+        model=tmp_path, revision=None, hf_config=SimpleNamespace(audio_encoder_config={"num_mel_bins": 80}),
+        get_multimodal_config=lambda: SimpleNamespace(enable_mm_embeds=False),
+    )
+    info = AmphionASRProcessingInfo(SimpleNamespace(model_config=model, tokenizer=object()))
+    builder = AmphionASRDummyInputsBuilder(info)
+    assert builder.get_dummy_mm_data(8192, {"audio": 1}, {})["audio"][0].shape == (48000,)
+    processor = AmphionASRMultiModalProcessor(info, builder)
+    waveform = np.random.default_rng(47).standard_normal(24000, dtype=np.float32)
+    parsed = info.get_data_parser().parse_mm_data({"audio": [(waveform, 24000)]})
+    assert parsed.get_items("audio", AudioProcessorItems).get(0).shape == waveform.shape
+    batch = processor._apply_hf_processor_main(parsed, {})
+    assert batch["audio_lens"].tolist() == [75]
+    reference = extractor(waveform, sampling_rate=24000, return_tensors="pt")
+    torch.testing.assert_close(batch["audio_features"], reference.input_features[:, :, :75].transpose(1, 2))
 
 
 def test_amphion_whisper_handles_short_audio_without_counting_padding():
@@ -280,7 +312,7 @@ def test_amphion_rejects_audio_without_projected_tokens(data):
         update.replacement(1)
 
 
-def test_amphion_ragged_embeddings_validate_width_and_keep_projected_lengths():
+def test_amphion_ragged_embeddings_validate_width_and_keep_projected_lengths(tmp_path):
     from vllm.multimodal.inputs import MultiModalKwargsItems
 
     from open_audio_llm.integrations.vllm.plugin.legacy_amphion_asr.amphion_asr import (
@@ -290,9 +322,11 @@ def test_amphion_ragged_embeddings_validate_width_and_keep_projected_lengths():
         AmphionASRProcessingInfo,
     )
 
-    config = SimpleNamespace(default_speech_token_id=23, projector_config={"downsample_rate": 2})
+    config = SimpleNamespace(
+        default_speech_token_id=23, projector_config={"downsample_rate": 2}, audio_encoder_config={},
+    )
     model = SimpleNamespace(
-        hf_config=config, get_inputs_embeds_size=lambda: 8,
+        model=tmp_path, revision=None, hf_config=config, get_inputs_embeds_size=lambda: 8,
         get_multimodal_config=lambda: SimpleNamespace(enable_mm_embeds=True),
     )
     info = AmphionASRProcessingInfo(SimpleNamespace(model_config=model, tokenizer=object()))

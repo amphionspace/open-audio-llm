@@ -88,10 +88,17 @@ def test_qwen3_waveforms_keep_partial_hops_and_mask_short_clip_padding(truncatio
         process_qwen3_waveforms(processor, {"audio": [clips[0], clips[0][:0]]}, {}, process)
 
 
+def _rollout_context(config, model_path):
+    return SimpleNamespace(
+        get_hf_config=lambda: config, tokenizer=object(),
+        model_config=SimpleNamespace(model=str(model_path), revision=None),
+    )
+
+
 @pytest.mark.parametrize(
     "connector_type, counts", [("mlp_downsample", [50, 10]), ("mean_pool", [1, 1])]
 )
-def test_audio_rollout_matches_placeholder_counts_to_projected_slots(connector_type, counts):
+def test_audio_rollout_matches_placeholder_counts_to_projected_slots(tmp_path, connector_type, counts):
     pytest.importorskip("vllm")
     from vllm.multimodal.inputs import MultiModalKwargsItems
 
@@ -110,7 +117,7 @@ def test_audio_rollout_matches_placeholder_counts_to_projected_slots(connector_t
         },
         default_speech_token_id=13,
     )
-    info = AudioLLMProcessingInfo(SimpleNamespace(get_hf_config=lambda: config, tokenizer=object()))
+    info = AudioLLMProcessingInfo(_rollout_context(config, tmp_path))
     processor = AudioLLMProcessor(info, AudioLLMDummyInputs(info))
     generator = np.random.default_rng(47)
     audio = [generator.standard_normal(samples, dtype=np.float32) for samples in (16001, 3200)]
@@ -248,7 +255,38 @@ def test_tsasr_profile_reserves_enrollment_and_mixture(monkeypatch):
         processor.get_dummy_inputs(8192, {"audio": 1}, {"audio": SimpleNamespace(length=160)})
 
 
-def test_rollout_preserves_whisper_frames_with_bounded_padding():
+def test_rollout_uses_exported_whisper_settings_for_audio_and_placeholders(tmp_path):
+    pytest.importorskip("vllm")
+    from transformers import WhisperFeatureExtractor
+    from vllm.multimodal.parse import AudioProcessorItems
+
+    from open_audio_llm.integrations.vllm.plugin.model import (
+        AudioLLMDummyInputs,
+        AudioLLMProcessingInfo,
+        AudioLLMProcessor,
+    )
+
+    extractor = WhisperFeatureExtractor(feature_size=80, sampling_rate=24000, hop_length=320, chunk_length=2)
+    extractor.save_pretrained(tmp_path)
+    config = AudioLLMConfig(
+        audio_tower_config={"input_dim": 80, "output_dim": 80},
+        connector_config={"downsample_rate": 2}, default_speech_token_id=13,
+    )
+    info = AudioLLMProcessingInfo(_rollout_context(config, tmp_path))
+    processor = AudioLLMProcessor(info, AudioLLMDummyInputs(info))
+    waveform = np.random.default_rng(47).standard_normal(24000, dtype=np.float32)
+    parsed = info.get_data_parser().parse_mm_data({"audio": [(waveform, 24000)]})
+    audio = parsed.get_items("audio", AudioProcessorItems).get(0)
+    batch = processor._call_hf_processor({"audio": [audio]}, {})
+    reference = extractor(waveform, sampling_rate=24000, return_tensors="pt")
+    assert info.extractor.n_samples == 48000
+    assert batch["feature_lens"].tolist() == [75]
+    torch.testing.assert_close(batch["input_features"], reference.input_features[:, :, :75].transpose(1, 2))
+    (update,) = processor._get_prompt_updates({}, {}, SimpleNamespace(get_data=lambda: batch))
+    assert update.replacement(0) == [13] * 37
+
+
+def test_rollout_preserves_whisper_frames_with_bounded_padding(tmp_path):
     pytest.importorskip("vllm")
     from open_audio_llm.integrations.vllm.plugin.model import (
         AudioLLMDummyInputs,
@@ -257,7 +295,7 @@ def test_rollout_preserves_whisper_frames_with_bounded_padding():
     )
 
     config = AudioLLMConfig(audio_tower_config={"input_dim": 128})
-    info = AudioLLMProcessingInfo(SimpleNamespace(get_hf_config=lambda: config, tokenizer=object()))
+    info = AudioLLMProcessingInfo(_rollout_context(config, tmp_path))
     processor = AudioLLMProcessor(info, AudioLLMDummyInputs(info))
     generator = np.random.default_rng(47)
     for samples in (1, 201, 16001, info.extractor.n_samples + 1):
@@ -270,7 +308,7 @@ def test_rollout_preserves_whisper_frames_with_bounded_padding():
 
 
 @pytest.mark.parametrize("connector_type, frames", [("mean_pool", 0), ("mlp_downsample", 1)])
-def test_rollout_rejects_audio_without_a_projected_token(connector_type, frames):
+def test_rollout_rejects_audio_without_a_projected_token(tmp_path, connector_type, frames):
     pytest.importorskip("vllm")
     from open_audio_llm.integrations.vllm.plugin.model import (
         AudioLLMDummyInputs,
@@ -282,7 +320,7 @@ def test_rollout_rejects_audio_without_a_projected_token(connector_type, frames)
         connector_config={"type": connector_type, "downsample_rate": 2},
         default_speech_token_id=13,
     )
-    info = AudioLLMProcessingInfo(SimpleNamespace(get_hf_config=lambda: config, tokenizer=object()))
+    info = AudioLLMProcessingInfo(_rollout_context(config, tmp_path))
     processor = AudioLLMProcessor(info, AudioLLMDummyInputs(info))
     inputs = SimpleNamespace(get_data=lambda: {"feature_lens": [frames + 1, frames]})
     (update,) = processor._get_prompt_updates({}, {}, inputs)
