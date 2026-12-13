@@ -316,7 +316,14 @@ def test_training_worker_uses_recorder_run_id(tmp_path, monkeypatch, run_id, exp
 
 @pytest.mark.parametrize("name", ["sft", "grpo", "sft-acp"])
 def test_swift_examples_write_logs_directly_to_the_recorded_output(tmp_path, name):
-    recipe_path = Path(__file__).resolve().parents[1] / f"examples/configs/train/{name}.yaml"
+    relative = Path(f"examples/configs/train/{name}.yaml")
+    recipe_path = Path(__file__).resolve().parents[1] / relative
+    if name == "sft-acp":
+        recipe = yaml.safe_load(recipe_path.read_text())
+        recipe["cluster"]["mounts"].append(f"test-volume:{tmp_path}")
+        recipe_path = tmp_path / relative
+        recipe_path.parent.mkdir(parents=True)
+        recipe_path.write_text(yaml.safe_dump(recipe))
     config = load_config(recipe_path, tmp_path)
     options = config["task"]["arguments"]
     assert options["--output_dir"] == str(tmp_path / "artifacts/training")
