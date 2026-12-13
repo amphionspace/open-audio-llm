@@ -53,6 +53,7 @@ BUSINESS_ENV = {
     "AMPHION_SPEC_PORT",
     "WANDB_MODE",
     "WANDB_DISABLED",
+    "WANDB_RUN_ID",
 }
 
 
@@ -134,6 +135,22 @@ def check_credentials(config):
 
 
 def load_config(path, attempt=None):
+    config = load_record_config(path, attempt)
+    if config["task"]["kind"] == "train":
+        from .data_streams import launch_problems as stream_problems
+        from .evidence import launch_problems
+
+        problems = launch_problems(config)
+        if problems:
+            raise ValueError("Evidence gate: " + "; ".join(problems))
+        problems = stream_problems(config)
+        if problems:
+            raise ValueError("Data stream gate: " + "; ".join(problems))
+    return config
+
+
+def load_record_config(path, attempt):
+    """Resolve and validate a recipe for record operations. Launches use load_config."""
     path = Path(path).expanduser().absolute()
     config = yaml.safe_load(path.read_text(encoding="utf-8"))
     if not isinstance(config, dict) or config.get("version") != 1:
@@ -240,7 +257,15 @@ def task_arguments(task, options):
     return tokens
 
 
-def runtime_environment(config):
+def tracking_run_id(tracking, attempt):
+    if tracking.get("run_id"):
+        return str(tracking["run_id"])
+    if tracking.get("name"):
+        return f"{tracking['name']}-{attempt.name}"
+    return None
+
+
+def runtime_environment(config, effective_file=None):
     runtime = config["runtime"]
     settings = {}
     for name, value in runtime.get("environment", {}).items():
@@ -267,13 +292,23 @@ def runtime_environment(config):
     if distributed:
         settings["NPROC_PER_NODE"] = str(distributed["processes"])
         settings["MASTER_PORT"] = str(distributed["port"])
+    if config["task"]["kind"] == "train" and effective_file is not None:
+        # Trainers check online streams against the declared ones (data_streams.approve).
+        from .data_streams import ENV
+
+        settings[ENV] = str(effective_file)
+        tracking = config.get("tracking", {})
+        if tracking.get("enabled"):
+            run_id = tracking_run_id(tracking, Path(effective_file).parent)
+            if run_id:
+                settings["WANDB_RUN_ID"] = run_id
     if config["task"]["kind"] == "train":
         # The CPU recorder owns W&B; DDP workers only write their existing metrics.
         settings.update(WANDB_MODE="disabled", WANDB_DISABLED="true")
     return settings
 
 
-def child_environment(config):
+def child_environment(config, effective_file=None):
     env = {
         k: v
         for k, v in os.environ.items()
@@ -283,7 +318,7 @@ def child_environment(config):
         and not k.startswith("AMPHION_TSASR_")
         and k not in {"COT_AUDIO_CHUNKED_ATTN", "COT_TSASR_ENROLL_RANDOM"}
     }
-    env.update(runtime_environment(config))
+    env.update(runtime_environment(config, effective_file))
     return env
 
 
@@ -372,11 +407,19 @@ def preview(config, effective_file=None):
             "config": config,
             "cluster_submit_command": submit_command(config, attempt),
         }
+    from .gpu_guard import guarded_gpus, policy
+
+    rule = policy()
     return {
         "config": config,
+        "gpu_cap": (
+            {**rule, "guarded": guarded_gpus(config["runtime"].get("gpus", []), rule),
+             "declared_peak_mib": config["runtime"].get("gpu_memory_mib")}
+            if rule and guarded_gpus(config["runtime"].get("gpus", []), rule) else None
+        ),
         "command": command(config, effective_file),
         "shell_command": shlex.join(command(config, effective_file)),
-        "runtime_settings": runtime_environment(config),
+        "runtime_settings": runtime_environment(config, effective_file),
         "preflight_commands": [
             command({**config, "task": task}, effective_file)
             for task in config.get("preflight", [])

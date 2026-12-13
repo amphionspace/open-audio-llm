@@ -18,6 +18,16 @@ from pathlib import Path
 
 import yaml
 
+from .gpu_guard import (
+    EXIT_BREACH,
+    ROOT_ENV,
+    Watchdog,
+    guarded_gpus,
+    policy,
+    register,
+    unregister,
+)
+from .gpu_guard import preflight as gpu_preflight
 from .handoff import HANDOFF_SCHEMA_VERSION
 from .integrations.vllm import require_vllm_version
 from .run_config import (
@@ -26,6 +36,7 @@ from .run_config import (
     child_environment,
     command,
     load_config,
+    load_record_config,
     preview,
     resolve_data_paths,
     with_credentials,
@@ -46,6 +57,13 @@ def write_json(path, value):
     temporary = path.with_suffix(".tmp")
     temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n")
     temporary.replace(path)
+
+
+def handoff_summary(delivery):
+    return {
+        key: delivery.get(key)
+        for key in ("checkpoint", "checkpoint_remote", "selection", "global_step")
+    }
 
 
 def handoff_line(status):
@@ -132,34 +150,50 @@ def allocate(config_path, resume=None, dry_run=False):
 def sync_attempt(attempt, storage, status, *, checkpoints=()):
     """Mirror the whole execution record; a storage failure never changes the exit code."""
     remote = remote_path(attempt, storage)
+    handoff = status.get("checkpoint_handoff")
+    delivery_path = None
+    if checkpoints and not (handoff or {}).get("checkpoint_remote"):
+        effective = attempt / "effective.yaml"
+        config = yaml.safe_load(effective.read_text()) if effective.is_file() else {}
+        target = config.get("task", {}).get("arguments", {}).get("--checkpoint_handoff")
+        if target and Path(target).is_file():
+            path = Path(target)
+            if not path.resolve().is_relative_to(attempt.resolve()) or path.is_symlink():
+                raise ValueError("Checkpoint handoff must be a file within the attempt")
+            delivery = json.loads(path.read_text())
+            if handoff and delivery["checkpoint"] != handoff["checkpoint"]:
+                raise ValueError("Checkpoint handoff does not match the attempt status")
+            handoff = status["checkpoint_handoff"] = handoff_summary(delivery)
+            delivery_path = path
+        elif handoff:
+            raise ValueError("Checkpoint handoff is missing from the attempt")
+    previous = status.get("storage", {})
     status["storage"] = {"remote": remote}
-    # Training uploads checkpoints itself; surface what it could not upload.
-    failed = [
-        {"checkpoint": record["checkpoint"], "problem": record["problem"]}
-        for log in sorted(attempt.glob("artifacts/**/storage-uploads.json"))
-        for record in json.loads(log.read_text())
-        if "problem" in record
-    ]
+    if previous.get("remote") == remote:
+        failed = previous.get("checkpoint_problems", [])
+    else:
+        latest = {
+            record["checkpoint"]: record
+            for log in sorted(attempt.glob("artifacts/**/storage-uploads.json"))
+            for record in json.loads(log.read_text())
+        }
+        failed = [
+            {"checkpoint": checkpoint, "problem": record["problem"]}
+            for checkpoint, record in latest.items()
+            if "problem" in record
+        ]
     try:
         # Records (status, logs, README) legitimately change, so the remote mirrors local.
         transfer = push(attempt, remote, storage, overwrite=True)
         failed = [item for item in failed if Path(item["checkpoint"]) not in checkpoints]
-        handoff = status.get("checkpoint_handoff")
-        if handoff and not handoff.get("checkpoint_remote"):
+        if delivery_path and not handoff.get("checkpoint_remote"):
             for checkpoint in checkpoints:
                 if str(checkpoint.resolve()) != handoff["checkpoint"]:
                     continue
-                effective = yaml.safe_load((attempt / "effective.yaml").read_text())
-                path = Path(effective["task"]["arguments"]["--checkpoint_handoff"])
-                if not path.resolve().is_relative_to(attempt.resolve()) or path.is_symlink():
-                    raise ValueError("Checkpoint handoff must be a file within the attempt")
-                delivery = json.loads(path.read_text())
-                if delivery["checkpoint"] != handoff["checkpoint"]:
-                    raise ValueError("Checkpoint handoff does not match the attempt status")
                 delivery["checkpoint_remote"] = remote_path(checkpoint, storage)
-                write_json(path, delivery)
+                write_json(delivery_path, delivery)
                 handoff["checkpoint_remote"] = delivery["checkpoint_remote"]
-                push(path, remote_path(path, storage), storage, overwrite=True)
+                push(delivery_path, remote_path(delivery_path, storage), storage, overwrite=True)
                 break
         status["storage"].update(synced=now(), uploaded=transfer["uploaded"], unchanged=transfer["unchanged"])
     except StorageError as exc:
@@ -181,7 +215,7 @@ def sync_attempt(attempt, storage, status, *, checkpoints=()):
                 status["storage"]["problem"] = exc.problem
                 write_json(attempt / "status.json", status)
                 update_readme(attempt / "README.md", status)
-    return "problem" not in status["storage"]
+    return "problem" not in status["storage"] and not failed
 
 
 def backend_preflight(config, env):
@@ -268,8 +302,8 @@ def tracked_command(config, attempt):
 
 
 def execute(config, attempt):
-    env = child_environment(config)
     effective = attempt / "effective.yaml"
+    env = child_environment(config, effective)
     effective.write_text(yaml.safe_dump(config, allow_unicode=True, sort_keys=False))
     status = {
         "execution": "starting",
@@ -316,7 +350,16 @@ def execute(config, attempt):
     backfill = None
     storage = config.get("storage")
     restored = []
+    dog = None
     try:
+        # Per-card memory cap of a shared host (gpu_guard): refuse before anything starts.
+        gpus = config["runtime"].get("gpus", [])
+        problems = gpu_preflight(gpus, config["runtime"].get("gpu_memory_mib"))
+        if problems:
+            raise ValueError("GPU memory budget: " + "; ".join(problems))
+        if guarded_gpus(gpus, policy()):
+            register(os.getpid(), gpus, config["runtime"]["gpu_memory_mib"])
+            env[ROOT_ENV] = str(os.getpid())
         if storage:
             # Fail before training rather than at the first checkpoint upload.
             problems = preflight_problems(storage, attempt)
@@ -355,6 +398,19 @@ def execute(config, attempt):
                 yaml.safe_dump(config, allow_unicode=True, sort_keys=False)
             )
             status["command"] = command(config, effective)
+        if config["task"]["kind"] == "train" and (
+            data.get("config") or any(stream.get("data_config") for stream in config.get("data_streams") or [])
+        ):
+            check = subprocess.run(
+                [config["runtime"]["python"], str(Path(__file__).with_name("data_streams.py")), str(effective)],
+                env={**env, "CUDA_VISIBLE_DEVICES": ""},
+                cwd=config["runtime"]["cwd"],
+                stderr=subprocess.PIPE,
+                text=True,
+                check=False,
+            )
+            if check.returncode:
+                raise ValueError(f"Data stream gate: {check.stderr.strip() or check.returncode}")
         write_json(attempt / "backend.json", backend_preflight(config, env))
         if config.get("evaluation"):
             amphion_eval_check(config, attempt)
@@ -435,7 +491,13 @@ def execute(config, attempt):
             children.append(process)
             status.update(execution="running", pid=process.pid)
             write_json(attempt / "status.json", status)
+            dog = Watchdog(os.getpid(), config["runtime"].get("gpus", []))
             while process.poll() is None:
+                breach = dog.check()
+                if breach:
+                    status["gpu_guard"] = f"stopped: {breach}"
+                    dog.terminate()
+                    break
                 if (
                     backfill is not None
                     and (tracker is None or tracker.poll() is not None)
@@ -444,10 +506,14 @@ def execute(config, attempt):
                 ):
                     tracker, tracker_started = start_tracker()
                 time.sleep(0.1)
-            code = process.returncode
+            code = process.wait()
             status["process_exit_code"] = code
             if code < 0:
                 code = 128 - code
+            if status.get("gpu_guard"):
+                code = EXIT_BREACH
+            if dog.active:
+                status["gpu_peak_mib"] = dog.peak
         result_path = config.get("recording", {}).get("result")
         if result_path and Path(result_path).exists():
             result = json.loads(Path(result_path).read_text())
@@ -457,11 +523,7 @@ def execute(config, attempt):
                 status["quality"] = "通过" if result[quality_field] else "未达标"
         handoff = config["task"].get("arguments", {}).get("--checkpoint_handoff")
         if handoff and Path(handoff).is_file():
-            delivered = json.loads(Path(handoff).read_text())
-            status["checkpoint_handoff"] = {
-                key: delivered.get(key)
-                for key in ("checkpoint", "checkpoint_remote", "selection", "global_step")
-            }
+            status["checkpoint_handoff"] = handoff_summary(json.loads(Path(handoff).read_text()))
         status["execution"] = "completed" if code == 0 else "failed"
     except (
         OSError,
@@ -510,6 +572,7 @@ def execute(config, attempt):
                     child.wait()
         for sig, handler in original.items():
             signal.signal(sig, handler)
+        unregister(os.getpid(), config["runtime"].get("gpus", []))
         for target in restored:
             shutil.rmtree(target, ignore_errors=True)
         write_json(attempt / "status.json", status)
@@ -641,7 +704,7 @@ def storage_sync(config_path, attempt):
     directory = Path(absolute(raw["recording"]["attempts_dir"]["path"], config_path.parent))
     if attempt.parent != directory or not (attempt / "status.json").is_file():
         raise ValueError("--attempt must select an existing attempt of this task")
-    storage = load_config(config_path, attempt).get("storage")
+    storage = load_record_config(config_path, attempt).get("storage")
     if not storage:
         raise ValueError("The config has no storage section")
     with (directory / ".execution.lock").open("w") as lock:
@@ -658,6 +721,82 @@ def storage_sync(config_path, attempt):
             shutil.rmtree(checkpoint)
     print(json.dumps({"attempt": str(attempt), "storage": status["storage"]}, ensure_ascii=False))
     return 0
+
+
+def gpu_guard_command(options):
+    from . import gpu_guard
+
+    if options.operation == "status":
+        rule = gpu_guard.policy()
+        state = gpu_guard.cards() if rule else {}
+        print(json.dumps({"policy": rule, "cards": {g: {k: state[g][k] for k in ("used", "total")}
+                                                    | {"guarded_claims_mib": gpu_guard._claims(g)}
+                                                    for g in (rule or {}).get("gpus", []) if g in state}}, indent=1))
+        return 0
+    gpus = [int(g) for g in options.gpus.split(",") if g.strip()]
+    if options.operation == "wait-free":
+        busy = gpu_guard.wait_free(gpus, below_mib=options.below_mib, timeout=options.timeout)
+        if busy:
+            print(f"still held by this user after {options.timeout:.0f}s (MiB): {busy}", file=sys.stderr)
+            return 3
+        return 0
+    command = options.command[1:] if options.command[:1] == ["--"] else options.command
+    if not command:
+        raise ValueError("gpu-guard run needs a command after --")
+    return gpu_guard.run(command, gpus, options.need_mib, options.log)
+
+
+def evidence_command(options):
+    from . import evidence
+
+    if options.operation == "check":
+        problems = evidence.check_record(options.record)
+        print("\n".join(problems) if problems else "evidence record passes")
+        return 1 if problems else 0
+
+    def load(spec):
+        name, run = spec.split("=", 1)
+        return name, evidence.load_run(run, options.select, options.cluster_key)
+
+    if options.operation == "profile":
+        (bname, base), (cname, cand) = load(options.base), load(options.cand)
+        result = evidence.profile(base, cand)
+        result.update(base=bname, cand=cname)
+        options.out.mkdir(parents=True, exist_ok=True)
+        write_json(options.out / "profile.json", result)
+        spec, unresolved = evidence.listening_spec(result, options.roots, f"{cname} vs {bname}")
+        if spec["items"]:
+            write_json(options.out / "listening-spec.json", spec)
+        lines = [f"# {cname} vs {bname}", "",
+                 (f"样本 {result['samples']}，独立录音（n_eff）{result['n_eff']}，参考类型 {result['reference_kinds']}，"
+                  f"变差 {result['worse']}、变好 {result['better']}"), ""]
+        if result["needs_listening"]:
+            lines += ["**需要人或音频模型听**：" + "；".join(result["needs_listening"])
+                      + ("（听审题：listening-spec.json，`amphion-data review build`）" if spec["items"] else ""), ""]
+        for c in result["cases"]:
+            lines += [f"- `{c['id']}`（{c['cluster']}，错字 +{c['delta_errors']}）多出：{' / '.join(c['inserted_by_cand']) or '无'}",
+                      f"  - 参考：{c['reference']}", f"  - {bname}：{c['base']}", f"  - {cname}：{c['cand']}"]
+        if unresolved:
+            lines += ["", f"未找到音频文件：{', '.join(unresolved[:10])}"]
+        (options.out / "profile.md").write_text("\n".join(lines) + "\n")
+        print(options.out / "profile.md")
+        return 0
+    if options.operation == "calibrate":
+        contrasts = []
+        for spec in options.contrast:
+            name, rest = spec.split("=", 1)
+            base_run, cand_run, expect = rest.split(",")
+            contrasts.append((name, evidence.load_run(base_run, options.select, options.cluster_key),
+                              evidence.load_run(cand_run, options.select, options.cluster_key), expect))
+        result = evidence.calibrate(contrasts, options.metric)
+    else:
+        (bname, base) = load(options.base)
+        runs = dict([(bname, base)] + [load(spec) for spec in options.run])
+        result = evidence.effect(runs, options.metric, bname)
+    options.out.parent.mkdir(parents=True, exist_ok=True)
+    write_json(options.out, result)
+    print(json.dumps(result, ensure_ascii=False, indent=1))
+    return 0 if result.get("pass", True) else 1
 
 
 def main(argv=None):
@@ -695,6 +834,57 @@ def main(argv=None):
         dest="operation", required=True
     ).add_parser("run")
     cluster_parser.add_argument("--attempt", type=Path, required=True)
+    guard = sub.add_parser("gpu-guard", help="per-card GPU memory cap of a shared host").add_subparsers(
+        dest="operation", required=True
+    )
+    guard_run = guard.add_parser("run", help="run a command under the cap: refuse, or stop it on a breach")
+    guard_run.add_argument("--gpus", required=True, help="physical GPU indices, comma-separated")
+    guard_run.add_argument("--need-mib", type=int, help="measured per-card peak of the job")
+    guard_run.add_argument("--log", help="append the peak / stop line here")
+    guard_run.add_argument("command", nargs=argparse.REMAINDER)
+    guard_wait = guard.add_parser("wait-free", help="wait until this user's earlier processes released the cards")
+    guard_wait.add_argument("--gpus", required=True)
+    guard_wait.add_argument("--below-mib", type=int, default=512)
+    guard_wait.add_argument("--timeout", type=float, default=300)
+    guard.add_parser("status", help="the host's cap and what this user holds per card")
+    evidence = sub.add_parser("evidence", help="evidence gates for iterating on a regression").add_subparsers(
+        dest="operation", required=True
+    )
+
+    def runs_option(p, name, **kw):
+        p.add_argument(name, action="append", metavar="NAME=RUN_DIR", **kw)
+
+    prof = evidence.add_parser("profile", help="sample-by-sample comparison of the failing set + listening spec")
+    prof.add_argument("--base", required=True, metavar="NAME=RUN_DIR")
+    prof.add_argument("--cand", required=True, metavar="NAME=RUN_DIR")
+    prof.add_argument("--out", type=Path, required=True)
+    calib = evidence.add_parser("calibrate", help="does a proxy set reproduce the problem's known contrasts?")
+    calib.add_argument("--contrast", action="append", required=True,
+                       metavar="NAME=BASE_RUN,CAND_RUN,increase|decrease")
+    calib.add_argument("--out", type=Path, required=True)
+    eff = evidence.add_parser("effect", help="differences vs a base run with recording-clustered intervals")
+    eff.add_argument("--base", required=True, metavar="NAME=RUN_DIR")
+    runs_option(eff, "--run", required=True)
+    eff.add_argument("--out", type=Path, required=True)
+    for p in (prof, calib, eff):
+        p.add_argument("--metric", default="error_rate", choices=["error_rate", "inserted_rate", "inserted", "nonempty"])
+        p.add_argument("--select", help="keep samples whose id or source contains this")
+        p.add_argument("--cluster-key", help="record field naming the source recording, e.g. labels.scenario")
+        p.add_argument("--roots", default="/workspace/data/registry/roots.json", help="roots.json for audio paths")
+    check = evidence.add_parser("check", help="would a training launch with this evidence record pass?")
+    check.add_argument("record", type=Path)
+    audit = sub.add_parser("data-audit", help="listening audit of a training data stream's rendered samples").add_subparsers(
+        dest="operation", required=True
+    )
+    render = audit.add_parser("render", help="render a fixed-seed sample as an amphion-data review spec")
+    render.add_argument("--generator", required=True, metavar="FILE:FUNCTION")
+    render.add_argument("--files", required=True, help="generator files whose hash the audit binds, comma-separated")
+    render.add_argument("--n", type=int, default=40)
+    render.add_argument("--seed", type=int, default=0)
+    render.add_argument("--out", type=Path, required=True)
+    audit_check = audit.add_parser("check", help="audit.json from the answers of a person and/or an audio model")
+    audit_check.add_argument("--dir", type=Path, required=True)
+    audit_check.add_argument("--answers", action="append", required=True)
     options = parser.parse_args(argv)
     try:
         if options.action == "cluster":
@@ -703,6 +893,20 @@ def main(argv=None):
             return run(options.attempt)
         if options.action == "storage":
             return storage_sync(options.config, options.attempt)
+        if options.action == "gpu-guard":
+            return gpu_guard_command(options)
+        if options.action == "evidence":
+            return evidence_command(options)
+        if options.action == "data-audit":
+            from . import data_streams
+
+            if options.operation == "render":
+                print(data_streams.render_audit(options.generator, options.files.split(","), options.n,
+                                                options.seed, options.out))
+                return 0
+            result = data_streams.check_audit(options.dir, options.answers)
+            print(json.dumps(result, ensure_ascii=False))
+            return 0 if result["pass"] else 1
         if options.action == "experiment":
             return experiment(options)
         if options.action == "deploy":

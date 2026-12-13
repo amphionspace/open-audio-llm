@@ -63,6 +63,16 @@ storage:
   local_root: {path: ../../..}
 recording:
   attempts_dir: {path: ../../../runs/grpo-smoke/tasks/run/attempts}
+# 证据门（docs/guides/experiments.md）：针对回退的轮次改成 {record: {path: evidence.yaml}}。
+evidence:
+  waiver: 示例配方，不针对具体回退；照此起训修回退时须换成证据记录
+# 数据来源风险（docs/guides/experiments.md）：data.config 各来源的登记风险逐项写理由，来源补登后删去对应项。
+data_risks_accepted:
+  undeclared: 示例配方：来源登记早于来源字段（audio-data-contract#462），补登前按现有清洗结果使用
+  unknown_audio: 示例配方：来源登记早于来源字段（audio-data-contract#462），补登前按现有清洗结果使用
+  unknown_text: 示例配方：来源登记早于来源字段（audio-data-contract#462），补登前按现有清洗结果使用
+  unknown_speaker: 示例配方：来源登记早于来源字段（audio-data-contract#462），补登前按现有清洗结果使用
+  not_for_training: 示例配方：来源登记早于来源字段（audio-data-contract#462），补登前按现有清洗结果使用
 tracking:
   pythonpath: [{path: ../../../src}]
   enabled: true

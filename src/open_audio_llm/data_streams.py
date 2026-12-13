@@ -1,0 +1,269 @@
+"""Training data streams: what produces a loss is declared, its target is checked, and nothing undeclared trains.
+
+From the 2026-12 delivery retrospective (runs/ts-overlap-20261119 task 42): a stage-2 "dialogue CE" stream generated
+online inside the trainer spliced unrelated read sentences into "dialogues" labelled as full transcripts, to fix a
+benchmark built the same way. It never went through the data preflight (only the CE / replay YAMLs did), nobody heard
+its samples, its "gain" did not exist on real conversations, and it taught the model to transcribe other speakers in
+target-speaker mode. These checks make that impossible to repeat silently:
+
+- ``data_streams`` in a training config declares every loss-producing stream besides ``data.config``: whether it is
+  generated online, how its audio is built and where its text comes from (audio-data-contract's provenance words),
+  what its answer is, the generator files (hash-checked) and the audits below. ``launch_problems`` refuses a launch
+  when a declaration is incomplete, a generator changed since its audit, a synthetic or machine-text stream has no
+  passing listening audit, or a synthetic stream has no evidence of a gain on real data.
+- ``data_risk_problems`` (run by the launcher right before the trainer starts):
+  ``data_risks_accepted`` (for ``data.config``) and a stream's ``risks_accepted`` (for a stream's ``data_config``, e.g.
+  a trainer's own CE / replay configs) name, with a reason, every provenance risk of their train sources
+  (audio_data_contract ``provenance_of(...).training_risks()``: undeclared, synthetic audio, machine text, ...).
+- ``approve`` is called by a trainer when it enables an online stream: it refuses streams the launched config does not
+  declare, or whose generator files differ from the declared ones.
+- ``expected_answer`` / ``check_answer`` rebuild the answer a generated sample must have from its segments (plain ASR:
+  every intelligible kept segment; target-speaker: only the target's, None when absent); a generator raises on a
+  mismatch instead of training on it.
+- ``render_audit`` / ``check_audit``: a fixed-seed sample of a generator's rendered audio becomes an amphion-data
+  review (training answer beside the audio); the answers of a person or an audio model decide the audit.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+import yaml
+
+CONSTRUCTIONS = {"real_recording", "real_conversation", "concatenated", "tts", "simulated_mix", "unknown"}
+TEXT_SOURCES = {"human", "human_final", "machine", "model_output", "tts_script", "none", "unknown"}
+ANSWERS = {"asr_all", "ts_target", "asr_hotwords", "other"}
+SYNTHETIC = {"concatenated", "tts", "simulated_mix", "unknown"}
+TRUSTED_TEXT = {"human", "human_final", "none"}
+ENV = "OPEN_AUDIO_LLM_DATA_STREAMS"
+MIN_HEARD = 30
+MAX_BAD = 0.05
+AUDIT_CHOICES = ["答案与音频一致", "答案多了不该转的内容", "答案少了该转的内容", "文字有错", "听不清 / 不该进训练"]
+
+
+def digest(files):
+    h = hashlib.sha256()
+    for f in sorted(str(x) for x in files):
+        h.update(f.encode() + b"\0" + Path(f).read_bytes())
+    return h.hexdigest()
+
+
+def _as_set(value):
+    return set(value) if isinstance(value, (list, tuple)) else {value}
+
+
+def _load(path, kind):
+    if isinstance(path, dict):
+        path = path.get("path")
+    if not path:
+        return None, f"no {kind} declared"
+    p = Path(path)
+    if not p.is_file():
+        return None, f"{kind} {p} does not exist"
+    data = json.loads(p.read_text())
+    if data.get("kind") != kind:
+        return None, f"{p} is not a {kind} output"
+    return data, None
+
+
+def stream_problems(stream):
+    name = stream.get("name") or "<unnamed>"
+    problems = []
+    for key in ("name", "online", "construction", "text_source", "answer"):
+        if key not in stream:
+            problems.append(f"data stream {name}: {key} is required")
+    if problems:
+        return problems
+    construction, text = _as_set(stream["construction"]), stream["text_source"]
+    if not construction <= CONSTRUCTIONS:
+        problems.append(f"data stream {name}: construction must be in {sorted(CONSTRUCTIONS)}")
+    if text not in TEXT_SOURCES:
+        problems.append(f"data stream {name}: text_source must be in {sorted(TEXT_SOURCES)}")
+    if stream["answer"] not in ANSWERS:
+        problems.append(f"data stream {name}: answer must be in {sorted(ANSWERS)}")
+    sha = None
+    if stream["online"]:
+        files = (stream.get("generator") or {}).get("files") or []
+        if not files or not all(Path(f).is_file() for f in files):
+            problems.append(f"data stream {name}: an online stream names its generator files")
+        else:
+            sha = digest(files)
+            if (stream.get("generator") or {}).get("sha256") != sha:
+                problems.append(f"data stream {name}: generator files changed since declared (sha256 {sha[:12]})")
+    if stream["online"] or construction & SYNTHETIC or text not in TRUSTED_TEXT:
+        audit, problem = _load(stream.get("audit"), "stream-audit")
+        if problem:
+            problems.append(f"data stream {name}: needs a listening audit of its rendered samples ({problem})")
+        elif not audit.get("pass"):
+            problems.append(f"data stream {name}: listening audit failed ({audit.get('summary')})")
+        elif sha and audit.get("generator_sha256") != sha:
+            problems.append(f"data stream {name}: the audit heard another version of the generator")
+    if construction & {"concatenated", "tts", "simulated_mix"}:
+        effect, problem = _load(stream.get("real_benefit"), "effect")
+        if problem:
+            problems.append(f"data stream {name}: a synthetic stream needs evidence of a gain on real data "
+                            f"(open-audio-llm evidence effect on a non-synthetic set; {problem})")
+        elif not any(d.get("verdict") == "supported" for d in effect.get("differences", {}).values()):
+            problems.append(f"data stream {name}: its real-data effect is not supported")
+        elif effect.get("synthetic_sources") is None:
+            problems.append(f"data stream {name}: the real-data evidence has no provenance check of its sets")
+        elif effect["synthetic_sources"]:
+            problems.append(f"data stream {name}: the real-data evidence is on synthetic sets "
+                            f"({', '.join(effect['synthetic_sources'][:3])})")
+    return problems
+
+
+def _risk_problems(data_config, accepted, what):
+    try:
+        risks = catalog_risks(data_config)
+    except (ImportError, RuntimeError, OSError, KeyError, ValueError) as exc:
+        return [f"{what}: cannot read the provenance of its data ({exc})"]
+    accepted = accepted or {}
+    return [f"{what}: data risk {risk} ({len(src)} sources, e.g. {', '.join(src[:3])}) is not accepted with a reason"
+            for risk, src in sorted(risks.items()) if len(str(accepted.get(risk) or "").strip()) < 10]
+
+
+def catalog_risks(data_config):
+    """{risk: [dataset@version ...]} of the train sources of a data config (audio-data-contract provenance)."""
+    import audio_data_contract as adc
+
+    if not hasattr(adc, "provenance_of"):
+        raise RuntimeError("audio-data-contract has no provenance_of (needs amphionspace/audio-data-contract#462)")
+    config = yaml.safe_load(Path(data_config).read_text())
+    catalog = adc.load_catalog(Path(data_config).parent / config["catalog"])  # relative to the data config
+    risks = {}
+    for item in config.get("train", []):
+        key = f"{item['dataset_id']}@{item['version']}"
+        for risk in adc.provenance_of(catalog, item["dataset_id"], item["version"], split=item.get("split")).training_risks():
+            risks.setdefault(risk, []).append(key)
+    return risks
+
+
+def launch_problems(config):
+    """Problems of a training task's data streams and data risks (run_config.load_config); empty when it may launch."""
+    if config["task"].get("kind") != "train":
+        return []
+    problems = []
+    names = set()
+    for stream in config.get("data_streams") or []:
+        problems += stream_problems(stream)
+        if stream.get("name") in names:
+            problems.append(f"data stream {stream['name']} is declared twice")
+        names.add(stream.get("name"))
+    return problems
+
+
+def data_risk_problems(config):
+    """Accepted provenance risks of data.config and of every stream's data_config. The launcher runs this right before
+    the trainer starts (on the frozen data config, where the catalog is readable), not when a recipe is only loaded."""
+    if config["task"].get("kind") != "train":
+        return []
+    data = (config.get("data") or {}).get("config")
+    problems = _risk_problems(data, config.get("data_risks_accepted"), "data.config") if data else []
+    for stream in config.get("data_streams") or []:
+        if stream.get("data_config"):
+            problems += _risk_problems(stream["data_config"], stream.get("risks_accepted"), f"data stream {stream.get('name')}")
+    return problems
+
+
+def approve(name, files):
+    """Called by a trainer before it trains on an online stream; raises unless the launched config declares it."""
+    source = os.environ.get(ENV)
+    if not source or not Path(source).is_file():
+        raise RuntimeError(f"online data stream {name}: no declared data_streams ({ENV} unset); launch through "
+                           "open-audio-llm with the stream declared and audited")
+    declared = {s.get("name"): s for s in yaml.safe_load(Path(source).read_text()).get("data_streams") or []}
+    stream = declared.get(name)
+    if not stream or not stream.get("online"):
+        raise RuntimeError(f"online data stream {name} is not declared in {source}")
+    if (stream.get("generator") or {}).get("sha256") != digest(files):
+        raise RuntimeError(f"online data stream {name}: generator files differ from the declared, audited ones")
+
+
+def expected_answer(segments, answer, target=None):
+    """The text a generated sample must have: segments are {speaker, start, text[, kept, intelligible]}."""
+    keep = [s for s in sorted(segments, key=lambda s: s["start"]) if s.get("kept", True) and s.get("intelligible", True)]
+    if answer == "asr_all":
+        return "".join(s["text"] for s in keep)
+    if answer == "ts_target":
+        text = "".join(s["text"] for s in keep if s["speaker"] == target)
+        return text or None
+    raise ValueError(f"no expected-answer rule for {answer}")
+
+
+def check_answer(segments, answer, produced, target=None):
+    """Raise ValueError when a generated sample's answer text (without the language prefix) is not the expected one."""
+    want = expected_answer(segments, answer, target)
+    got = produced.split("<asr_text>", 1)[-1] if produced is not None else None
+    if (want or None) != (got or None):
+        raise ValueError(f"generated answer differs from its segments: expected {want!r}, got {got!r}")
+
+
+def _generator(spec):
+    path, function = spec.rsplit(":", 1)
+    module_spec = importlib.util.spec_from_file_location(Path(path).stem, path)
+    module = importlib.util.module_from_spec(module_spec)
+    module_spec.loader.exec_module(module)
+    return getattr(module, function)
+
+
+def render_audit(spec, files, n, seed, out):
+    """Render n samples of generator `spec` (FILE:FUNCTION yielding {id, audio, sample_rate, answer, segments, mode})
+    into an amphion-data review spec under `out` (listen, then check_audit)."""
+    import soundfile as sf
+
+    out = Path(out)
+    (out / "audio").mkdir(parents=True, exist_ok=False)
+    items = []
+    for sample in _generator(spec)(n=n, seed=seed):
+        wav = out / "audio" / f"{sample['id']}.wav"
+        sf.write(wav, sample["audio"], sample.get("sample_rate", 16000))
+        lines = [f"训练答案：{sample['answer']}", f"模式：{sample.get('mode', '')}"]
+        lines += [f"  {s['start']:.1f}s {s['speaker']}：{s['text']}" for s in sample.get("segments", [])]
+        players = [{"label": "训练样本", "audio": {"path": str(wav)}}]
+        if sample.get("enrollment") is not None:
+            enroll = out / "audio" / f"{sample['id']}-enroll.wav"
+            sf.write(enroll, sample["enrollment"], sample.get("sample_rate", 16000))
+            players.insert(0, {"label": "注册音", "audio": {"path": str(enroll)}})
+        items.append({"id": sample["id"], "title": sample["id"], "context": "\n".join(lines), "players": players,
+                      "question": "训练答案和你听到的一致吗？", "choices": AUDIT_CHOICES})
+    meta = {"generator": spec, "files": [str(f) for f in files], "generator_sha256": digest(files), "n": len(items),
+            "seed": seed, "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    (out / "audit-meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1))
+    spec_json = {"id": f"stream-audit-{Path(spec.split(':')[0]).stem}", "title": "训练流抽样听审：答案和音频是否一致",
+                 "intro": ["每条是训练时真正喂给模型的样本和答案。请听音频，判断答案对不对。"],
+                 "choices": AUDIT_CHOICES, "note_hint": "错在哪", "items": items}
+    (out / "review-spec.json").write_text(json.dumps(spec_json, ensure_ascii=False, indent=1))
+    return out / "review-spec.json"
+
+
+def check_audit(out, answers, max_bad=MAX_BAD, min_heard=MIN_HEARD):
+    """stream-audit result from the answers (amphion-data review answers.json, or {id: {"choice"}}) of the render."""
+    out = Path(out)
+    meta = json.loads((out / "audit-meta.json").read_text())
+    items = [i["id"] for i in json.loads((out / "review-spec.json").read_text())["items"]]
+    heard = {}
+    for path in answers:
+        data = json.loads(Path(path).read_text())
+        data = data.get("answers", data)
+        heard.update({k: v["choice"] for k, v in data.items() if isinstance(v, dict) and v.get("choice")})
+    judged = [heard[i] for i in items if i in heard]
+    bad = sum(c != AUDIT_CHOICES[0] for c in judged)
+    passed = len(items) >= min_heard and len(judged) == len(items) and bad <= max_bad * len(judged)
+    result = {"kind": "stream-audit", "pass": passed, "generator_sha256": meta["generator_sha256"],
+              "n_items": len(items), "n_heard": len(judged), "bad": bad,
+              "summary": f"{len(judged)}/{len(items)} heard, {bad} not matching"}
+    (out / "audit.json").write_text(json.dumps(result, ensure_ascii=False, indent=1))
+    return result
+
+
+if __name__ == "__main__":
+    problems = data_risk_problems(yaml.safe_load(Path(sys.argv[1]).read_text()))
+    if problems:
+        raise SystemExit("; ".join(problems))

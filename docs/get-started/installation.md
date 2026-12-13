@@ -13,10 +13,10 @@
 | 实验跟踪 | `pip install -e ".[tracking]"` | W&B 同步 |
 
 `data` 和 `lance` 通过 Git 安装与 CI 相同提交的 `audio-data-contract`，需要能读取该仓库。
-训练和数据准备示例从 `runtime.python` 所在环境导入该包。数据 YAML 的 `catalog` 和 `roots`
+训练前的数据来源检查和训练进程都从 `runtime.python` 所在环境导入该包。数据 YAML 的 `catalog` 和 `roots`
 仍可指向相邻仓库中的文件，避免将该仓库的 `src` 加入 `PYTHONPATH`，以免覆盖已安装的版本。
 旧标签 `v0.2.1` 缺少训练预检用的来源键接口，但版本号与固定提交相同。已有环境可用
-`python -c 'from audio_data_contract import load_holdouts, record_source_keys, source_key_specs'`
+`python -c 'from audio_data_contract import load_holdouts, provenance_of, record_source_keys, source_key_specs'`
 检查。若导入失败，请在新环境中按上表安装训练依赖。
 
 ## vLLM serving 环境
