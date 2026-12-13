@@ -20,6 +20,24 @@ def test_triton_embedding_only_forwards_valid_projector_frames():
     np.testing.assert_array_equal(frames, padded[:3])
 
 
+def test_triton_audio_blocks_serialize_only_selected_frames():
+    pytest.importorskip("vllm")
+    from vllm.multimodal.media.audio import AudioEmbeddingMediaIO
+
+    from open_audio_llm.integrations.vllm.triton_audio_embed import (
+        tensor_to_vllm_audio_embeds_block,
+    )
+
+    media = AudioEmbeddingMediaIO()
+    padded = np.arange(128 * 16, dtype=np.float32).reshape(128, 16)
+    for frames in (padded[:3], padded[::32], padded[:, :4], padded[::-1], padded[:1][::-1]):
+        block = tensor_to_vllm_audio_embeds_block(frames, uuid="clip")
+        assert block["type"] == "audio_embeds" and block["uuid"] == "clip"
+        decoded = media.load_base64("", block["audio_embeds"])
+        assert decoded.untyped_storage().nbytes() == frames.nbytes
+        np.testing.assert_array_equal(decoded.numpy(), frames)
+
+
 @pytest.mark.parametrize("length", [-1, 0, 6])
 def test_triton_embedding_rejects_invalid_projector_lengths(length):
     with pytest.raises(ValueError, match="PROJECTOR_LEN"):

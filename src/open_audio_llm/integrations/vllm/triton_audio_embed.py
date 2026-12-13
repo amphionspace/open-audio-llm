@@ -150,7 +150,10 @@ def tensor_to_vllm_audio_embeds_block(frames: np.ndarray, *, uuid: str | None = 
 
     # Each Chat Completions content block represents one audio item. vLLM will
     # batch multiple 2D tensors from multiple blocks internally.
-    tensor = torch.from_numpy(np.asarray(frames, dtype=np.float32))
+    frames = np.asarray(frames, dtype=np.float32)
+    if not frames.flags.c_contiguous or any(stride < 0 for stride in frames.strides):
+        frames = frames.copy()
+    tensor = torch.from_numpy(frames)
     block = {
         "type": "audio_embeds",
         "audio_embeds": tensor2base64(tensor),
