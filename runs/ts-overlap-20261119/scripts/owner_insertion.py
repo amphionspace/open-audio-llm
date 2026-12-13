@@ -35,6 +35,7 @@ def main():
     parser.add_argument("--out", required=True)
     parser.add_argument("--enroll", type=float, default=3.0)
     parser.add_argument("--device", default="cuda:0")
+    parser.add_argument("--catalog", default=CATALOG, help="data catalog holding the badcase set (delivery-v3-catalog)")
     args = parser.parse_args()
 
     from swift.model import get_model_processor
@@ -58,7 +59,7 @@ def main():
     template.set_mode("train")
     asr_text_id = tok.convert_tokens_to_ids("<asr_text>")
     im_end = tok.convert_tokens_to_ids("<|im_end|>")
-    resolver = LhotseCatalogAudioResolver(CATALOG, ROOTS)
+    resolver = LhotseCatalogAudioResolver(args.catalog, ROOTS)
 
     def forward(sample, enroll, mix, content):
         row = {"messages": [{"role": "system", "content": sample["context"]}, {"role": "user", "content": "<audio>"},
