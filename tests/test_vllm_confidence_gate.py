@@ -181,6 +181,15 @@ def test_streaming_client_gets_equivalent_chunks_and_usage(threshold):
     assert chunks[-2]["amphion_confidence"]["rejected"] is True
 
 
+@pytest.mark.parametrize("add_generation_prompt, role", [(True, "transcriber"), (False, "user")])
+def test_stream_preserves_the_upstream_role(threshold, add_generation_prompt, role):
+    upstream = completion(HEADER + ["字"], [0, 0, 0, -0.1])
+    upstream["choices"][0]["message"]["role"] = role
+    request = {"messages": AUDIO, "stream": True, "add_generation_prompt": add_generation_prompt}
+    _, _, body = run(gate.ConfidenceGate(FakeVLLM(upstream)), request)
+    assert events(body)[0]["choices"][0]["delta"] == {"role": role, "content": ""}
+
+
 def test_stream_preserves_separate_reasoning_before_transcript(threshold):
     upstream = completion(HEADER + ["字"], [0, 0, 0, -0.1])
     upstream["choices"][0]["message"]["reasoning"] = "说明"

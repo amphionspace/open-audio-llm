@@ -165,7 +165,8 @@ def as_stream(response, report, include_usage, continuous_usage):
     """The chunks a streaming client receives, rebuilt from the full response."""
     choice = response["choices"][0]
     base = {"id": response["id"], "object": "chat.completion.chunk", "created": response["created"], "model": response["model"]}
-    chunks = [{**base, "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}, "logprobs": None, "finish_reason": None}]}]
+    initial = {"role": choice["message"]["role"], "content": ""}
+    chunks = [{**base, "choices": [{"index": 0, "delta": initial, "logprobs": None, "finish_reason": None}]}]
     for field in ("prompt_token_ids", "prompt_text"):
         if response.get(field) is not None:
             chunks[0][field] = response[field]
