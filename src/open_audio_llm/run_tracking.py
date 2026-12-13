@@ -152,8 +152,10 @@ def main():
             if attempt_number + 1 == HISTORY_READ_ATTEMPTS:
                 raise
             time.sleep(HISTORY_READ_RETRY_SECONDS)
+    stop = attempt / "tracking-stop.json"
     try:
         while True:
+            final_pass = stop.exists()
             events = collect_metrics(config)
             for key, values in sorted(
                 events.items(),
@@ -171,11 +173,11 @@ def main():
                     run.summary.update(values)
                     expected.update(values)
                     seen.add(signature)
-            stop = attempt / "tracking-stop.json"
-            if stop.exists():
+            if final_pass:
                 code = json.loads(stop.read_text())["exit_code"]
                 break
-            time.sleep(tracking.get("interval", 5))
+            if not stop.exists():
+                time.sleep(tracking.get("interval", 5))
         expected.update(
             {"launcher/exit_code": code, "launcher/metric_events": len(seen)}
         )

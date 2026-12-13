@@ -314,6 +314,24 @@ def test_training_worker_uses_recorder_run_id(tmp_path, monkeypatch, run_id, exp
     assert env["WANDB_MODE"] == "disabled" and env["WANDB_DISABLED"] == "true"
 
 
+@pytest.mark.parametrize("name", ["sft", "grpo", "sft-acp"])
+def test_swift_examples_write_logs_directly_to_the_recorded_output(tmp_path, name):
+    relative = Path(f"examples/configs/train/{name}.yaml")
+    recipe_path = Path(__file__).resolve().parents[1] / relative
+    if name == "sft-acp":
+        recipe = yaml.safe_load(recipe_path.read_text())
+        recipe["cluster"]["mounts"].append(f"test-volume:{tmp_path}")
+        recipe_path = tmp_path / relative
+        recipe_path.parent.mkdir(parents=True)
+        recipe_path.write_text(yaml.safe_dump(recipe))
+    config = load_config(recipe_path, tmp_path)
+    options = config["task"]["arguments"]
+    assert options["--output_dir"] == str(tmp_path / "artifacts/training")
+    assert options["--add_version"] is False
+    cmd = command(config, tmp_path / "effective.yaml")
+    assert cmd[cmd.index("--add_version") + 1] == "false"
+
+
 def test_train_requires_tracking_and_generates_distributed_command(tmp_path):
     path, config = recipe(tmp_path)
     config["task"] = {
@@ -587,6 +605,46 @@ def test_sigterm_reaches_worker_and_is_recorded(tmp_path):
         if process.poll() is None:
             process.kill()
             process.communicate()
+
+
+def test_wandb_includes_events_written_during_the_last_upload(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    from open_audio_llm import run_tracking
+
+    metrics = tmp_path / "events.jsonl"
+    metrics.write_text('{"step": 1}\n')
+    config = {
+        "task": {"kind": "train"},
+        "tracking": {
+            "name": "training", "entity": "team", "project": "test",
+            "metrics": [{"file": str(metrics), "format": "jsonl", "prefix": "train"}],
+        },
+    }
+    (tmp_path / "effective.yaml").write_text(yaml.safe_dump(config))
+    client = Mock()
+    run = client.init.return_value
+    remote = client.Api.return_value.run.return_value
+    remote.scan_history.return_value = []
+    remote.summary = run.summary = {}
+    remote.state, remote.url = "finished", "local"
+    uploaded = []
+
+    def log(event):
+        if "sync_event" in event:
+            uploaded.append(event["train/step"])
+            if len(uploaded) == 1:
+                with metrics.open("a") as output:
+                    output.write('{"step": 2}\n')
+                (tmp_path / "tracking-stop.json").write_text('{"exit_code": 0}')
+
+    run.log.side_effect = log
+    monkeypatch.setitem(sys.modules, "wandb", client)
+    monkeypatch.setattr(sys, "argv", ["recorder", "--attempt", str(tmp_path)])
+    run_tracking.main()
+    assert uploaded == [1, 2]
+    assert run.summary["launcher/metric_events"] == 2
+    assert run.summary["train/step"] == 2
 
 
 def test_wandb_verification_checks_real_remote_values():
@@ -904,6 +962,37 @@ def test_missing_tracker_interpreter_preserves_worker_exit_and_backfill(tmp_path
     assert status["process_exit_code"] == status["exit_code"] == 37
     assert missing in status["tracking"] and "open_audio_llm.run_tracking" in status["tracking"]
     assert json.loads((attempt / "tracking-stop.json").read_text()) == {"exit_code": 37}
+
+
+def test_launcher_starts_work_before_waiting_for_wandb(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    path, config = recipe(tmp_path, code=37)
+    config["tracking"] = {"enabled": True, "python": sys.executable}
+    path.write_text(yaml.safe_dump(config))
+    attempt = tmp_path / "tasks/prepare/attempts/001"
+    popen = subprocess.Popen
+    worker_started = False
+
+    def recorder_status():
+        assert worker_started
+        if (attempt / "tracking-stop.json").exists():
+            (attempt / "wandb-verification.json").write_text('{"state": "failed"}')
+            return 0
+        return None
+
+    def launch(cmd, **kwargs):
+        nonlocal worker_started
+        if "open_audio_llm.run_tracking" in cmd:
+            return Mock(poll=recorder_status)
+        worker_started = True
+        return popen(cmd, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", launch)
+    assert main(["prepare", "--config", str(path)]) == 37
+    status = json.loads((attempt / "status.json").read_text())
+    assert status["tracking"] == {"state": "failed"}
+    assert status["exit_code"] == 37
 
 
 def test_wandb_failure_never_stops_the_run(tmp_path, monkeypatch):

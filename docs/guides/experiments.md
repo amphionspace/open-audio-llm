@@ -55,9 +55,11 @@ YAML 只使用 PyYAML，无多层继承。`runtime` 指定解释器、工作目�
 
 记录器保存开始、结束、实际退出码、配置及结果，转发 SIGINT/SIGTERM 到整个子进程组。生效数据 YAML 会冻结在执行记录中，CPU 预检查与训练使用同一份快照。只有主启动器更新状态和 README，DDP rank 不重复写。
 
+使用项目的 ms-swift 训练入口且 `--output_dir` 为 `{attempt}/artifacts/training` 时，启动器默认设置 `--add_version: false`。每次执行已有独立编号，W&B 记录器直接从该目录读取 `logging.jsonl` 和 `performance-rank0.jsonl`。显式开启 `--add_version` 会让 ms-swift 再建版本子目录，记录器无法从默认位置读取这些日志。
+
 训练与评测必须启用 W&B。CPU 记录器加载配置指定的凭据文件，核验远端 run URL、启动指标、结束指标和远端状态。凭据不写入 YAML、Git 或预览输出。默认 entity/project 为 `1016097967-amphion/open-audio-llm`。启动与结束核验结果分别保存在 `wandb-start-verification.json` 和 `wandb-verification.json`。
 
-记录器无法启动、提前退出或启动核验超时时，主任务继续执行，保留自己的退出码。主任务运行期间，启动器每隔 10 分钟尝试重启已退出或未能启动的记录器。如果结束时仍未核实，请检查 `logs/wandb.log` 和启动器报错，修复后按 `status.json` 的 `tracking` 字段中的命令补录。补录进程读取 `tracking-stop.json` 中的主任务退出码后结束。
+记录器在后台核验 W&B 启动状态，CPU 预检查和主任务无需等待远端响应。记录器无法启动、提前退出或启动核验超时时，主任务继续执行，保留自己的退出码。主任务运行期间，启动器每隔 10 分钟尝试重启已退出或未能启动的记录器。如果结束时仍未核实，请检查 `logs/wandb.log` 和启动器报错，修复后按 `status.json` 的 `tracking` 字段中的命令补录。补录进程读取 `tracking-stop.json` 中的主任务退出码后结束。
 
 训练 checkpoint 和执行记录同步到对象存储 `whai:open-audio-llm`（SenseCore AOSS，内网），远端路径与 `storage.local_root` 下的本地路径一致，例如 `whai:open-audio-llm/runs/<实验>/tasks/<任务>/attempts/<编号>/`。在任务 YAML 写 `storage`（`executable` 指向 AmphionBucket 的 `ab`、`remote`、`local_root`）即启用，示例训练、合并和评测配置默认开启：
 
