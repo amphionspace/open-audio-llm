@@ -321,6 +321,27 @@ def test_qwen3_embeds_waveform_slots_match_encoder_windows(qwen3_context, monkey
     assert [slot.length for slot in result["mm_placeholders"]["audio"]] == expected
 
 
+@pytest.mark.parametrize("length, enroll_frames", [(None, 2756), (1322700, 2755)])
+def test_tsasr_profile_keeps_partial_mixture_window(qwen3_context, monkeypatch, length, enroll_frames):
+    from vllm.multimodal.parse import AudioProcessorItems
+    from vllm.multimodal.processing.context import TimingContext
+
+    from open_audio_llm.tsasr import vllm_backend as backend
+
+    monkeypatch.setenv("AMPHION_TSASR_INSERT_SEP", "1")
+    info = backend.Qwen3ASRProcessingInfo(qwen3_context(sampling_rate=22050, hop_length=240))
+    processor = backend.Qwen3ASRMultiModalProcessor(info, backend.Qwen3ASRDummyInputsBuilder(info))
+    options = {"audio": SimpleNamespace(length=length)} if length else {}
+    inputs = processor.get_dummy_inputs(8192, {"audio": 1}, options)
+    waveform = inputs.mm_data_items.get_items("audio", AudioProcessorItems).get(0)
+    assert len(waveform) == enroll_frames * 240 + 30 * 22050
+    result = processor.apply(inputs, TimingContext(enabled=False))
+    data = result["mm_kwargs"].get_data()
+    assert data["enroll_feature_lengths"].tolist() == [enroll_frames]
+    assert data["audio_feature_lengths"].tolist() == [enroll_frames + 2757]
+    assert result["mm_placeholders"]["audio"][0].length == 718
+
+
 @pytest.mark.parametrize("window, rate, samples, enroll, frames, tokens", [
     (50, 16000, 17000, 10, 107, 16), (50, 24000, 25600, 15, 160, 22),
     (48, 16000, 34560, 101, 216, 29), (52, 16000, 34560, 101, 216, 29),
