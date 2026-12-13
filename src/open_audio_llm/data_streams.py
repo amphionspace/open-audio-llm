@@ -123,7 +123,7 @@ def _risk_problems(data_config, accepted, what):
     try:
         risks = catalog_risks(data_config)
     except (ImportError, RuntimeError, OSError, KeyError, ValueError) as exc:
-        return [f"{what}: cannot read the provenance of its data ({exc})"]
+        return [f"{what}: cannot load catalog inputs ({exc})"]
     accepted = accepted or {}
     return [f"{what}: data risk {risk} ({len(src)} sources, e.g. {', '.join(src[:3])}) is not accepted with a reason"
             for risk, src in sorted(risks.items()) if len(str(accepted.get(risk) or "").strip()) < 10]
@@ -135,8 +135,11 @@ def catalog_risks(data_config):
 
     if not hasattr(adc, "provenance_of"):
         raise RuntimeError("audio-data-contract has no provenance_of (needs amphionspace/audio-data-contract#462)")
-    config = yaml.safe_load(Path(data_config).read_text())
-    catalog = adc.load_catalog(Path(data_config).parent / config["catalog"])  # relative to the data config
+    path = Path(data_config)
+    config = yaml.safe_load(path.read_text())
+    if config.get("roots"):
+        adc.load_roots(path.parent / config["roots"])
+    catalog = adc.load_catalog(path.parent / config["catalog"])
     risks = {}
     for item in config.get("train", []):
         key = f"{item['dataset_id']}@{item['version']}"
