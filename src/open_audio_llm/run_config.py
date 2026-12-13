@@ -119,19 +119,22 @@ def check_environment_credentials(environment):
             raise ValueError("Credentials belong in the inherited environment, not YAML")
 
 
+def check_argument_credentials(tokens):
+    for index, token in enumerate(tokens):
+        name, separator, _ = str(token).partition("=")
+        name = name.replace("_", "-")
+        if name not in {"--api-key", "--hf-token"}:
+            continue
+        has_value = index + 1 < len(tokens) and not str(tokens[index + 1]).startswith("--")
+        if name == "--api-key" or separator or has_value:
+            raise ValueError("Pass credentials through the VLLM_API_KEY or HF_TOKEN environment variable")
+
+
 def check_credentials(config):
     for section in ("runtime", "cluster"):
         check_environment_credentials(config.get(section, {}).get("environment", {}))
     for task in (config["task"], *config.get("preflight", [])):
-        tokens = task_arguments(task, task.get("arguments", {}))
-        for index, token in enumerate(tokens):
-            name, separator, _ = str(token).partition("=")
-            name = name.replace("_", "-")
-            if name not in {"--api-key", "--hf-token"}:
-                continue
-            has_value = index + 1 < len(tokens) and not str(tokens[index + 1]).startswith("--")
-            if name == "--api-key" or separator or has_value:
-                raise ValueError("Pass credentials through the VLLM_API_KEY or HF_TOKEN environment variable")
+        check_argument_credentials(task_arguments(task, task.get("arguments", {})))
 
 
 def load_config(path, attempt=None):
