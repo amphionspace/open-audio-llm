@@ -72,7 +72,17 @@ sco acp jobs stream-logs --workspace-name=workspace-whai <job>
 sco acp jobs stop --workspace-name=workspace-whai <job>
 ```
 
-注意：任务如果在 rank 0 启动器运行之前就失败（拉镜像失败、挂载失败等），`status.json` 会停留在 `submitted`，需要用 `sco acp jobs describe` 查看原因。
+如果作业在 rank 0 启动前挂起或失败，`status.json` 会停留在 `submitted`。可以按执行目录只读查询平台状态。
+
+```bash
+open-audio-llm cluster status --config examples/configs/train/sft-acp.yaml \
+  --attempt runs/catalog-sft-acp/tasks/run/attempts/001
+```
+
+`--config` 指向同一工作空间的可信训练配置，提供 `sco` 和凭据路径。作业 ID 取自执行记录，
+包括 rank 0 启动后移入 `history` 的提交记录。输出中 `execution` 是本地执行状态，`acp_state` 是
+平台当前状态。`SUSPENDED` 且 `start_time` 为空表示平台未记录启动时间。查询不会改写记录、
+重启作业或推进下游任务。命令返回 0 表示查询成功，训练是否完成仍以执行记录和产物为准。
 
 ### TS-ASR 的 ACP 服务环境
 
