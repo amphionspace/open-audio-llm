@@ -116,6 +116,7 @@ attention kernel 或 PyTorch/vLLM 之间逐 token 相同，`temperature=0` 也�
 每条请求可以带自己的注册时长：请求体加 `"mm_processor_kwargs": {"enroll_seconds": <秒>}`，
 音频仍是「注册 + 混合」拼成的一段 wav，服务在该秒数处切开，两段各自提取 Mel。注册音和混合音各自最长 30 秒，任一段超长均返回 400。
 使用 `pack_ts_transport_b64(enroll_b64, mix_b64, enroll_seconds=5)` 打包时，请求中也要传 `"mm_processor_kwargs": {"enroll_seconds": 5}`。打包函数默认按 3 秒切分。
+打包时注册音和混合音都不能为空。服务会在补零前检查拼接音频，切分点之后至少要有一个混合音采样点。
 `enroll_seconds` 应为 0.01 到 30 秒之间的数值，步长 0.01 秒。注册音要先补零到 160 samples 的整数倍（最多 10 ms，不改变其 Mel），否则返回 400。
 vLLM 0.32 默认拒绝请求覆盖多模态参数。TS-ASR 插件只放行 `enroll_seconds`，其他预处理参数和 `media_io_kwargs` 仍受默认限制。请保持 `--trust-request-mm-kwargs` 关闭。
 不带该参数时按服务端 `AMPHION_TSASR_ENROLL_SEC` 切分，旧客户端行为不变（34479 上 20/20 条输出与旧请求逐字一致）。

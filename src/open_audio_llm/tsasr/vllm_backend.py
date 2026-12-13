@@ -177,7 +177,9 @@ class Qwen3ASRMultiModalProcessor(NativeQwen3ASRMultiModalProcessor):
             hop = extractor.hop_length
             frames = (len(audio) + hop - 1) // hop
             min_enroll = max(1, frames - extractor.n_samples // hop)
-            max_enroll = min(frames, int(MAX_ENROLL_SECONDS * extractor.sampling_rate) // hop)
+            max_enroll = min(frames - 1, int(MAX_ENROLL_SECONDS * extractor.sampling_rate) // hop)
+            if max_enroll < min_enroll:
+                raise ValueError("TS-ASR profiling needs at least one enrollment hop and one mixture sample")
             enroll = max(range(min_enroll, max_enroll + 1), key=lambda split: _audio_pad_count(frames, split))
             inputs.hf_processor_mm_kwargs = {"enroll_seconds": enroll * hop / extractor.sampling_rate}
         return inputs
@@ -205,6 +207,8 @@ class Qwen3ASRMultiModalProcessor(NativeQwen3ASRMultiModalProcessor):
         split = transport_split_samples(
             seconds, sr=feature_extractor.sampling_rate, hop_length=feature_extractor.hop_length,
         )
+        if audios and len(audios[0]) <= split:
+            raise ValueError(f"TS-ASR needs mixture audio after {seconds:g} seconds of enrollment")
         if audios and len(audios[0]) - split > feature_extractor.n_samples:
             raise ValueError(
                 f"TS-ASR mixture exceeds {feature_extractor.n_samples / feature_extractor.sampling_rate:g} seconds "

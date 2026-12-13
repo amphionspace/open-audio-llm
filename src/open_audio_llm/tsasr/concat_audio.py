@@ -221,6 +221,8 @@ def pack_ts_transport_b64(enroll_b64: str, mix_b64: str, *, enroll_seconds: floa
     mix, mix_sr = sf.read(io.BytesIO(base64.b64decode(mix_b64)), dtype="float32", always_2d=True)
     if int(enroll_sr) != SAMPLE_RATE or int(mix_sr) != SAMPLE_RATE:
         raise ValueError("TS-ASR request audio must already be 16 kHz")
+    if not len(enroll) or not len(mix):
+        raise ValueError("TS-ASR requires non-empty enrollment and mixture audio")
     enroll = _crop_or_pad(enroll.mean(axis=1), split)
     mix = mix.mean(axis=1)
     buf = io.BytesIO()

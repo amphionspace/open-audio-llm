@@ -38,6 +38,17 @@ def test_transport_rejects_invalid_splits_before_decoding(seconds):
         pack_ts_transport_b64("", "", enroll_seconds=seconds)
 
 
+@pytest.mark.parametrize("lengths", [(0, 160), (160, 0)])
+def test_transport_rejects_empty_audio_before_padding(lengths):
+    clips = []
+    for samples in lengths:
+        buffer = io.BytesIO()
+        sf.write(buffer, np.zeros(samples), 16000, format="WAV")
+        clips.append(base64.b64encode(buffer.getvalue()).decode())
+    with pytest.raises(ValueError, match="non-empty enrollment and mixture"):
+        pack_ts_transport_b64(*clips)
+
+
 def test_triton_bypass_example_uses_the_served_ts_prompt():
     from open_audio_llm.tsasr.ts_prompt import TS_SYSTEM
 
