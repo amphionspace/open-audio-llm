@@ -116,6 +116,11 @@ from swift.utils import get_env_args, get_logger
 
 from open_audio_llm.data.augment import augment_features
 from open_audio_llm.data.think import THINK_OPEN
+from open_audio_llm.integrations.hf.qwen3_audio import (
+    qwen3_audio_window,
+    qwen3_cu_seqlens,
+    qwen3_output_lengths as _get_feat_extract_output_lengths,
+)
 from open_audio_llm.integrations.ms_swift.template import (
     whisper_window_samples,
 )
@@ -125,26 +130,12 @@ from open_audio_llm.tsasr.concat_audio import mono_waveform
 # Audio token count helpers (mirrors Qwen3ASRProcessor logic)
 # ---------------------------------------------------------------------------
 
-def _get_feat_extract_output_lengths(n_frames: int) -> int:
-    """Map WhisperFeatureExtractor frame count → audio encoder output token count.
-
-    This is a direct port of ``_get_feat_extract_output_lengths`` from
-    ``qwen_asr/core/transformers_backend/processing_qwen3_asr.py``.
-    It accounts for the three Conv2D layers (stride 2 each) and the
-    chunked attention inside ``Qwen3ASRAudioEncoder.forward()``.
-    """
-    input_lengths_leave = n_frames % 100
-    feat_lengths = (input_lengths_leave - 1) // 2 + 1
-    output_lengths = ((feat_lengths - 1) // 2 + 1 - 1) // 2 + 1 + (n_frames // 100) * 13
-    return int(output_lengths)
-
-
-def _get_n_audio_tokens(wav, hop_length: int, min_length: int) -> int:
+def _get_n_audio_tokens(wav, hop_length: int, min_length: int, n_window: int) -> int:
     """Count placeholders from the same decoded waveform used for features."""
     # Fixed-window padding keeps the final partial hop in the attention mask.
     # Speed perturbation frequently produces these non-aligned lengths.
     n_frames = (max(len(wav), min_length) + hop_length - 1) // hop_length
-    return max(1, _get_feat_extract_output_lengths(n_frames))
+    return max(1, _get_feat_extract_output_lengths(n_frames, n_window))
 
 
 logger = get_logger()
@@ -170,6 +161,14 @@ register_model_arch(
 # -----------------------------------------------------------------------
 # 2. Model loader
 # -----------------------------------------------------------------------
+
+def _set_audio_boundaries(encoder, args, kwargs):
+    """Supply per-clip boundaries where Transformers assumes 13 outputs per full chunk."""
+    if kwargs.get('cu_seqlens') is None:
+        mask = kwargs['input_features_mask'] if 'input_features_mask' in kwargs else args[1]
+        sizes = _get_feat_extract_output_lengths(mask.sum(-1), encoder.n_window)
+        kwargs['cu_seqlens'] = qwen3_cu_seqlens(encoder, sizes.tolist(), mask.device)
+
 
 class Qwen3ASRLoader(ModelLoader):
     """Load a Qwen3-ASR HuggingFace checkpoint.
@@ -284,7 +283,11 @@ class Qwen3ASRLoader(ModelLoader):
             from transformers import Qwen3ASRForConditionalGeneration
 
             self.auto_model_cls = Qwen3ASRForConditionalGeneration
-            return super().get_model(model_dir, *args, **kwargs)
+            model = super().get_model(model_dir, *args, **kwargs)
+            encoder = model.model.audio_tower
+            if encoder.n_window != 50:
+                encoder.register_forward_pre_hook(_set_audio_boundaries, with_kwargs=True)
+            return model
 
         from pathlib import Path
         from transformers import AutoModel
@@ -502,17 +505,19 @@ class Qwen3ASRTemplate(Template):
         # will produce, so that masked_scatter in forward() can replace every
         # placeholder position with a real audio frame embedding.
         # (One placeholder → only 1 frame used → audio ignored → loss stuck at ~3.)
+        window = qwen3_audio_window(getattr(self, 'config', None))
         if self._mix_source(inputs) is not None and index == 0:
             from open_audio_llm.tsasr.sep_token import audio_token_count
 
             self._cache_ts_mel(inputs, wav)
             feat, _mask, enroll_n = inputs._ts_sep_mel
-            n_tokens = audio_token_count(int(feat.shape[-1]), True, enroll_n)
+            n_tokens = audio_token_count(int(feat.shape[-1]), True, enroll_n, window)
         else:
             n_tokens = _get_n_audio_tokens(
                 wav,
                 hop_length=self._hop_length,
                 min_length=getattr(self.feature_extractor, 'min_length', 0),
+                n_window=window,
             )
         return ['<|audio_start|>'] + ['<|audio_pad|>'] * n_tokens + ['<|audio_end|>']
 
@@ -684,7 +689,8 @@ class Qwen3ASRTemplate(Template):
             if NATIVE_ASR:
                 if 'enroll_n_frames' in res or any('enrollment_lengths' in item for item in batch):
                     raise ValueError('SEP audio requires the qwen-asr training environment')
-                max_frames = (max_frames + 99) // 100 * 100
+                chunk = 2 * qwen3_audio_window(self.config)
+                max_frames += -max_frames % chunk
             input_features = [
                 F.pad(features, (0, max_frames - features.shape[-1]))
                 for features in input_features
