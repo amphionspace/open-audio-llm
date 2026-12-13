@@ -35,6 +35,13 @@ AUDIO_PREFIXES = ("thinker.audio_tower.", "model.audio_tower.", "model.multi_mod
 WRAPPER_PREFIXES = ("_checkpoint_wrapped_module.",)
 
 
+def rollout_audio_token_ids(tokenizer) -> list[int]:
+    audio_ids = tokenizer.convert_tokens_to_ids(list(AUDIO_TOKENS))
+    if any(token is None or token == tokenizer.unk_token_id for token in audio_ids):
+        raise ValueError("audio special tokens missing from the tokenizer")
+    return audio_ids
+
+
 def collapse_audio_pads(input_ids: list[int], pad_id: int, expected: int) -> list[int]:
     """Replace the template's expanded run of audio pads with the single placeholder vLLM expands."""
     positions = [i for i, token in enumerate(input_ids) if token == pad_id]
@@ -99,25 +106,23 @@ class VllmAudioRolloutEngine:
     def __init__(self, hf_engine, model_dir: str, *, gpu_memory_utilization: float, max_model_len: int,
                  max_num_seqs: int, seed: int, external_launcher: bool = True):
         require_vllm_version(version("vllm"))
+        if os.environ.get("AMPHION_TSASR_INSERT_SEP", "").strip().lower() in {"1", "true", "yes", "on"}:
+            raise ValueError("AMPHION_TSASR_INSERT_SEP would make training mel extraction split clips")
+        self.hf_engine = hf_engine
+        self.tokenizer = hf_engine.template.tokenizer
+        audio_ids = rollout_audio_token_ids(self.tokenizer)
+        self.pad_id = audio_ids[AUDIO_TOKENS.index(AUDIO_PAD)]
         os.environ["OPEN_AUDIO_LLM_TARGET_SOT_VLLM"] = "1"
         # Weight sync reaches the model through the in-process executor.
         os.environ["VLLM_ENABLE_V1_MULTIPROCESSING"] = "0"
-        if os.environ.get("AMPHION_TSASR_INSERT_SEP", "").strip().lower() in {"1", "true", "yes", "on"}:
-            raise ValueError("AMPHION_TSASR_INSERT_SEP would make training mel extraction split clips")
         from open_audio_llm.integrations.vllm.plugin import register
 
         register()
         from vllm import LLM
 
-        self.hf_engine = hf_engine
-        self.tokenizer = hf_engine.template.tokenizer
-        self.pad_id = self.tokenizer.convert_tokens_to_ids(AUDIO_PAD)
         # A sampled audio placeholder makes the scoring forward see more audio positions than features
         # (masked_scatter assert; GRPO round 9 crashed at step 273 after "<|audio_start|>" completions).
         # Rollout logprobs are processed_logprobs, so they renormalize over the rest: these tokens' mass is ~0.
-        audio_ids = self.tokenizer.convert_tokens_to_ids(list(AUDIO_TOKENS))
-        if self.tokenizer.unk_token_id is not None and self.tokenizer.unk_token_id in audio_ids:
-            raise ValueError("audio special tokens missing from the tokenizer")
         self.blocked = {token: -100.0 for token in audio_ids}  # vLLM clamps logit_bias to [-100, 100]
         kwargs = {"distributed_executor_backend": "external_launcher"} if external_launcher else {}
         with _expandable_segments(False):

@@ -202,6 +202,26 @@ def test_weight_sync_checks_coverage_before_resetting_prefix_cache():
     assert events == ["load", "reset"]
 
 
+@pytest.mark.parametrize("sep, unknown, message", [
+    ("1", None, "AMPHION_TSASR_INSERT_SEP"),
+    ("0", None, "audio special tokens"),
+    ("0", 0, "audio special tokens"),
+])
+def test_rollout_preflight_preserves_environment_on_failure(monkeypatch, sep, unknown, message):
+    monkeypatch.setenv("AMPHION_TSASR_INSERT_SEP", sep)
+    monkeypatch.setenv("OPEN_AUDIO_LLM_TARGET_SOT_VLLM", "0")
+    monkeypatch.setenv("VLLM_ENABLE_V1_MULTIPROCESSING", "1")
+    tokenizer = SimpleNamespace(unk_token_id=unknown, convert_tokens_to_ids=lambda tokens: [1, 2, unknown])
+    engine = SimpleNamespace(template=SimpleNamespace(tokenizer=tokenizer))
+    with (
+        patch("open_audio_llm.integrations.ms_swift.grpo_vllm_rollout.version", return_value="0.32.0"),
+        pytest.raises(ValueError, match=message),
+    ):
+        VllmAudioRolloutEngine(engine, "unused", gpu_memory_utilization=0.1, max_model_len=32, max_num_seqs=1, seed=0)
+    assert os.environ["OPEN_AUDIO_LLM_TARGET_SOT_VLLM"] == "0"
+    assert os.environ["VLLM_ENABLE_V1_MULTIPROCESSING"] == "1"
+
+
 @pytest.mark.parametrize("temperature", [0.0, 0.001, 2.1, float("nan")])
 def test_rollout_rejects_incompatible_temperatures_before_engine_init(temperature):
     trainer = SimpleNamespace(args=SimpleNamespace(temperature=temperature))

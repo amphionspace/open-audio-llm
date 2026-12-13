@@ -327,10 +327,10 @@ class CatalogTrainingMixin:
                 # makes the scoring forward scatter more audio positions than there are features (masked_scatter
                 # assert, GRPO round 9 at step 273; an "<|audio_start|>" completion was logged earlier in that run).
                 # The local engine copies suppress_tokens from this generation config into every request.
+                from .grpo_vllm_rollout import rollout_audio_token_ids
+
                 tokenizer = getattr(trainer.processing_class, "tokenizer", trainer.processing_class)
-                audio_ids = tokenizer.convert_tokens_to_ids(["<|audio_start|>", "<|audio_end|>", "<|audio_pad|>"])
-                if tokenizer.unk_token_id is not None and tokenizer.unk_token_id in audio_ids:
-                    raise ValueError("audio special tokens missing from the tokenizer")
+                audio_ids = rollout_audio_token_ids(tokenizer)
                 for generation_config in {id(c): c for c in (trainer.model.generation_config,
                                           getattr(getattr(trainer, "engine", None), "generation_config", None))
                                           if c is not None}.values():
