@@ -14,7 +14,7 @@ from pathlib import Path
 
 import yaml
 
-from .run_config import child_environment, command, resolve_values
+from .run_config import child_environment, command, load_effective_config, resolve_values
 
 # sco accepts the shared SenseCore key from AmphionKeys under its own names.
 SCO_CREDENTIALS = {
@@ -318,7 +318,7 @@ def run(attempt):
 
     attempt = Path(attempt).absolute()
     effective = attempt / "effective.yaml"
-    config = yaml.safe_load(effective.read_text())
+    config = load_effective_config(attempt)
     layout = placement()
     distributed = config["runtime"]["distributed"]
     layout_error = None
@@ -355,7 +355,7 @@ def run(attempt):
             break
         time.sleep(2)
     else:
-        config = yaml.safe_load(effective.read_text())
+        config = load_effective_config(attempt)
         config["runtime"]["distributed"].update(layout)
         code = subprocess.run(command(config, effective), env=child_environment(config, effective),
                               cwd=config["runtime"]["cwd"], check=False).returncode
