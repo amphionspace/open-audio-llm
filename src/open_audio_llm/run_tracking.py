@@ -157,9 +157,10 @@ def main():
         while True:
             final_pass = stop.exists()
             events = collect_metrics(config)
+            previous_count = len(seen)
             for key, values in sorted(
                 events.items(),
-                key=lambda pair: (pair[1].get("global_step", 0), pair[0]),
+                key=lambda pair: pair[1].get("global_step", 0),
             ):
                 signature = (
                     key
@@ -170,12 +171,13 @@ def main():
                 )
                 if signature not in seen:
                     run.log({"sync_event": signature, **values})
-                    run.summary.update(values)
-                    expected.update(values)
                     seen.add(signature)
+                expected.update(values)
             if final_pass:
                 code = json.loads(stop.read_text())["exit_code"]
                 break
+            if len(seen) != previous_count:
+                run.summary.update(expected)
             if not stop.exists():
                 time.sleep(tracking.get("interval", 5))
         expected.update(
