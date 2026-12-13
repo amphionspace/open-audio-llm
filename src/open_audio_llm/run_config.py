@@ -176,10 +176,16 @@ def arguments(options):
 
 def runtime_environment(config):
     runtime = config["runtime"]
-    settings = {
-        k: str(v).lower() if isinstance(v, bool) else str(v)
-        for k, v in runtime.get("environment", {}).items()
-    }
+    settings = {}
+    for name, value in runtime.get("environment", {}).items():
+        if isinstance(value, bool):
+            numeric = (
+                name.startswith("OPEN_AUDIO_LLM_ENABLE_")
+                or name in {"OPEN_AUDIO_LLM_TARGET_SOT", "OPEN_AUDIO_LLM_TARGET_SOT_VLLM"}
+                or (name.startswith("VLLM_") and name != "VLLM_DEBUG_LOG_API_SERVER_RESPONSE")
+            )
+            value = int(value) if numeric else str(value).lower()
+        settings[name] = str(value)
     if any(
         "KEY" in k or "TOKEN" in k or "SECRET" in k or "PASSWORD" in k
         for k in settings
