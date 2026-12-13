@@ -90,7 +90,16 @@ Qwen3-ASR embedding bypass 在 `serve/vllm.yaml` 中通过 `--enable-mm-embeds` 
 `--chat-template: {path: <仓库>/src/open_audio_llm/integrations/vllm/qwen3_asr_think.jinja}`，请求带 `chat_template_kwargs.enable_thinking: true`。
 - 不带该参数的请求与原模板逐字相同，所以普通 ASR 和 TS-ASR 服务都可以加这个参数。
 - 请求和输出格式见[评测协议](evaluation.md)。
-- 上线前还要加一道校验：think 里的原话和写作的字都要出现在转写里，不满足就改用 think 关重解。这一步尚未实现。
+
+### 说字写法校验（可选中间件）
+
+在 `task.arguments` 里加 `--middleware: open_audio_llm.integrations.vllm.spelling_guard.SpellingGuard`。
+校验只处理显式设置 `chat_template_kwargs.enable_thinking: true` 的 `POST /v1/chat/completions` 音频请求，普通 ASR 和 TS-ASR 都适用。
+
+- 按训练格式逐对核对 `「原话」，写作「字」`。每段原话和写法都要逐字出现在 `<asr_text>` 后的转写里。固定句 `这段没有说明字怎么写。` 可直接通过。
+- 任一候选校验失败、说明没有闭合或缺少转写标记时，服务将原请求的 `enable_thinking` 改为 `false`，只重试一次，直接返回第二次响应。客户端需能接收不含 `</think>` 的普通转写。上游错误和置信度拒识不会触发重试。
+- 流式请求会先缓存首轮 SSE，等校验通过才发送。需要保留原始 think 输出时请关闭这个中间件。
+- 普通 ASR 同时开启置信度拒识时，在 `task.repeated_arguments` 下将 `--middleware` 设为列表，依次放入 `ConfidenceGate` 和 `SpellingGuard` 的完整导入路径。置信度阈值按下文配置。
 
 ### 目标说话人 ASR（TS-ASR）
 

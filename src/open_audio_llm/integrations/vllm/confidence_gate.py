@@ -209,6 +209,31 @@ def _gate_options(request):
     return None if None in flags else flags
 
 
+async def _read_request(receive):
+    chunks, more = [], True
+    while more:
+        message = await receive()
+        if message["type"] != "http.request":
+            return None, None
+        chunks.append(message.get("body", b""))
+        more = message.get("more_body", False)
+    body = b"".join(chunks)
+    try:
+        request = json.loads(body)
+    except ValueError:
+        request = None
+    return body, request
+
+
+def _with_length(scope, body):
+    length = str(len(body)).encode()
+    headers = [
+        (key, length if key.lower() == b"content-length" else value)
+        for key, value in scope.get("headers", ())
+    ]
+    return {**scope, "headers": headers}
+
+
 class ConfidenceGate:
     def __init__(self, app):
         self.app = app
@@ -223,18 +248,9 @@ class ConfidenceGate:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http" or scope["method"] != "POST" or scope["path"] != PATH:
             return await self.app(scope, receive, send)
-        chunks, more = [], True
-        while more:
-            message = await receive()
-            if message["type"] != "http.request":
-                return
-            chunks.append(message.get("body", b""))
-            more = message.get("more_body", False)
-        body = b"".join(chunks)
-        try:
-            request = json.loads(body)
-        except ValueError:
-            request = None
+        body, request = await _read_request(receive)
+        if body is None:
+            return
         if not isinstance(request, dict) or not has_audio(request.get("messages")):
             return await self.app(scope, _replay(body, receive), send)
 
@@ -249,13 +265,8 @@ class ConfidenceGate:
         if transcript_prefix(request) is not None and request.get("prompt_logprobs") is None:
             upstream["prompt_logprobs"] = 0
         upstream_body = json.dumps(upstream).encode()
-        length = str(len(upstream_body)).encode()
-        upstream_headers = [
-            (key, length if key.lower() == b"content-length" else value)
-            for key, value in scope.get("headers", ())
-        ]
         status, headers, payload = await _call(
-            self.app, {**scope, "headers": upstream_headers}, _replay(upstream_body, receive),
+            self.app, _with_length(scope, upstream_body), _replay(upstream_body, receive),
         )
         if status != 200:
             return await _respond(send, status, headers, payload)
