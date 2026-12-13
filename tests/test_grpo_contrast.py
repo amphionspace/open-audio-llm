@@ -14,6 +14,13 @@ EMPTY = "language None<asr_text>"
 SPEECH = "language Chinese<asr_text>你好"
 
 
+@pytest.mark.parametrize("speech", ["language Arabic<asr_text>مرحبا", "language Russian<asr_text>Привет"])
+def test_multilingual_speech_is_distinct_from_silence(speech):
+    outputs = [speech, speech, EMPTY, EMPTY, speech, EMPTY]
+    solutions = [EMPTY, EMPTY, speech, speech, speech, speech]
+    assert contrast_indices(outputs, solutions, 2) == [1, 3]
+
+
 def test_only_groups_that_all_decide_wrongly_get_a_contrast():
     outputs = [
         SPEECH, SPEECH,  # target absent, both write: wrong
