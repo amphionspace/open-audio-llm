@@ -35,7 +35,9 @@ import yaml
 
 MIN_CLUSTERS = 30
 RESAMPLES = 2000
-MACHINE_REFERENCES = {"delivered_model_output", "model_output", "machine", "pseudo"}
+# Only a person's transcript of the audio counts as ground truth; anything else (model output, machine text read by a
+# person, TTS scripts, unknown) has to be heard before a regression on it is attributed.
+HUMAN_REFERENCES = {"human"}
 _CJK = re.compile(r"[぀-ヿ㐀-䶿一-鿿가-힯]")
 
 
@@ -109,7 +111,7 @@ def load_run(run_dir, select=None, cluster_key=None):
         rows[s["id"]] = {
             "id": s["id"], "source": s.get("source"), "cluster": cluster_of(s, cluster_key),
             "reference": s.get("reference") or "", "prediction": preds[s["id"]],
-            "reference_kind": labels.get("reference_kind", "human"),
+            "reference_kind": labels.get("reference_kind", "unknown"),
             "errors": errors, "units": len(ref), "inserted": sum(map(len, spans)),
             "inserted_text": ["".join(x) if all(_CJK.match(t) for t in x) else " ".join(x) for x in spans],
             "nonempty": int(bool(hyp)), "audio": _audio_refs(s),
@@ -186,8 +188,9 @@ def profile(base, cand, top=20):
     )
     worse = [c for c in cases if c["delta_errors"] > 0]
     reasons = []
-    if any(k in MACHINE_REFERENCES for k in kinds):
-        reasons.append(f"reference is model output ({', '.join(kinds)}): a person or an audio model must confirm what was said")
+    if any(k not in HUMAN_REFERENCES for k in kinds):
+        reasons.append(f"reference is not a person's transcript ({', '.join(kinds)}): a person or an audio model must "
+                       "confirm what was said")
     if any(c["inserted_by_cand"] for c in worse):
         reasons.append("the regressed run inserts content the reference does not have: listen to where it comes from")
     return {
@@ -275,6 +278,29 @@ def calibrate(contrasts, metric):
     return out
 
 
+def _listening_problems(prof, profile_path, answers, base):
+    """Every item of the profile's listening spec (listening-spec.json next to profile.json) needs an answer (an
+    amphion-data review answers.json, or {item id: {"choice": ...}} from an audio model) with a choice."""
+    need = "the profile needs listening (" + "; ".join(prof["needs_listening"]) + ")"
+    spec_path = profile_path.parent / "listening-spec.json"
+    if not spec_path.is_file():
+        return [need + ": no listening spec with audio was written (profile --roots); listening cannot be checked"]
+    items = {i["id"] for i in json.loads(spec_path.read_text()).get("items", [])}
+    answered = {}
+    for item in answers:
+        p = Path(item) if Path(item).is_absolute() else base / item
+        if not p.is_file():
+            return [f"{need}: listening answers {p} do not exist"]
+        data = json.loads(p.read_text())
+        data = data.get("answers", data) if isinstance(data, dict) else {}
+        answered.update({k: v for k, v in data.items() if isinstance(v, dict) and str(v.get("choice") or "").strip()})
+    missing = sorted(items - set(answered))
+    if not items or missing:
+        return [f"{need}: {len(missing)} of {len(items)} listening items have no answer"
+                + (f" (e.g. {', '.join(missing[:3])})" if missing else "")]
+    return []
+
+
 def check_record(path):
     """Problems of an evidence record (YAML) that block a training launch; empty when it passes.
 
@@ -306,10 +332,8 @@ def check_record(path):
     if prof is None and not record.get("profile"):
         problems.append("profile is missing: profile the failing set against its baseline first")
     if prof and prof.get("needs_listening"):
-        heard = [Path(x) if Path(x).is_absolute() else base / x for x in record.get("listening") or []]
-        if not heard or not all(p.is_file() and p.stat().st_size > 0 for p in heard):
-            problems.append("the profile needs listening (" + "; ".join(prof["needs_listening"])
-                            + "): add the answers of a person or an audio model under listening")
+        problems += _listening_problems(prof, Path(record["profile"]) if Path(record["profile"]).is_absolute()
+                                        else base / record["profile"], record.get("listening") or [], base)
     calibrations = [load(x, "calibration") for x in record.get("calibrations") or []]
     effects = [load(x, "effect") for x in record.get("effects") or []]
     if not calibrations and not effects:

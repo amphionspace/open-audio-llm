@@ -32,6 +32,18 @@ def clean(samples):
     return {sid: ref for sid, _, ref in samples}
 
 
+def test_unlabelled_reference_is_not_taken_as_human(tmp_path):
+    samples = recordings(3)
+    run = write_run(tmp_path / "run", samples, clean(samples))
+    rows = [json.loads(x) for x in (run / "samples.jsonl").read_text().splitlines()]
+    for row in rows:
+        row["record"]["labels"] = {}
+    (run / "samples.jsonl").write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in rows))
+    loaded = evidence.load_run(run)
+    assert {r["reference_kind"] for r in loaded.values()} == {"unknown"}
+    assert evidence.profile(loaded, loaded)["needs_listening"]
+
+
 def test_profile_counts_one_recording_once_and_asks_for_listening(tmp_path):
     # 17 variants of one recording: different audio cuts, one reference, model-made reference.
     variants = [(f"owner:v{i}", f"cut{i}", "我叫张三我住在天府花园") for i in range(17)]
@@ -84,7 +96,13 @@ def test_training_launch_needs_a_passing_record_or_a_stated_waiver(tmp_path):
     record.write_text(yaml.safe_dump({"hypothesis": "h", "profile": "profile.json", "calibrations": ["calibration.json"]}))
     problems = evidence.launch_problems({**config, "evidence": {"record": str(record)}})
     assert len(problems) == 1 and "needs listening" in problems[0]
-    (tmp_path / "answers.json").write_text('{"x": "外放/合成/剪入的声音"}')
+    (tmp_path / "listening-spec.json").write_text(json.dumps({"items": [{"id": "r0"}, {"id": "r2"}]}))
+    (tmp_path / "answers.json").write_text(json.dumps({"answers": {"r0": {"choice": "别人当面说的"}}}))
+    record.write_text(yaml.safe_dump({"hypothesis": "h", "profile": "profile.json", "calibrations": ["calibration.json"],
+                                      "listening": ["answers.json"]}))
+    assert "1 of 2 listening items have no answer" in evidence.check_record(record)[0]
+    (tmp_path / "answers.json").write_text(json.dumps({"answers": {"r0": {"choice": "别人当面说的"},
+                                                                   "r2": {"choice": "录音里没有"}}}))
     record.write_text(yaml.safe_dump({"hypothesis": "h", "profile": "profile.json", "calibrations": ["calibration.json"],
                                       "listening": ["answers.json"]}))
     assert evidence.check_record(record) == []

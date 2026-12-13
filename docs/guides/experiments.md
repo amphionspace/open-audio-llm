@@ -96,7 +96,7 @@ Compose 使用 `open-audio-llm deploy --config examples/configs/deploy/vllm.yaml
 
 | 命令 | 做什么 | 不通过时 |
 |---|---|---|
-| `open-audio-llm evidence profile --base 旧=RUN --cand 新=RUN --select 子串` | 逐条对比失败集：多出了什么、在哪、来自几段独立录音（n_eff）、参考是人标还是模型输出；需要听时写 `listening-spec.json`（`amphion-data review build` 直接可用） | 参考是模型输出，或回退多出了参考里没有的内容：**必须先请人或音频模型听**，答案进证据记录 |
+| `open-audio-llm evidence profile --base 旧=RUN --cand 新=RUN --select 子串` | 逐条对比失败集：多出了什么、在哪、来自几段独立录音（n_eff）、参考是人标还是模型输出；需要听时写 `listening-spec.json`（`amphion-data review build` 直接可用） | 参考不是人工转写（模型输出、机器文本、来源未标都算），或回退多出了参考里没有的内容：**必须先请人或音频模型听**，听审题每一条都要有答案，答案进证据记录 |
 | `evidence calibrate --contrast 名=旧RUN,新RUN,increase ...` | 代理集要在客户问题已知的对比上（版本对比，以及隔离成因的组件交换）方向一致、按录音聚类的配对区间不含 0 | 任一对比不复现：这个集子不能用来归因、当训练目标或铺开评测 |
 | `evidence effect --base 名=RUN --run 名=RUN ...` | 各模型的值和差，按录音聚类给区间 | 独立录音少于 30 段：只作描述（`descriptive_only`）；区间含 0：`inconclusive` |
 
