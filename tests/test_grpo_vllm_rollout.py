@@ -84,30 +84,59 @@ def test_rollout_checks_each_audio_boundary_even_when_the_total_matches(native):
     torch.testing.assert_close(engine._audio_embeddings(items), list(flat.split(counts)))
 
 
-def test_rollout_defaults_use_the_expanded_prompt_length():
-    protocol = pytest.importorskip("swift.infer_engine.protocol")
+@pytest.fixture
+def rollout_engine():
+    swift_engine = pytest.importorskip("swift.infer_engine.infer_engine")
     engine = object.__new__(VllmAudioRolloutEngine)
     engine.pad_id, engine.blocked = PAD, {PAD: -100.0}
     engine.tokenizer = SimpleNamespace(pad_token_id=0)
     engine.hf_engine = Mock()
+    engine.hf_engine._update_metrics = swift_engine.InferEngine._update_metrics
     engine.hf_engine.template.use_model = False
     engine.hf_engine.template.decode_generate_ids.return_value = ""
+    engine.llm = Mock()
+    engine.llm.model_config.max_model_len = 32
+    with patch.dict("sys.modules", vllm=SimpleNamespace(SamplingParams=SimpleNamespace)):
+        yield engine
+
+
+def test_rollout_defaults_use_the_expanded_prompt_length(rollout_engine):
+    from swift.infer_engine.protocol import RequestConfig
+
+    engine = rollout_engine
     ids = [1, PAD, PAD, 2]
     engine.hf_engine._batch_encode.side_effect = lambda *args, **kwargs: ([{"input_ids": ids, "template_inputs": None}], None)
     engine._audio_embeddings = Mock(return_value=[torch.zeros(2, 4)])
     completion = SimpleNamespace(token_ids=[], logprobs=[], finish_reason="stop")
-    engine.llm = Mock()
-    engine.llm.model_config.max_model_len = 32
     engine.llm.generate.return_value = [SimpleNamespace(prompt_token_ids=ids, outputs=[completion])]
-    with patch.dict("sys.modules", vllm=SimpleNamespace(SamplingParams=SimpleNamespace)):
-        engine.infer([{}])
-        engine.infer([{}], protocol.RequestConfig())
-        engine.infer([{}], protocol.RequestConfig(max_tokens=7))
-        engine.infer([{}], protocol.RequestConfig(max_tokens=0, repetition_penalty=0.0))
+    engine.infer([{}])
+    engine.infer([{}], RequestConfig())
+    engine.infer([{}], RequestConfig(max_tokens=7))
+    engine.infer([{}], RequestConfig(max_tokens=0, repetition_penalty=0.0))
     params = [call.args[1][0] for call in engine.llm.generate.call_args_list]
     assert params[0] == params[1]
     assert [param.max_tokens for param in params] == [28, 28, 7, 0]
     assert params[-1].repetition_penalty == 0.0
+
+
+def test_rollout_metrics_follow_request_order_after_grouping(rollout_engine):
+    engine = rollout_engine
+    items = [{"input_ids": [token, PAD], "template_inputs": None} for token in (1, 2, 1)]
+    engine.hf_engine._batch_encode.return_value = items, None
+    engine._audio_embeddings = Mock(return_value=[torch.zeros(1, 4)] * 2)
+    engine.tokenizer.convert_ids_to_tokens = str
+
+    def completion(token):
+        return SimpleNamespace(token_ids=[token], logprobs=[{token: SimpleNamespace(logprob=-0.5)}], finish_reason="stop")
+
+    engine.llm.generate.return_value = [
+        SimpleNamespace(prompt_token_ids=[1, PAD], outputs=[completion(11), completion(13)]),
+        SimpleNamespace(prompt_token_ids=[2, PAD], outputs=[completion(12)]),
+    ]
+    metric = Mock()
+    responses = engine.infer([{}, {}, {}], metrics=[metric])
+    assert [response.choices[0].token_ids for response in responses] == [[11], [12], [13]]
+    assert [call.args[0] for call in metric.update.call_args_list] == responses
 
 
 def test_policy_weights_skip_the_audio_tower_and_unwrap_checkpoint_names():
