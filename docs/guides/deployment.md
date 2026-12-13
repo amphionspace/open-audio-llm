@@ -19,6 +19,7 @@ AmphionSPEC 不能只靠 checkpoint 交给原生 vLLM。启动时还必须设置
 自包含镜像已经设置该变量并安装当前仓库，不会在构建时 clone AmphionASR。
 
 AmphionSPEC 和 Qwen3-ASR 镜像均基于 `open-audio-llm/vllm-serving:0.32.0`。
+`docker compose -f compose.vllm.yaml build` 和 `examples/configs/deploy/vllm.yaml` 生成的 Compose 配置也使用这个镜像名。升级旧的 `:local` 环境时请重新构建。
 使用当前分支的 `docker/Dockerfile.vllm-serving` 重新构建，确保包含新版音频处理插件。
 
 Qwen3-ASR 使用 vLLM 0.32 的原生模型实现，不启用 Amphion plugin、热词召回、k2、
