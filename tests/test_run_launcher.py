@@ -1,3 +1,4 @@
+import errno
 import json
 import shlex
 import signal
@@ -1416,6 +1417,33 @@ def test_cluster_rejects_paths_the_container_cannot_see(tmp_path):
     path.write_text(yaml.safe_dump(config))
     with pytest.raises(ValueError, match="absolute path"):
         load_config(path)
+
+
+def test_cluster_rank_zero_preserves_submitted_config_on_short_write(tmp_path, monkeypatch):
+    from open_audio_llm import cluster
+
+    path, _ = cluster_recipe(tmp_path)
+    attempt = tmp_path / "tasks/prepare/attempts/001"
+    attempt.mkdir(parents=True)
+    effective = attempt / "effective.yaml"
+    submitted = yaml.safe_dump(load_config(path, attempt))
+    effective.write_text(submitted)
+    monkeypatch.setattr(cluster, "placement", lambda: {
+        "nodes": 2, "devices": 2, "node_rank": 0, "master_addr": "10.0.0.1", "port": 23456,
+    })
+    write_text = Path.write_text
+
+    def short_write(path, text, *args, **kwargs):
+        if "master_addr" in text:
+            write_text(path, text[:12])
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return write_text(path, text, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", short_write)
+    with pytest.raises(OSError, match="No space left on device"):
+        cluster.run(attempt)
+    assert effective.read_text() == submitted
+    assert not list(attempt.glob("*.tmp"))
 
 
 @pytest.mark.parametrize("nodes, devices, error", [(1, 2, "nodes"), (2, 4, "GPUs")])

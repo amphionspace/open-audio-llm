@@ -177,11 +177,10 @@ def refresh_sco(cluster):
 
 def submit(config, attempt):
     """Create the ACP job; the job's rank 0 launcher records the execution."""
-    from .cli import now, read_status, update_readme, write_json
+    from .cli import now, read_status, update_readme, write_json, write_yaml
 
     previous = read_status(attempt)
-    effective = attempt / "effective.yaml"
-    effective.write_text(yaml.safe_dump(config, allow_unicode=True, sort_keys=False))
+    write_yaml(attempt / "effective.yaml", config)
     cluster = config["cluster"]
     status = {
         "execution": "submitting",

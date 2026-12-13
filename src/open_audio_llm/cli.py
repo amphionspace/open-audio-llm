@@ -54,10 +54,22 @@ def now():
     return datetime.now(timezone.utc).isoformat()
 
 
+def _write_atomic(path, text):
+    temporary = path.with_name(f"{path.name}.tmp")
+    try:
+        temporary.write_text(text)
+        temporary.replace(path)
+    except OSError:
+        temporary.unlink(missing_ok=True)
+        raise
+
+
 def write_json(path, value):
-    temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n")
-    temporary.replace(path)
+    _write_atomic(path, json.dumps(value, ensure_ascii=False, indent=2) + "\n")
+
+
+def write_yaml(path, value):
+    _write_atomic(path, yaml.safe_dump(value, allow_unicode=True, sort_keys=False))
 
 
 def handoff_summary(delivery):
@@ -343,7 +355,7 @@ def execute(config, attempt):
         and config["recording"].get("process_log") == "stderr"
     )
     process_log = attempt / "logs/process.log"
-    effective.write_text(yaml.safe_dump(config, allow_unicode=True, sort_keys=False))
+    write_yaml(effective, config)
     status = {
         "execution": "starting",
         "quality": "未核实",
@@ -425,16 +437,12 @@ def execute(config, attempt):
                 source_config=str(source), source_sha256=hashlib.sha256(raw).hexdigest()
             )
             frozen = attempt / "data-effective.yaml"
-            frozen.write_text(
-                yaml.safe_dump(selected, allow_unicode=True, sort_keys=False)
-            )
+            write_yaml(frozen, selected)
             data["config"] = str(frozen)
             for step in config.get("preflight", []):
                 if step.get("arguments", {}).get("--data_config") == str(source):
                     step["arguments"]["--data_config"] = str(frozen)
-            effective.write_text(
-                yaml.safe_dump(config, allow_unicode=True, sort_keys=False)
-            )
+            write_yaml(effective, config)
             status["command"] = command(config, effective)
         if config["task"]["kind"] == "train" and (
             data.get("config") or any(stream.get("data_config") for stream in config.get("data_streams") or [])
