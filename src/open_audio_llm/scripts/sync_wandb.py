@@ -121,16 +121,43 @@ def evaluation_metrics(summary, task):
     return values
 
 
-def collect_events(root):
-    events = {}
-    for row in read_jsonl(root / "training/logging.jsonl"):
-        if "global_step/max_steps" not in row:
+def training_rows(training, resume_from_checkpoint):
+    """Read the live Swift log or the newest complete Transformers Trainer history."""
+    log = training / "logging.jsonl"
+    if log.exists():
+        for row in read_jsonl(log):
+            if "global_step/max_steps" in row:
+                yield int(row["global_step/max_steps"].split("/")[0]), row
+        return
+
+    previous_step = -1
+    if isinstance(resume_from_checkpoint, str):
+        source = Path(resume_from_checkpoint)
+        match = re.fullmatch(r"checkpoint-(\d+)", source.name)
+        if match and source.parent.resolve() != training.resolve():
+            previous_step = int(match[1])
+    checkpoints = [path for path in training.glob("checkpoint-*") if re.fullmatch(r"checkpoint-\d+", path.name)]
+    for checkpoint in sorted(checkpoints, key=lambda path: int(path.name.split("-")[1]), reverse=True):
+        try:
+            state = json.loads((checkpoint / "trainer_state.json").read_bytes())
+        except (FileNotFoundError, json.JSONDecodeError):
             continue
-        step = int(row["global_step/max_steps"].split("/")[0])
+        if "log_history" not in state:
+            continue
+        for row in state["log_history"]:
+            if row["step"] > previous_step:
+                yield row["step"], row
+        return
+
+
+def collect_events(root, *, resume_from_checkpoint=None):
+    events = {}
+    for step, row in training_rows(root / "training", resume_from_checkpoint):
         if "loss" in row:
             kind = "train"
+            keys = TRAIN_KEYS if "global_step/max_steps" in row else (*TRAIN_KEYS, "cosine", "norm_ratio")
             values = {f"train/{key}": value for key, value in row.items()
-                      if key in TRAIN_KEYS or key.startswith(TRAIN_PREFIXES)}
+                      if key in keys or key.startswith(TRAIN_PREFIXES)}
         elif "eval_loss" in row:
             kind = "validation"
             values = {f"validation/{key.removeprefix('eval_')}": value

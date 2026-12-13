@@ -95,6 +95,31 @@ def test_training_rows_carry_the_speaker_activity_metrics(tmp_path):
     }
 
 
+def test_plain_trainer_recovers_only_this_attempt_from_the_latest_complete_state(tmp_path):
+    from open_audio_llm.run_tracking import collect_metrics
+
+    training = tmp_path / "training"
+    arguments = {"--output_dir": str(training), "--resume_from_checkpoint": str(tmp_path / "old/checkpoint-8")}
+    config = {"task": {"kind": "train", "arguments": arguments}, "tracking": {}}
+    rows = [{"step": 8, "loss": 1.2}, {"step": 9, "loss": 0.8, "cosine": 0.7, "norm_ratio": 0.9}]
+    for step in (9, 10):
+        checkpoint = training / f"checkpoint-{step}"
+        checkpoint.mkdir(parents=True)
+        (checkpoint / "trainer_state.json").write_text(json.dumps({"log_history": rows}) if step == 9 else '{"log_history":')
+    assert collect_metrics(config) == {
+        "train:9": {"global_step": 9, "train/loss": 0.8, "train/cosine": 0.7, "train/norm_ratio": 0.9},
+    }
+    (training / "checkpoint-10/trainer_state.json").write_text('{"global_step": 10}')
+    assert set(collect_metrics(config)) == {"train:9"}
+    rows.append({"step": 10, "loss": 0.6})
+    (training / "checkpoint-10/trainer_state.json").write_text(json.dumps({"log_history": rows}))
+    assert set(collect_metrics(config)) == {"train:9", "train:10"}
+    arguments["--resume_from_checkpoint"] = str(training / "checkpoint-9")
+    assert set(collect_metrics(config)) == {"train:8", "train:9", "train:10"}
+    (training / "logging.jsonl").write_text('{"global_step/max_steps":"10/10","loss":0.5}\n')
+    assert collect_metrics(config) == {"train:10": {"global_step": 10, "train/loss": 0.5}}
+
+
 def test_incomplete_or_failed_evaluations_are_not_uploaded(tmp_path):
     folder = tmp_path / "training/retention-evaluations/checkpoint-100"
     for task in ("sot", "asr"):
