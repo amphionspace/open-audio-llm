@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import re
@@ -228,7 +227,15 @@ def placement():
 
 def run(attempt):
     """Job entry point: rank 0 records the attempt, other nodes join its torchrun."""
-    from .cli import execute, now, read_status, update_readme, write_json
+    from .cli import (
+        attempt_lock,
+        execute,
+        execution_lock,
+        now,
+        read_status,
+        update_readme,
+        write_json,
+    )
 
     attempt = Path(attempt).absolute()
     effective = attempt / "effective.yaml"
@@ -243,8 +250,7 @@ def run(attempt):
     del layout["devices"]
     done = attempt / DONE_MARKER
     if layout["node_rank"] == 0:
-        with (attempt.parent / ".execution.lock").open("w") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with execution_lock(attempt.parent / ".execution.lock"), attempt_lock(attempt):
             if layout_error:
                 status = read_status(attempt)
                 if status.get("execution") == "submitted":

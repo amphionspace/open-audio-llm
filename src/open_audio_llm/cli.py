@@ -13,6 +13,7 @@ import signal
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -106,6 +107,17 @@ def update_readme(path, status):
     else:
         content = content.rstrip() + "\n\n" + block + "\n"
     path.write_text(content)
+
+
+@contextmanager
+def execution_lock(path):
+    with path.open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+
+
+def attempt_lock(attempt):
+    return execution_lock(attempt.parent / f".{attempt.name}.lock")
 
 
 def next_attempt(directory):
@@ -606,14 +618,14 @@ def run_recipe(path, resume=None, dry_run=False):
     raw = yaml.safe_load(path.read_text())
     directory = Path(absolute(raw["recording"]["attempts_dir"]["path"], path.parent))
     directory.mkdir(parents=True, exist_ok=True)
-    with (directory / ".execution.lock").open("w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with execution_lock(directory / ".execution.lock"):
         config, attempt = allocate(path, resume, dry_run)
-        if "cluster" in config:
-            from .cluster import submit
+        with attempt_lock(attempt):
+            if "cluster" in config:
+                from .cluster import submit
 
-            return submit(config, attempt)
-        return execute(config, attempt)
+                return submit(config, attempt)
+            return execute(config, attempt)
 
 
 def experiment(options):
@@ -706,9 +718,7 @@ def storage_sync(config_path, attempt):
     storage = load_record_config(config_path, attempt).get("storage")
     if not storage:
         raise ValueError("The config has no storage section")
-    with (directory / ".execution.lock").open("w") as lock:
-        # run_recipe holds this lock for the whole execution.
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with execution_lock(directory / ".execution.lock"), attempt_lock(attempt):
         status = read_status(attempt)
         checkpoints = [
             path for path in sorted(attempt.glob("artifacts/**/checkpoint-[0-9]*"))
