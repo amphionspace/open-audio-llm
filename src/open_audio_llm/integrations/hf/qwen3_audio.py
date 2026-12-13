@@ -1,4 +1,4 @@
-"""Qwen3-ASR convolution lengths and packed attention boundaries."""
+"""Qwen3-ASR and Qwen3-Omni convolution lengths and packed attention boundaries."""
 
 import torch
 from torch.nn import functional as F
@@ -11,7 +11,7 @@ def qwen3_output_lengths(input_lengths, n_window=50):
 
 
 def encode_legacy_qwen3_clip(encoder, features, length):
-    """Use the configured CNN and attention windows where qwen-asr assumes 100 frames."""
+    """Use the configured CNN and attention windows for a single unpadded clip."""
     if encoder.n_window == 50:
         return encoder(features, feature_lens=length).last_hidden_state
 

@@ -55,6 +55,7 @@ from vllm.model_executor.models.utils import (
 )
 
 from open_audio_llm.audio.qwen3_asr import Qwen3ASRAudioTower
+from open_audio_llm.audio.qwen3_omni import Qwen3OmniAudioTower
 from open_audio_llm.integrations.hf.processing_amphion_asr import (
     extract_whisper_features,
     kaldi_fbank_extract,
@@ -275,10 +276,8 @@ class AmphionASRMultiModalProcessor(
             )
 
             return ZipformerAudioEncoderWrapper.get_output_lengths(input_lengths)
-        window = 50
-        if encoder_type == "qwen3asr":
-            encoder = getattr(config, "audio_encoder_config", {})
-            window = encoder.get("n_window", 50) if isinstance(encoder, dict) else getattr(encoder, "n_window", 50)
+        encoder = getattr(config, "audio_encoder_config", {})
+        window = encoder.get("n_window", 50) if isinstance(encoder, dict) else getattr(encoder, "n_window", 50)
         return Qwen3ASRAudioTower.get_output_lengths(input_lengths, window)
 
     def _get_prompt_updates(
@@ -413,6 +412,9 @@ class AmphionASRForVLLM(nn.Module, SupportsMultiModal, SupportsPP):
     def _build_audio_tower(self, config: PretrainedConfig):
         if config.encoder_type == "qwen3asr":
             self.audio_tower = Qwen3ASRAudioTower(config.audio_encoder_config)
+            return
+        if config.encoder_type in ("qwen3omni", "qwen3omni_captioner"):
+            self.audio_tower = Qwen3OmniAudioTower(config.audio_encoder_config)
             return
 
         import sys
