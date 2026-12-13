@@ -201,11 +201,14 @@ class VllmAudioRolloutEngine:
             ChatCompletionResponse,
             ChatCompletionResponseChoice,
             ChatMessage,
+            RequestConfig,
             UsageInfo,
         )
         from vllm import SamplingParams
 
-        if adapter_request is not None or (request_config is not None and request_config.stream):
+        if request_config is None:
+            request_config = RequestConfig()
+        if adapter_request is not None or request_config.stream:
             raise NotImplementedError("vLLM audio rollout supports full-model, non-streaming generation")
         if not infer_requests:
             return []
@@ -226,14 +229,16 @@ class VllmAudioRolloutEngine:
             item = {"audio_embeds": embedding.unsqueeze(0).cpu()}
             prompts.append({"prompt_token_ids": ids, "multi_modal_data": {"audio": item}})
             # Without a limit the transformers engine fills the context; vLLM's default is 16 tokens.
-            max_tokens = request_config.max_tokens or max_model_len - len(encoded[first]["input_ids"])
+            max_tokens = request_config.max_tokens
+            if max_tokens is None:
+                max_tokens = max_model_len - len(encoded[first]["input_ids"])
             params.append(SamplingParams(
                 n=len(indices),
                 temperature=request_config.temperature if request_config.temperature is not None else 1.0,
                 top_p=request_config.top_p if request_config.top_p is not None else 1.0,
                 top_k=request_config.top_k if request_config.top_k not in (None, 0) else -1,
                 min_p=request_config.min_p or 0.0,
-                repetition_penalty=request_config.repetition_penalty or 1.0,
+                repetition_penalty=request_config.repetition_penalty if request_config.repetition_penalty is not None else 1.0,
                 stop=request_config.stop or None,
                 max_tokens=max_tokens,
                 logprobs=0,
