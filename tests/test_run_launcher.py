@@ -897,6 +897,36 @@ def test_cluster_rejects_paths_the_container_cannot_see(tmp_path):
         load_config(path)
 
 
+@pytest.mark.parametrize("nodes, devices, error", [(1, 2, "nodes"), (2, 4, "GPUs")])
+def test_cluster_rank_zero_records_layout_failure(tmp_path, monkeypatch, nodes, devices, error):
+    from open_audio_llm import cluster
+
+    path, _ = cluster_recipe(tmp_path)
+    attempt = tmp_path / "tasks/prepare/attempts/001"
+    attempt.mkdir(parents=True)
+    (attempt / "effective.yaml").write_text(yaml.safe_dump(load_config(path, attempt)))
+    status = {"execution": "submitted", "cluster": {"job": "pt-test"}}
+    (attempt / "status.json").write_text(json.dumps(status))
+    monkeypatch.setenv("SENSECORE_PYTORCH_NNODES", str(nodes))
+    monkeypatch.setenv("SENSECORE_PYTORCH_NODE_RANK", "0")
+    monkeypatch.setenv("SENSECORE_ACCELERATE_DEVICE_COUNT", str(devices))
+    monkeypatch.setenv("MASTER_ADDR", "10.0.0.1")
+    monkeypatch.setenv("MASTER_PORT", "23456")
+    assert main(["cluster", "run", "--attempt", str(attempt)]) == 2
+    failed = json.loads((attempt / "status.json").read_text())
+    assert failed["execution"] == "failed" and failed["ended"] and error in failed["error"]
+    assert failed["cluster"] == status["cluster"]
+    assert failed["exit_code"] == json.loads((attempt / cluster.DONE_MARKER).read_text())["exit_code"] == 2
+    assert "failed" in (attempt / "README.md").read_text()
+
+    completed = {"execution": "completed", "exit_code": 0}
+    (attempt / "status.json").write_text(json.dumps(completed))
+    (attempt / cluster.DONE_MARKER).write_text(json.dumps({"exit_code": 0}))
+    assert main(["cluster", "run", "--attempt", str(attempt)]) == 2
+    assert json.loads((attempt / "status.json").read_text()) == completed
+    assert json.loads((attempt / cluster.DONE_MARKER).read_text()) == {"exit_code": 0}
+
+
 def test_cluster_nodes_join_torchrun_with_platform_layout(tmp_path, monkeypatch):
     from open_audio_llm import cluster, data_streams
 
