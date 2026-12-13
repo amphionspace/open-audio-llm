@@ -1,4 +1,5 @@
 import json
+import shlex
 import signal
 import subprocess
 import sys
@@ -1087,6 +1088,36 @@ def test_missing_tracker_interpreter_preserves_worker_exit_and_backfill(tmp_path
     assert status["process_exit_code"] == status["exit_code"] == 37
     assert missing in status["tracking"] and "open_audio_llm.run_tracking" in status["tracking"]
     assert json.loads((attempt / "tracking-stop.json").read_text()) == {"exit_code": 37}
+
+
+@pytest.mark.parametrize("section", ["tracking", "runtime"])
+def test_backfill_uses_configured_pythonpath_in_a_fresh_shell(tmp_path, section, monkeypatch):
+    from open_audio_llm.cli import TRACKING_PENDING
+
+    path, config = recipe(tmp_path)
+    module = tmp_path / "recorder source/open_audio_llm"
+    module.mkdir(parents=True)
+    (module / "__init__.py").touch()
+    (module / "run_tracking.py").write_text(
+        "import os, sys\n"
+        "from pathlib import Path\n"
+        "assert os.environ['CUDA_VISIBLE_DEVICES'] == ''\n"
+        "assert 'WANDB_MODE' not in os.environ and 'WANDB_DISABLED' not in os.environ\n"
+        "Path(sys.argv[-1], 'recorder-ran').touch()\n"
+    )
+    config["tracking"] = {"enabled": True, "python": sys.executable}
+    config[section]["pythonpath"] = [{"path": module.parent.name}]
+    path.write_text(yaml.safe_dump(config))
+    monkeypatch.setenv("WANDB_API_KEY", "test-private-value")
+    assert main(["prepare", "--config", str(path)]) == 0
+    attempt = tmp_path / "tasks/prepare/attempts/001"
+    status = json.loads((attempt / "status.json").read_text())
+    assert "test-private-value" not in status["tracking"]
+    marker = attempt / "recorder-ran"
+    marker.unlink()
+    args = shlex.split(status["tracking"].removeprefix(TRACKING_PENDING))
+    subprocess.run(args, cwd=tmp_path, env={"WANDB_MODE": "disabled", "WANDB_DISABLED": "true"}, check=True)
+    assert marker.exists()
 
 
 def test_launcher_starts_work_before_waiting_for_wandb(tmp_path, monkeypatch):
