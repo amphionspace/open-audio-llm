@@ -198,6 +198,32 @@ def test_streaming_preserves_requested_token_ids_once(threshold, tokens):
     assert choices[-1]["stop_reason"] == 7
 
 
+@pytest.mark.parametrize("include_usage", [False, True])
+def test_streaming_preserves_vllm_metadata_on_the_expected_chunks(threshold, include_usage):
+    upstream = completion(HEADER + ["字"], [0, 0, 0, -0.1])
+    upstream.update(prompt_text="<audio>", system_fingerprint="fp_asr", metrics={"queue_time_ms": 1.5})
+    request = {"messages": AUDIO, "stream": True, "return_prompt_text": True,
+               "stream_options": {"include_usage": include_usage}}
+    _, _, body = run(gate.ConfidenceGate(FakeVLLM(upstream)), request)
+    chunks = events(body)
+    assert chunks[0]["prompt_text"] == upstream["prompt_text"]
+    assert all("prompt_text" not in chunk for chunk in chunks[1:])
+    assert all("system_fingerprint" not in chunk and "metrics" not in chunk for chunk in chunks[:-1])
+    assert chunks[-1]["system_fingerprint"] == upstream["system_fingerprint"]
+    if include_usage:
+        assert chunks[-1]["choices"] == [] and chunks[-1]["metrics"] == upstream["metrics"]
+    else:
+        assert chunks[-1]["choices"][0]["finish_reason"] == "stop" and "metrics" not in chunks[-1]
+
+
+def test_streaming_keeps_requested_logprobs_for_an_empty_completion(threshold):
+    upstream = completion(["<|im_end|>"], [-0.1])
+    request = {"messages": AUDIO, "stream": True, "logprobs": True}
+    _, _, body = run(gate.ConfidenceGate(FakeVLLM(upstream)), request)
+    choices = [chunk["choices"][0] for chunk in events(body)]
+    assert [choice["logprobs"] for choice in choices if choice.get("logprobs")] == [upstream["choices"][0]["logprobs"]]
+
+
 @pytest.mark.parametrize("content", [
     "language Chinese<asr_text>那可以",
     [{"type": "text", "text": "language Chinese<asr_text>那可以"}],
