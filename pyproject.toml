@@ -12,6 +12,7 @@ dependencies = [
   "torch",
   "transformers>=4.45",
   "numpy",
+  "packaging",
   "PyYAML>=6",
 ]
 
@@ -23,8 +24,11 @@ vllm = [
   "soundfile==0.14.0",
   "tritonclient[http]==2.74.0",
 ]
-lance = ["audio-data-contract[lance]>=0.2.1,<0.3"]
-data = ["audio-data-contract>=0.2.1,<0.3", "PyYAML>=6", "lhotse", "soundfile", "torchaudio", "scipy"]
+lance = ["audio-data-contract[lance] @ git+https://github.com/amphionspace/audio-data-contract@4aaa3dfb235a3b74536a2e66f89b3b39025f1fcf"]
+data = [
+  "audio-data-contract @ git+https://github.com/amphionspace/audio-data-contract@4aaa3dfb235a3b74536a2e66f89b3b39025f1fcf",
+  "PyYAML>=6", "lhotse", "soundfile", "torchaudio", "scipy",
+]
 qwen3-asr = ["qwen-asr==0.0.6", "rapidfuzz"]
 # --packed_text. No wheel exists for torch 2.10: build with --no-build-isolation
 # (FLASH_ATTN_CUDA_ARCHS=80 for A800).
@@ -42,6 +46,9 @@ open_audio_llm = "open_audio_llm.integrations.vllm.plugin:register"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"open_audio_llm.integrations.vllm" = ["qwen3_asr_think.jinja"]
 
 [tool.ruff]
 line-length = 88

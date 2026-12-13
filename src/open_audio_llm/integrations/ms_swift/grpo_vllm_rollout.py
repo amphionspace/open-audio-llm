@@ -18,11 +18,15 @@ import hashlib
 import logging
 import os
 from collections import OrderedDict
-from contextlib import contextmanager
 from importlib.metadata import version
 
 import torch
 
+from open_audio_llm.constants import (
+    DEFAULT_SPEECH_TOKEN,
+    END_SPEECH_TOKEN,
+    START_SPEECH_TOKEN,
+)
 from open_audio_llm.integrations.vllm import require_vllm_version
 
 logger = logging.getLogger(__name__)
@@ -33,6 +37,16 @@ AUDIO_TOKENS = ("<|audio_start|>", "<|audio_end|>", AUDIO_PAD)  # never valid in
 AUDIO_PREFIXES = ("thinker.audio_tower.", "model.audio_tower.", "model.multi_modal_projector.")
 # Activation-checkpoint wrappers rename parameters; vLLM expects checkpoint names.
 WRAPPER_PREFIXES = ("_checkpoint_wrapped_module.",)
+
+
+def rollout_audio_token_ids(tokenizer, *, model_type=None) -> list[int]:
+    tokens = AUDIO_TOKENS
+    if model_type == "audio_llm":
+        tokens = (START_SPEECH_TOKEN, END_SPEECH_TOKEN, DEFAULT_SPEECH_TOKEN)
+    audio_ids = tokenizer.convert_tokens_to_ids(list(tokens))
+    if any(token is None or token == tokenizer.unk_token_id for token in audio_ids):
+        raise ValueError("audio special tokens missing from the tokenizer")
+    return audio_ids
 
 
 def collapse_audio_pads(input_ids: list[int], pad_id: int, expected: int) -> list[int]:
@@ -84,43 +98,22 @@ def policy_weights(model):
         yield name, param.detach()
 
 
-@contextmanager
-def _expandable_segments(enabled: bool):
-    from swift.rlhf_trainers.utils import set_expandable_segments
-
-    set_expandable_segments(enabled)
-    try:
-        yield
-    finally:
-        set_expandable_segments(not enabled)
-
-
 class VllmAudioRolloutEngine:
     def __init__(self, hf_engine, model_dir: str, *, gpu_memory_utilization: float, max_model_len: int,
                  max_num_seqs: int, seed: int, external_launcher: bool = True):
         require_vllm_version(version("vllm"))
-        os.environ["OPEN_AUDIO_LLM_TARGET_SOT_VLLM"] = "1"
-        # Weight sync reaches the model through the in-process executor.
-        os.environ["VLLM_ENABLE_V1_MULTIPROCESSING"] = "0"
         if os.environ.get("AMPHION_TSASR_INSERT_SEP", "").strip().lower() in {"1", "true", "yes", "on"}:
             raise ValueError("AMPHION_TSASR_INSERT_SEP would make training mel extraction split clips")
-        from open_audio_llm.integrations.vllm.plugin import register
-
-        register()
-        from vllm import LLM
-
         self.hf_engine = hf_engine
         self.tokenizer = hf_engine.template.tokenizer
-        self.pad_id = self.tokenizer.convert_tokens_to_ids(AUDIO_PAD)
-        # A sampled audio placeholder makes the scoring forward see more audio positions than features
-        # (masked_scatter assert; GRPO round 9 crashed at step 273 after "<|audio_start|>" completions).
-        # Rollout logprobs are processed_logprobs, so they renormalize over the rest: these tokens' mass is ~0.
-        audio_ids = self.tokenizer.convert_tokens_to_ids(list(AUDIO_TOKENS))
-        if self.tokenizer.unk_token_id is not None and self.tokenizer.unk_token_id in audio_ids:
-            raise ValueError("audio special tokens missing from the tokenizer")
-        self.blocked = {token: -100.0 for token in audio_ids}  # vLLM clamps logit_bias to [-100, 100]
+        audio_ids = rollout_audio_token_ids(self.tokenizer)
+        self.pad_id = audio_ids[AUDIO_TOKENS.index(AUDIO_PAD)]
+        from open_audio_llm.integrations.vllm.plugin import target_sot_startup
+
         kwargs = {"distributed_executor_backend": "external_launcher"} if external_launcher else {}
-        with _expandable_segments(False):
+        with target_sot_startup(in_process=True):
+            from vllm import LLM
+
             self.llm = LLM(
                 model=model_dir,
                 hf_overrides={"architectures": ["Qwen3ASRTargetSOTForVLLM"]},
@@ -148,33 +141,43 @@ class VllmAudioRolloutEngine:
 
     @torch.no_grad()
     def sync_weights(self, model) -> int:
-        first_sync = self.synced_step is None
-
         def load(vllm_model):
             loaded = vllm_model.load_weights(policy_weights(model))
-            if first_sync:
-                expected = {name for name, _ in vllm_model.named_parameters() if not name.startswith("audio_tower.")}
-                missing = expected - set(loaded)
-                if missing:
-                    raise ValueError(f"policy weights did not cover vLLM parameters: {sorted(missing)[:10]}")
+            expected = {name for name, _ in vllm_model.named_parameters() if not name.startswith("audio_tower.")}
+            missing = expected.difference(loaded)
+            if missing:
+                raise ValueError(f"policy weights did not cover vLLM parameters: {sorted(missing)[:10]}")
             return len(loaded)
 
         (count,) = self.llm.apply_model(load)
-        if first_sync:
+        if not self.llm.reset_prefix_cache():
+            raise RuntimeError("vLLM prefix cache reset failed after loading policy weights")
+        if self.synced_step is None:
             logger.warning("vLLM rollout: first weight sync loaded %d tensors", count)
-        self.llm.reset_prefix_cache()
         return count
 
     @torch.no_grad()
     def _audio_embeddings(self, encoded: list[dict]) -> list[torch.Tensor]:
         from swift.utils import to_device
 
+        from open_audio_llm.integrations.hf.qwen3_audio import qwen3_audio_window
+        from open_audio_llm.tsasr.sep_token import audio_token_count
+
         model = self.hf_engine.model
         template = self.hf_engine.template
-        batch = to_device(template.data_collator([dict(item) for item in encoded]), model.device)
+        batch = template.data_collator([dict(item) for item in encoded])
+        counts = [list(item["input_ids"]).count(self.pad_id) for item in encoded]
+        if "enrollment_lengths" not in batch:
+            mask = batch["input_features_mask"] if "input_features_mask" in batch else batch["feature_attention_mask"]
+            enrolls = batch["enroll_n_frames"].tolist() if "enroll_n_frames" in batch else [0] * len(counts)
+            window = qwen3_audio_window(model.config)
+            expected = [audio_token_count(length, bool(enroll), enroll, window)
+                        for length, enroll in zip(mask.sum(-1).tolist(), enrolls, strict=True)]
+            if counts != expected:
+                raise ValueError(f"Per-prompt audio pads {counts} do not match encoder lengths {expected}")
+        batch = to_device(batch, model.device)
         thinker = model.thinker if hasattr(model, "thinker") else model
         features = batch["input_features"].to(model.dtype)
-        counts = [list(item["input_ids"]).count(self.pad_id) for item in encoded]
         if "enrollment_lengths" in batch:
             from open_audio_llm.audio.target_sot import encode_enrollment_batch
 
@@ -201,11 +204,15 @@ class VllmAudioRolloutEngine:
             ChatCompletionResponse,
             ChatCompletionResponseChoice,
             ChatMessage,
+            RequestConfig,
             UsageInfo,
         )
         from vllm import SamplingParams
+        from vllm.sampling_params import StructuredOutputsParams
 
-        if adapter_request is not None or (request_config is not None and request_config.stream):
+        if request_config is None:
+            request_config = RequestConfig()
+        if adapter_request is not None or request_config.stream:
             raise NotImplementedError("vLLM audio rollout supports full-model, non-streaming generation")
         if not infer_requests:
             return []
@@ -226,21 +233,30 @@ class VllmAudioRolloutEngine:
             item = {"audio_embeds": embedding.unsqueeze(0).cpu()}
             prompts.append({"prompt_token_ids": ids, "multi_modal_data": {"audio": item}})
             # Without a limit the transformers engine fills the context; vLLM's default is 16 tokens.
-            max_tokens = request_config.max_tokens or max_model_len - len(encoded[first]["input_ids"])
+            max_tokens = request_config.max_tokens
+            if max_tokens is None:
+                max_tokens = max_model_len - len(encoded[first]["input_ids"])
+            regex = request_config.structured_outputs_regex
             params.append(SamplingParams(
                 n=len(indices),
+                seed=request_config.seed,
+                presence_penalty=request_config.presence_penalty,
+                frequency_penalty=request_config.frequency_penalty,
+                structured_outputs=StructuredOutputsParams(regex=regex) if regex else None,
                 temperature=request_config.temperature if request_config.temperature is not None else 1.0,
                 top_p=request_config.top_p if request_config.top_p is not None else 1.0,
                 top_k=request_config.top_k if request_config.top_k not in (None, 0) else -1,
                 min_p=request_config.min_p or 0.0,
-                repetition_penalty=request_config.repetition_penalty or 1.0,
+                repetition_penalty=request_config.repetition_penalty if request_config.repetition_penalty is not None else 1.0,
                 stop=request_config.stop or None,
                 max_tokens=max_tokens,
                 logprobs=0,
                 skip_special_tokens=False,
-                logit_bias=self.blocked,
+                bad_words=list(AUDIO_TOKENS),
             ))
         outputs = self.llm.generate(prompts, params, use_tqdm=False)
+        if len(outputs) != len(prompts):
+            raise RuntimeError(f"vLLM rollout returned {len(outputs)} outputs for {len(prompts)} prompts")
         pad_token = self.tokenizer.pad_token_id
         results = [None] * len(encoded)
         for output, indices in zip(outputs, groups.values()):
@@ -248,6 +264,10 @@ class VllmAudioRolloutEngine:
             if len(output.prompt_token_ids) != expected:
                 raise ValueError(f"vLLM prompt has {len(output.prompt_token_ids)} tokens, template {expected}")
             for index, completion in zip(indices, output.outputs, strict=True):
+                if completion.finish_reason in {"abort", "error"}:
+                    raise RuntimeError(f"vLLM rollout request {index} ended with {completion.finish_reason}")
+                if completion.logprobs is None or len(completion.logprobs) != len(completion.token_ids):
+                    raise RuntimeError(f"vLLM rollout request {index} has inconsistent token logprobs")
                 # ms-swift's transformers engine drops pad ids (<|endoftext|> doubles as pad and eos).
                 kept = [(t, lp) for t, lp in zip(completion.token_ids, completion.logprobs) if t != pad_token]
                 token_ids = [t for t, _ in kept]
@@ -270,6 +290,7 @@ class VllmAudioRolloutEngine:
                                     total_tokens=expected + len(token_ids)),
                     prompt_token_ids=list(encoded[index]["input_ids"]),
                 )
+        self.hf_engine._update_metrics(results, metrics)
         return results
 
 

@@ -25,6 +25,7 @@ from audio_data_contract import (
     source_key_specs,
 )
 
+from ..run_config import resolve_data_paths
 from .augment import (
     AugmentConfig, augment_waveform, direct_to_reverberant_db, for_slot, limit_peak, speed_ratio,
 )
@@ -92,41 +93,10 @@ def read_data_config(path):
     config = yaml.safe_load(path.read_text(encoding="utf-8"))
     if not isinstance(config, dict):
         raise TypeError("data config must be a YAML mapping")
-    for field in ("catalog", "roots", "metadata_cache"):
-        value = config.get(field)
-        if not value:
-            if field == "metadata_cache":
-                continue
+    for field in ("catalog", "roots"):
+        if not config.get(field):
             raise ValueError(f"Set {field!r} in {path}")
-        selected = Path(value).expanduser()
-        config[field] = str(
-            selected if selected.is_absolute() else path.parent / selected
-        )
-    holdouts = config.get("holdouts")
-    if holdouts is not None:
-        if not isinstance(holdouts, dict) or not holdouts or set(holdouts) - {"catalog", "roots"}:
-            raise ValueError("holdouts takes a catalog and/or roots path")
-        for key, value in holdouts.items():
-            selected = Path(value).expanduser()
-            holdouts[key] = str(selected if selected.is_absolute() else path.parent / selected)
-    think = config.get("think")
-    if think is not None:
-        if not isinstance(think, dict) or not isinstance(think.get("files"), list):
-            raise ValueError("think takes files (a list of think.jsonl.gz paths) and probabilities")
-        for index, value in enumerate(think["files"]):
-            selected = Path(value).expanduser()
-            think["files"][index] = str(selected if selected.is_absolute() else path.parent / selected)
-    for source in config.get("train", []) + config.get("validation", []) + config.get('evaluation', []):
-        for key in ("sot_alignment_index", "exclude_records", "include_records"):
-            if source.get(key):
-                selected = Path(source[key]).expanduser()
-                source[key] = str(selected if selected.is_absolute() else path.parent / selected)
-    for source in (config.get("noise_sources", []) + config.get("rir_sources", [])
-                   + config.get("interference_sources", [])):
-        for key in ("exclude_media", "lookalike_table"):
-            if source.get(key):
-                selected = Path(source[key]).expanduser()
-                source[key] = str(selected if selected.is_absolute() else path.parent / selected)
+    resolve_data_paths(config, path.parent)
     if not config.get("train"):
         raise ValueError("data config requires at least one train source")
     return config
@@ -909,7 +879,7 @@ class CatalogSwiftDataset(OnlineAudioDataset):
         return self.think.choose(self._source_keys[source], record, seed)
 
     def _resolve_audio(self, resolved, rng):
-        import soundfile as sf
+        from .qwen3_asr import _wav_bytes
 
         result = {}
         plan = resolved.record.metadata.get("meeting_plan") if self.training else None
@@ -922,9 +892,7 @@ class CatalogSwiftDataset(OnlineAudioDataset):
                 if self.collect_metrics:
                     self._sample_metrics["wave_augment_s"] += time.perf_counter() - started
                     self._sample_metrics["audio_seconds"] += len(audio) / self.sampling_rate
-                buffer = BytesIO()
-                sf.write(buffer, audio, self.sampling_rate, format="WAV", subtype="FLOAT")
-                result[slot.name] = buffer.getvalue()
+                result[slot.name] = _wav_bytes(audio, self.sampling_rate)
                 continue
             release = self._lance_release(ref.dataset_id, ref.version, ref.split)
             if release is None:
@@ -991,9 +959,7 @@ class CatalogSwiftDataset(OnlineAudioDataset):
                 audio = limit_peak(audio)
                 if online and slot.name != "enrollment" and self._clean is not None:
                     self._clean = self._level_like_mixture(resolved.record, self._clean, unleveled, audio)
-                buffer = BytesIO()
-                sf.write(buffer, audio, self.sampling_rate, format="WAV", subtype="FLOAT")
-                result[slot.name] = buffer.getvalue()
+                result[slot.name] = _wav_bytes(audio, self.sampling_rate)
             else:
                 result[slot.name] = np.ascontiguousarray(audio, dtype=np.float32)
         return result

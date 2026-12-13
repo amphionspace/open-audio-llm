@@ -9,7 +9,7 @@ from typing import Any
 import torch
 import torch.nn.functional as F
 
-from open_audio_llm.data.augment import augment_features
+from open_audio_llm.merge.special_tokens import token_id_is_set
 
 try:  # pragma: no cover - optional ms-swift dependency
     from swift.template import Template
@@ -46,10 +46,25 @@ def normalize_audio_sample(row: dict[str, Any]) -> AudioLLMSample:
     )
 
 
+def whisper_window_samples(extractor, audios, *, truncate):
+    """Use aligned Mel widths to avoid small-matrix rounding changes on CPU."""
+    samples = max(map(len, audios))
+    hop = extractor.hop_length
+    for frames in (384, 768, 1536):
+        if samples + extractor.n_fft <= frames * hop <= extractor.n_samples:
+            return frames * hop
+    if truncate:
+        return extractor.n_samples
+    return max(extractor.n_samples, ((samples + hop - 1) // hop) * hop)
+
+
 class AudioLLMTemplate(Template):
     """ms-swift template that extracts audio features for AudioLLM models."""
 
-    placeholder_tokens = ["<speech>"]
+    def _init_placeholder_tokens(self):
+        speech_id = getattr(self.config, "default_speech_token_id", None)
+        self.placeholder_tokens = [speech_id if token_id_is_set(speech_id) else "<speech>"]
+        super()._init_placeholder_tokens()
 
     def generate(self, model, *args, **kwargs):
         output = super().generate(model, *args, **kwargs)
@@ -75,7 +90,8 @@ class AudioLLMTemplate(Template):
         if feature_extractor is None:
             from transformers import WhisperFeatureExtractor
 
-            feature_size = get_env_args("feature_size", int, 128)
+            tower = getattr(self.config, "audio_tower_config", None)
+            feature_size = get_env_args("feature_size", int, getattr(tower, "input_dim", 128))
             feature_extractor = WhisperFeatureExtractor(
                 feature_size=feature_size,
                 sampling_rate=16000,
@@ -91,9 +107,14 @@ class AudioLLMTemplate(Template):
     def feature_extractor(self):
         return getattr(self, "_feature_extractor", None) or self.processor.feature_extractor
 
-    def replace_tag(self, media_type, index: int, inputs) -> list[str]:
+    def replace_tag(self, media_type, index: int, inputs) -> list[str | list[int]]:
         if media_type != "audio":
             raise ValueError(f"AudioLLMTemplate only supports audio, got {media_type}")
+        ids = [getattr(self.config, name, None) for name in (
+            "start_speech_token_id", "default_speech_token_id", "end_speech_token_id",
+        )]
+        if all(token_id_is_set(token) for token in ids):
+            return [ids]
         return ["<start_speech><speech><end_speech>"]
 
     def _encode(self, inputs) -> dict[str, Any]:
@@ -107,24 +128,29 @@ class AudioLLMTemplate(Template):
             inputs.audios,
             load_func=partial(load_audio, sampling_rate=self.sampling_rate),
         )
+        audios = [clip[:self.feature_extractor.n_samples] for clip in audios]
         audio_inputs = self.feature_extractor(
             audios,
             sampling_rate=self.sampling_rate,
+            max_length=whisper_window_samples(self.feature_extractor, audios, truncate=True),
+            pad_to_multiple_of=self.feature_extractor.hop_length,
             return_attention_mask=True,
             return_tensors="pt",
         )
         attention_mask = audio_inputs.pop("attention_mask")
-        encoded["feature_lens"] = attention_mask.sum(dim=-1).long()
+        feature_lens = attention_mask.sum(dim=-1).long()
+        if (feature_lens <= 0).any():
+            raise ValueError(f"AudioLLMTemplate: zero-length audio (feature_lens={feature_lens.tolist()})")
+        encoded["feature_lens"] = feature_lens
         # WhisperFeatureExtractor returns (B, n_mels, T); the model consumes B,T,F.
-        max_frames = int(encoded["feature_lens"].max().item())
-        features = augment_features(
-            audio_inputs["input_features"][..., :max_frames],
-            encoded["feature_lens"],
-            (getattr(inputs, "extra_kwargs", None) or {}).get("audio_augmentation"),
-        )
-        encoded["input_features"] = (
-            features.transpose(1, 2).contiguous()
-        )
+        max_frames = int(feature_lens.max().item())
+        features = audio_inputs["input_features"][..., :max_frames]
+        policy = (getattr(inputs, "extra_kwargs", None) or {}).get("audio_augmentation")
+        if policy:
+            from open_audio_llm.data.augment import augment_features
+
+            features = augment_features(features, feature_lens, policy)
+        encoded["input_features"] = features.transpose(1, 2).contiguous()
         return encoded
 
     def _data_collator(
@@ -146,6 +172,8 @@ class AudioLLMTemplate(Template):
             return result
 
         slot_counts = {features.shape[0] for features in feature_batches}
+        if len(feature_batches) != len(batch):
+            slot_counts.add(0)
         if len(slot_counts) != 1:
             raise ValueError(
                 "Mixed audio-slot counts in one batch are not supported; "

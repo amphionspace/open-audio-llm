@@ -18,6 +18,8 @@ class MeanPoolConnector(Connector):
 
     def forward(self, hidden: torch.Tensor, lengths: torch.Tensor):
         pooled = []
-        for i, length in enumerate(lengths.tolist()):
-            pooled.append(hidden[i, : max(int(length), 1)].mean(dim=0, keepdim=True))
-        return torch.stack(pooled, dim=0).squeeze(1).unsqueeze(1), lengths.new_ones(lengths.shape)
+        for index, length in enumerate(lengths.tolist()):
+            if length < 1:
+                raise ValueError(f"Cannot pool empty audio at batch index {index}")
+            pooled.append(hidden[index, :length].mean(dim=0, keepdim=True))
+        return self.proj(torch.stack(pooled)), lengths.new_ones(lengths.shape)

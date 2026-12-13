@@ -149,14 +149,16 @@ def test_aux_capture_reads_the_residual_stream_vllm_returns():
         capture_aux(layers, (5,), store)
 
 
-def test_eagle3_export_has_the_vllm_eagle3_layout(tmp_path):
-    head = _head(2, (1, 2, 4))
+@pytest.mark.parametrize("aux_layers", [(1, 4), (1, 2, 4)])
+def test_eagle3_export_has_the_vllm_eagle3_layout(tmp_path, aux_layers):
+    head = _head(2, aux_layers)
     export_eagle(head, tmp_path, vocab_size=13)
     config = json.loads((tmp_path / "config.json").read_text())
     assert config["architectures"] == ["LlamaForCausalLMEagle3"]
-    assert config["eagle_aux_hidden_state_layer_ids"] == [1, 2, 4] and config["target_hidden_size"] == 16
+    assert config["eagle_aux_hidden_state_layer_ids"] == list(aux_layers) and config["target_hidden_size"] == 16
+    assert config["num_aux_hidden_states"] == len(aux_layers)
     weights = load_file(str(tmp_path / "model.safetensors"))
-    assert weights["fc.weight"].shape == (16, 48)
+    assert weights["fc.weight"].shape == (16, config["target_hidden_size"] * config["num_aux_hidden_states"])
     assert weights["layers.0.self_attn.q_proj.weight"].shape == (32, 32)  # reads cat(embed, hidden)
     assert {"layers.0.input_layernorm.weight", "layers.0.hidden_norm.weight", "norm.weight"} <= set(weights)
     with pytest.raises(ValueError, match="increasing"):

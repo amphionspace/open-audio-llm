@@ -32,14 +32,16 @@ from open_audio_llm.configuration_audio_llm import (
     ConnectorConfig,
 )
 from .auto_map import patch_config_auto_map
+from .constants import CHAT_CONTENT_MACRO
+from .vocabulary import align_vocabulary
 
 logger = logging.getLogger(__name__)
 
-CHAT_TEMPLATE_JINJA = """\
+CHAT_TEMPLATE_JINJA = CHAT_CONTENT_MACRO + """\
 {%- for message in messages %}
-    {%- set content = message.content if message.content is string else '' %}
+    {%- set content = render_content(message.content, message.role == 'user') %}
     {%- if message.role == "user" %}
-        {{- '<|im_start|>user\n' + content.replace('<audio>', '<start_speech><speech><end_speech>') + '<|im_end|>\n' }}
+        {{- '<|im_start|>user\n' + content + '<|im_end|>\n' }}
     {%- elif message.role == "assistant" %}
         {{- '<|im_start|>assistant\n' + content + '<|im_end|>\n' }}
     {%- elif message.role == "system" %}
@@ -244,6 +246,8 @@ def build_config(args: argparse.Namespace) -> AudioLLMConfig:
         audio_output_dim = int(
             encoder_config.get("output_dim", encoder_config.get("d_model", audio_output_dim))
         )
+        if args.audio_tower_type in {"qwen3asr", "qwen3omni", "qwen3omni_captioner"}:
+            audio_output_dim = int(encoder_config.get("d_model", audio_output_dim))
     if projector_config:
         audio_output_dim = int(projector_config.get("encoder_dim", audio_output_dim))
         args.llm_dim = int(projector_config.get("llm_dim", args.llm_dim))
@@ -303,10 +307,13 @@ def convert_checkpoint(args: argparse.Namespace) -> Path:
         args.end_speech_token_id = tokenizer.convert_tokens_to_ids(END_SPEECH_TOKEN)
 
     config = build_config(args)
+    combined = _build_combined_state(args)
+    with torch.device("meta"):
+        text_model = AutoModelForCausalLM.from_config(config.text_config)
+    config.text_config.vocab_size = align_vocabulary(text_model, combined, len(tokenizer))
     config.save_pretrained(out_dir)
     patch_config_auto_map(out_dir)
 
-    combined = _build_combined_state(args)
     if combined:
         save_file(combined, out_dir / "model.safetensors")
 
@@ -332,7 +339,7 @@ def convert_checkpoint(args: argparse.Namespace) -> Path:
         from transformers import WhisperFeatureExtractor
 
         WhisperFeatureExtractor(
-            feature_size=args.feature_size,
+            feature_size=config.audio_tower_config.input_dim if args.feature_size is None else args.feature_size,
             sampling_rate=args.sampling_rate,
         ).save_pretrained(out_dir)
 
@@ -371,7 +378,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--llm-dim", type=int, default=2048)
     parser.add_argument("--downsample-rate", "--ds-rate", dest="downsample_rate", type=int, default=1)
     parser.add_argument("--feature-extractor-type", default="whisper")
-    parser.add_argument("--feature-size", type=int, default=128)
+    parser.add_argument("--feature-size", type=int, help="Whisper Mel bins (defaults to the audio tower input width)")
     parser.add_argument("--sampling-rate", type=int, default=16000)
     parser.add_argument("--merge-lora", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--lora-alpha", type=float, default=16.0)

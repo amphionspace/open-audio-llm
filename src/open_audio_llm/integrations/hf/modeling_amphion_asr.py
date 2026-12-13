@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from functools import partial
 from typing import List, Optional, Tuple, Union
 
 import torch
@@ -31,13 +32,24 @@ from transformers import (
     AutoModelForCausalLM,
     PreTrainedModel,
 )
+from transformers.cache_utils import Cache
 from transformers.modeling_outputs import ModelOutput
 from transformers.trainer_pt_utils import LabelSmoother
 
 try:
     from .configuration_amphion_asr import AmphionASRConfig
+    from .qwen3_audio import (
+        encode_legacy_qwen3_clip,
+        encode_native_qwen3,
+        qwen3_output_lengths,
+    )
 except ImportError:
     from configuration_amphion_asr import AmphionASRConfig
+    from qwen3_audio import (
+        encode_legacy_qwen3_clip,
+        encode_native_qwen3,
+        qwen3_output_lengths,
+    )
 
 logger = logging.getLogger(__name__)
 
@@ -95,16 +107,28 @@ class AudioEncoderWrapper(nn.Module):
 
 
 class Qwen3AudioEncoderWrapper(AudioEncoderWrapper):
-    """Wrapper for encoder_type ``qwen3asr`` (Qwen3-AuT via ``qwen_asr``)."""
+    """Unprojected Qwen3-ASR encoder for native Transformers and qwen_asr."""
 
     def __init__(self, config_dict: dict):
         super().__init__()
-        from qwen_asr.core.transformers_backend.modeling_qwen3_asr import (
-            Qwen3ASRAudioEncoder,
-        )
-        cfg = Qwen3ASRAudioEncoder.config_class(**config_dict)
-        self.encoder = Qwen3ASRAudioEncoder(cfg)
-        self._strip_proj()
+        try:
+            from transformers.models.qwen3_asr.modeling_qwen3_asr import (
+                Qwen3ASREncoder as Encoder,
+            )
+            self._native = True
+        except ModuleNotFoundError as exc:
+            if exc.name != "transformers.models.qwen3_asr":
+                raise
+            from qwen_asr.core.transformers_backend.modeling_qwen3_asr import (
+                Qwen3ASRAudioEncoder as Encoder,
+            )
+            self._native = False
+        config_dict.setdefault("n_window", 50)
+        self.encoder = Encoder(Encoder.config_class(**config_dict))
+        if self.encoder.n_window != 50:
+            self.get_output_lengths = partial(qwen3_output_lengths, n_window=self.encoder.n_window)
+        if not self._native:
+            self._strip_proj()
 
     def _strip_proj(self):
         for attr in ("proj1", "act", "proj2"):
@@ -114,6 +138,9 @@ class Qwen3AudioEncoderWrapper(AudioEncoderWrapper):
     def forward(
         self, features_btf: torch.Tensor, feature_lens: torch.Tensor,
     ) -> Tuple[torch.Tensor, torch.Tensor]:
+        if self._native:
+            return encode_native_qwen3(self.encoder, features_btf, feature_lens)
+
         seqs: List[torch.Tensor] = []
         lens: List[int] = []
         with torch.set_grad_enabled(self.encoder.training):
@@ -122,19 +149,14 @@ class Qwen3AudioEncoderWrapper(AudioEncoderWrapper):
                 feat_tf = features_btf[b, :t, :]
                 t_len = feature_lens[b : b + 1].clamp(max=t)
                 feat_ft = feat_tf.transpose(0, 1).contiguous()
-                out = self.encoder(feat_ft, feature_lens=t_len)
-                s = out.last_hidden_state
-                seqs.append(s)
-                lens.append(s.shape[0])
+                hidden = encode_legacy_qwen3_clip(self.encoder, feat_ft, t_len)
+                seqs.append(hidden)
+                lens.append(hidden.shape[0])
         encoder_lens = torch.tensor(lens, device=seqs[0].device, dtype=torch.long)
         encoder_outs = pad_sequence(seqs, batch_first=True, padding_value=0.0)
         return encoder_outs, encoder_lens
 
-    @staticmethod
-    def get_output_lengths(input_lengths):
-        leave = input_lengths % 100
-        feat = (leave - 1) // 2 + 1
-        return ((feat - 1) // 2 + 1 - 1) // 2 + 1 + (input_lengths // 100) * 13
+    get_output_lengths = staticmethod(qwen3_output_lengths)
 
 
 class OmniMoeAudioEncoderWrapper(AudioEncoderWrapper):
@@ -148,8 +170,11 @@ class OmniMoeAudioEncoderWrapper(AudioEncoderWrapper):
         from transformers.models.qwen3_omni_moe.modeling_qwen3_omni_moe import (
             Qwen3OmniMoeAudioEncoder,
         )
+        config_dict.setdefault("n_window", 50)
         cfg = Qwen3OmniMoeAudioEncoderConfig(**config_dict)
         self.encoder = Qwen3OmniMoeAudioEncoder(cfg)
+        if self.encoder.n_window != 50:
+            self.get_output_lengths = partial(qwen3_output_lengths, n_window=self.encoder.n_window)
         self._strip_proj()
 
     def _strip_proj(self):
@@ -168,19 +193,14 @@ class OmniMoeAudioEncoderWrapper(AudioEncoderWrapper):
                 feat_tf = features_btf[b, :t, :]
                 t_len = feature_lens[b : b + 1].clamp(max=t)
                 feat_ft = feat_tf.transpose(0, 1).contiguous()
-                out = self.encoder(input_features=feat_ft, feature_lens=t_len)
-                s = out.last_hidden_state
-                seqs.append(s)
-                lens.append(s.shape[0])
+                hidden = encode_legacy_qwen3_clip(self.encoder, feat_ft, t_len)
+                seqs.append(hidden)
+                lens.append(hidden.shape[0])
         encoder_lens = torch.tensor(lens, device=seqs[0].device, dtype=torch.long)
         encoder_outs = pad_sequence(seqs, batch_first=True, padding_value=0.0)
         return encoder_outs, encoder_lens
 
-    @staticmethod
-    def get_output_lengths(input_lengths):
-        leave = input_lengths % 100
-        feat = (leave - 1) // 2 + 1
-        return ((feat - 1) // 2 + 1 - 1) // 2 + 1 + (input_lengths // 100) * 13
+    get_output_lengths = staticmethod(qwen3_output_lengths)
 
 
 class ZipformerAudioEncoderWrapper(AudioEncoderWrapper):
@@ -199,19 +219,19 @@ class ZipformerAudioEncoderWrapper(AudioEncoderWrapper):
     def forward(
         self, features_btf: torch.Tensor, feature_lens: torch.Tensor,
     ) -> Tuple[torch.Tensor, torch.Tensor]:
-        too_short = feature_lens < self._MIN_FRAMES
-        if too_short.any():
-            feature_lens = feature_lens.clone()
-            feature_lens[too_short] = self._MIN_FRAMES
-        encoder_outs, encoder_lens = self.encoder(features_btf, feature_lens)
-        if too_short.any():
-            encoder_lens = encoder_lens.clone()
-            encoder_lens[too_short] = 0
-        return encoder_outs, encoder_lens
+        max_frames = int(feature_lens.max())
+        if max_frames < self._MIN_FRAMES:
+            width = max(self.encoder.encoder.encoder_dim)
+            return features_btf.new_empty((len(feature_lens), 0, width)), torch.zeros_like(feature_lens)
+        encoder_outs, encoder_lens = self.encoder(
+            features_btf[:, :max_frames], feature_lens.clamp_min(self._MIN_FRAMES)
+        )
+        return encoder_outs, encoder_lens.masked_fill(feature_lens < self._MIN_FRAMES, 0)
 
     @staticmethod
     def get_output_lengths(input_lengths):
-        return ((input_lengths - 7) // 2) // 2
+        lengths = ((input_lengths - 7) // 2 + 1) // 2
+        return lengths.clamp_min(0) if torch.is_tensor(lengths) else max(0, lengths)
 
 
 # ---------------------------------------------------------------------------
@@ -224,6 +244,20 @@ _ENCODER_REGISTRY = {
     "qwen3omni": OmniMoeAudioEncoderWrapper,
     "zipformer": ZipformerAudioEncoderWrapper,
 }
+
+
+def normalize_audio_features(feature: torch.Tensor, config: AmphionASRConfig) -> torch.Tensor:
+    """Return (batch, time, features) using the checkpoint's Mel width."""
+    if feature.ndim != 3:
+        raise ValueError(f"Expected 3-D feature (B,T,F) or (B,F,T), got {tuple(feature.shape)}")
+    encoder = config.audio_encoder_config
+    key, default = ("feature_dim", 80) if config.encoder_type == "zipformer" else ("num_mel_bins", 128)
+    width = encoder.get(key, default) if isinstance(encoder, dict) else getattr(encoder, key)
+    if feature.shape[-1] == width:
+        return feature.contiguous()
+    if feature.shape[1] == width:
+        return feature.transpose(1, 2).contiguous()
+    raise ValueError(f"Expected {width} audio features per frame, got {tuple(feature.shape)}")
 
 
 def build_audio_encoder(config: AmphionASRConfig) -> AudioEncoderWrapper:
@@ -389,29 +423,13 @@ class AmphionASRForConditionalGeneration(AmphionASRPreTrainedModel):
     # Encoder helpers
     # ------------------------------------------------------------------
 
-    @staticmethod
-    def _normalize_to_btf(
-        feature: torch.Tensor,
-        feature_lens: torch.Tensor,
-    ) -> torch.Tensor:
-        """Ensure *feature* has shape ``(B, T, F)``."""
-        if feature.ndim != 3:
-            raise ValueError(
-                f"Expected 3-D feature (B,T,F) or (B,F,T), got {tuple(feature.shape)}"
-            )
-        if feature.shape[-1] in (80, 128):
-            return feature.contiguous()
-        if feature.shape[1] in (80, 128):
-            return feature.transpose(1, 2).contiguous()
-        return feature.contiguous()
-
     def _encode(
         self,
         feature: torch.Tensor,
         feature_lens: torch.Tensor,
     ) -> Tuple[torch.Tensor, torch.Tensor]:
         feature_lens = feature_lens.to(dtype=torch.long)
-        feats_btf = self._normalize_to_btf(feature, feature_lens)
+        feats_btf = normalize_audio_features(feature, self.config)
         max_len = feature_lens.max().item()
         feats_btf = feats_btf[:, :max_len, :].contiguous()
         encoder_dtype = next(self.audio_encoder.parameters()).dtype
@@ -428,7 +446,7 @@ class AmphionASRForConditionalGeneration(AmphionASRPreTrainedModel):
         speech_feature_lens: torch.Tensor,
         inputs_embeds: torch.Tensor,
         input_ids: torch.Tensor,
-        attention_mask: torch.Tensor,
+        attention_mask: Optional[torch.Tensor] = None,
         labels: Optional[torch.Tensor] = None,
     ) -> Tuple[torch.Tensor, torch.Tensor, Optional[torch.Tensor]]:
         """Replace ``<speech>`` placeholder(s) with encoder embeddings
@@ -441,7 +459,12 @@ class AmphionASRForConditionalGeneration(AmphionASRPreTrainedModel):
         where all audio segments are concatenated along the batch dim.
         """
         cfg = self.config
+        if cfg.default_speech_token_id is None or cfg.default_speech_token_id < 0:
+            raise ValueError("Audio input requires a valid default_speech_token_id")
         batch_size = input_ids.shape[0]
+        if attention_mask is None:
+            attention_mask = torch.ones_like(input_ids, dtype=torch.bool)
+        audio_count = speech_features.shape[0]
         audio_cursor = 0
 
         final_inputs_embeds = []
@@ -461,6 +484,8 @@ class AmphionASRForConditionalGeneration(AmphionASRPreTrainedModel):
                 (cfg.end_speech_token_id, 3),
             ]
             for token_id, weight_idx in _prompt_map:
+                if token_id is None or token_id < 0:
+                    continue
                 positions = (active_ids == token_id).nonzero(as_tuple=True)[0]
                 for p in positions:
                     active_embeds[p] = self.prompt_embedding.weight[weight_idx].to(
@@ -472,7 +497,10 @@ class AmphionASRForConditionalGeneration(AmphionASRPreTrainedModel):
                 (active_ids == cfg.default_speech_token_id).nonzero(as_tuple=True)[0]
             )[0]
             n_speech = speech_positions.size(0)
-            assert n_speech >= 1, f"Expected >=1 <speech> tokens, got {n_speech}"
+            if n_speech == 0:
+                raise ValueError(f"Prompt at batch index {i} must contain a <speech> token")
+            if audio_cursor + n_speech > audio_count:
+                raise ValueError(f"More active <speech> tokens than audio segments at batch index {i}")
 
             # Splice: replace each <speech> with its audio features
             embed_parts: List[torch.Tensor] = []
@@ -483,6 +511,15 @@ class AmphionASRForConditionalGeneration(AmphionASRPreTrainedModel):
             for k in range(n_speech):
                 pos = speech_positions[k].item()
                 feat_len = int(speech_feature_lens[audio_cursor].item())
+                if feat_len < 1:
+                    raise ValueError(
+                        f"Audio at index {audio_cursor} is too short for the configured encoder and projector"
+                    )
+                if feat_len > speech_features.shape[1]:
+                    raise ValueError(
+                        f"Audio at index {audio_cursor} declares {feat_len} projected frames "
+                        f"but only {speech_features.shape[1]} are available"
+                    )
 
                 embed_parts.append(active_embeds[current_start:pos])
                 embed_parts.append(speech_features[audio_cursor, :feat_len])
@@ -513,6 +550,9 @@ class AmphionASRForConditionalGeneration(AmphionASRPreTrainedModel):
                 label_parts.append(active_labels[current_start:])
                 merged_labels = torch.cat(label_parts, dim=0)
                 final_outputs_labels.append(merged_labels.flip(dims=[0]))
+
+        if audio_cursor != audio_count:
+            raise ValueError(f"Found {audio_cursor} active <speech> tokens for {audio_count} audio segments")
 
         final_inputs_embeds = pad_sequence(
             final_inputs_embeds, batch_first=True, padding_value=0.0
@@ -551,10 +591,12 @@ class AmphionASRForConditionalGeneration(AmphionASRPreTrainedModel):
     ) -> Union[Tuple, AmphionASRCausalLMOutput]:
         return_dict = return_dict if return_dict is not None else self.config.use_return_dict
 
-        # When past_key_values are provided we are in autoregressive
-        # decoding mode — the audio has already been encoded and merged
-        # into the KV cache, so skip encoder + merge entirely.
-        if past_key_values is not None or inputs_embeds is not None:
+        audio_prefill = (
+            input_features is not None
+            and isinstance(past_key_values, Cache)
+            and past_key_values.get_seq_length() == 0
+        )
+        if inputs_embeds is not None or (past_key_values is not None and not audio_prefill):
             outputs = self.language_model(
                 input_ids=input_ids,
                 attention_mask=attention_mask,
@@ -600,12 +642,15 @@ class AmphionASRForConditionalGeneration(AmphionASRPreTrainedModel):
         outputs = self.language_model(
             inputs_embeds=merged_embeds,
             attention_mask=merged_mask,
+            past_key_values=past_key_values,
             labels=merged_labels,
             use_cache=use_cache,
             output_attentions=output_attentions,
             output_hidden_states=output_hidden_states,
             return_dict=return_dict,
         )
+        if not return_dict:
+            return outputs
 
         # Compute token-level accuracy (non-differentiable metric)
         acc = None
@@ -617,16 +662,14 @@ class AmphionASRForConditionalGeneration(AmphionASRPreTrainedModel):
                     correct = (preds[:, :-1][mask] == merged_labels[:, 1:][mask]).float()
                     acc = correct.mean()
 
-        if return_dict:
-            return AmphionASRCausalLMOutput(
-                loss=outputs.loss,
-                logits=outputs.logits,
-                past_key_values=getattr(outputs, "past_key_values", None),
-                hidden_states=getattr(outputs, "hidden_states", None),
-                attentions=getattr(outputs, "attentions", None),
-                accuracy=acc,
-            )
-        return outputs
+        return AmphionASRCausalLMOutput(
+            loss=outputs.loss,
+            logits=outputs.logits,
+            past_key_values=getattr(outputs, "past_key_values", None),
+            hidden_states=getattr(outputs, "hidden_states", None),
+            attentions=getattr(outputs, "attentions", None),
+            accuracy=acc,
+        )
 
     def generate(
         self,
@@ -684,9 +727,6 @@ class AmphionASRForConditionalGeneration(AmphionASRPreTrainedModel):
 
     def set_output_embeddings(self, new_embeddings):
         self.language_model.set_output_embeddings(new_embeddings)
-
-    def tie_weights(self):
-        return self.language_model.tie_weights()
 
     def resize_token_embeddings(self, new_num_tokens=None, pad_to_multiple_of=None):
         return self.language_model.resize_token_embeddings(

@@ -32,6 +32,9 @@ BUSINESS_ENV = {
     "OPENBLAS_NUM_THREADS",
     "TOKENIZERS_PARALLELISM",
     "OPEN_AUDIO_LLM_MODEL",
+    "OPEN_AUDIO_LLM_TARGET_SOT",
+    "OPEN_AUDIO_LLM_TARGET_SOT_VLLM",
+    "AMPHION_CONFIDENCE_THRESHOLD",
     "PORT",
     "ROLLOUT_MODEL",
     "TP_SIZE",
@@ -59,6 +62,32 @@ def absolute(value, base):
     return str(Path(os.path.abspath(path if path.is_absolute() else base / path)))
 
 
+def resolve_data_paths(config, base):
+    def resolve_fields(mapping, fields):
+        for field in fields:
+            if mapping.get(field):
+                mapping[field] = absolute(mapping[field], base)
+
+    resolve_fields(config, ("catalog", "roots", "metadata_cache", "experiment_plan"))
+    holdouts = config.get("holdouts")
+    if holdouts is not None:
+        if not isinstance(holdouts, dict) or not holdouts or set(holdouts) - {"catalog", "roots"}:
+            raise ValueError("holdouts takes a catalog and/or roots path")
+        for key, value in holdouts.items():
+            holdouts[key] = absolute(value, base)
+    think = config.get("think")
+    if think is not None:
+        if not isinstance(think, dict) or not isinstance(think.get("files"), list):
+            raise ValueError("think takes files (a list of think.jsonl.gz paths) and probabilities")
+        think["files"] = [absolute(value, base) for value in think["files"]]
+    for section in ("train", "validation", "evaluation"):
+        for source in config.get(section, []):
+            resolve_fields(source, ("sot_alignment_index", "exclude_records", "include_records"))
+    for section in ("noise_sources", "rir_sources", "interference_sources"):
+        for source in config.get(section, []):
+            resolve_fields(source, ("exclude_media", "lookalike_table"))
+
+
 def resolve_values(value, base, attempt=None):
     if isinstance(value, dict):
         if set(value) == {"path"}:
@@ -72,6 +101,36 @@ def resolve_values(value, base, attempt=None):
     if isinstance(value, list):
         return [resolve_values(v, base, attempt) for v in value]
     return value
+
+
+def check_environment_credentials(environment):
+    for name in environment:
+        if name in {
+            "TOKENIZERS_PARALLELISM",
+            "VLLM_USE_FASTOKENS",
+            "VLLM_MAX_BAD_WORDS_TOTAL_TOKENS",
+            "VLLM_MAX_TOKENS_PER_EXPERT_FP4_MOE",
+            "VLLM_SHARED_EXPERTS_STREAM_TOKEN_THRESHOLD",
+            "VLLM_MULTI_STREAM_GEMM_TOKEN_THRESHOLD",
+        }:
+            continue
+        if any(marker in name.upper() for marker in ("KEY", "TOKEN", "SECRET", "PASSWORD")):
+            raise ValueError("Credentials belong in the inherited environment, not YAML")
+
+
+def check_credentials(config):
+    for section in ("runtime", "cluster"):
+        check_environment_credentials(config.get(section, {}).get("environment", {}))
+    for task in (config["task"], *config.get("preflight", [])):
+        tokens = task_arguments(task, task.get("arguments", {}))
+        for index, token in enumerate(tokens):
+            name, separator, _ = str(token).partition("=")
+            name = name.replace("_", "-")
+            if name not in {"--api-key", "--hf-token"}:
+                continue
+            has_value = index + 1 < len(tokens) and not str(tokens[index + 1]).startswith("--")
+            if name == "--api-key" or separator or has_value:
+                raise ValueError("Pass credentials through the VLLM_API_KEY or HF_TOKEN environment variable")
 
 
 def load_config(path, attempt=None):
@@ -131,6 +190,7 @@ def load_config(path, attempt=None):
     task = config.get("task", {})
     if not task.get("kind"):
         raise ValueError(f"{path}: task.kind is required")
+    check_credentials(config)
     if task["kind"] in {"eval", "serve", "rollout"} and task.get("backend") != "vllm":
         raise ValueError("ASR evaluation, serving and rollout require backend: vllm")
     if task["kind"] in {"train", "eval"} and not config.get("tracking", {}).get(
@@ -171,18 +231,28 @@ def arguments(options):
     return result
 
 
+def task_arguments(task, options):
+    tokens = [str(item) for item in task.get("positional", [])]
+    tokens += arguments(options) + task.get("flags", [])
+    for flag, values in task.get("repeated_arguments", {}).items():
+        for value in values:
+            tokens += arguments({flag: value})
+    return tokens
+
+
 def runtime_environment(config):
     runtime = config["runtime"]
-    settings = {
-        k: str(v).lower() if isinstance(v, bool) else str(v)
-        for k, v in runtime.get("environment", {}).items()
-    }
-    if any(
-        "KEY" in k or "TOKEN" in k or "SECRET" in k or "PASSWORD" in k
-        for k in settings
-        if k != "TOKENIZERS_PARALLELISM"
-    ):
-        raise ValueError("Credentials belong in the inherited environment, not YAML")
+    settings = {}
+    for name, value in runtime.get("environment", {}).items():
+        if isinstance(value, bool):
+            numeric = (
+                name.startswith("OPEN_AUDIO_LLM_ENABLE_")
+                or name in {"OPEN_AUDIO_LLM_TARGET_SOT", "OPEN_AUDIO_LLM_TARGET_SOT_VLLM"}
+                or (name.startswith("VLLM_") and name != "VLLM_DEBUG_LOG_API_SERVER_RESPONSE")
+            )
+            value = int(value) if numeric else str(value).lower()
+        settings[name] = str(value)
+    check_environment_credentials(settings)
     settings["CUDA_VISIBLE_DEVICES"] = ",".join(map(str, runtime.get("gpus", [])))
     if "pythonpath" in runtime:
         settings["PYTHONPATH"] = os.pathsep.join(runtime["pythonpath"])
@@ -215,6 +285,22 @@ def child_environment(config):
     }
     env.update(runtime_environment(config))
     return env
+
+
+def with_credentials(cmd, credentials_file):
+    if not credentials_file:
+        return cmd
+    return [
+        "bash",
+        "-c",
+        (
+            'source "$1" >/dev/null 2>&1 || { echo "Failed to load credentials file" >&2; exit 1; }; '
+            'shift; exec "$@"'
+        ),
+        "credentials",
+        credentials_file,
+        *cmd,
+    ]
 
 
 def command(config, effective_file=None):
@@ -256,7 +342,6 @@ def command(config, effective_file=None):
             cmd = [python, "-m", task["module"]]
     else:
         raise ValueError("task requires module, script or executable")
-    cmd += [str(x) for x in task.get("positional", [])]
     options = dict(task.get("arguments", {}))
     data = config.get("data", {})
     if data.get("config"):
@@ -274,20 +359,8 @@ def command(config, effective_file=None):
         }
     if task.get("accepts_config"):
         options["--config"] = str(effective_file or "<effective.yaml>")
-    cmd += arguments(options) + task.get("flags", [])
-    for flag, values in task.get("repeated_arguments", {}).items():
-        for value in values:
-            cmd += arguments({flag: value})
-    if runtime.get("credentials_file"):
-        cmd = [
-            "bash",
-            "-c",
-            'source "$1" >/dev/null 2>&1; shift; exec "$@"',
-            "credentials",
-            runtime["credentials_file"],
-            *cmd,
-        ]
-    return cmd
+    cmd += task_arguments(task, options)
+    return with_credentials(cmd, runtime.get("credentials_file"))
 
 
 def preview(config, effective_file=None):

@@ -19,7 +19,17 @@ from pathlib import Path
 import yaml
 
 from .handoff import HANDOFF_SCHEMA_VERSION
-from .run_config import absolute, child_environment, command, load_config, preview
+from .integrations.vllm import require_vllm_version
+from .run_config import (
+    absolute,
+    check_credentials,
+    child_environment,
+    command,
+    load_config,
+    preview,
+    resolve_data_paths,
+    with_credentials,
+)
 from .storage import StorageError, preflight_problems, pull, push, remote_path
 
 # W&B is only a record (user, 2026-12-04): a recorder that cannot reach W&B never fails, stops or delays the run. A dead
@@ -102,6 +112,7 @@ def allocate(config_path, resume=None, dry_run=False):
         if status.get("execution") == "completed":
             raise ValueError("A completed attempt cannot be resumed")
         config = yaml.safe_load((attempt / "effective.yaml").read_text())
+        check_credentials(config)
         if not config["task"].get("resume_supported"):
             raise ValueError(
                 "This task does not support in-place resume; select --task for a new attempt"
@@ -118,7 +129,7 @@ def allocate(config_path, resume=None, dry_run=False):
     return config, attempt
 
 
-def sync_attempt(attempt, storage, status):
+def sync_attempt(attempt, storage, status, *, checkpoints=()):
     """Mirror the whole execution record; a storage failure never changes the exit code."""
     remote = remote_path(attempt, storage)
     status["storage"] = {"remote": remote}
@@ -129,14 +140,32 @@ def sync_attempt(attempt, storage, status):
         for record in json.loads(log.read_text())
         if "problem" in record
     ]
-    if failed:
-        status["storage"]["checkpoint_problems"] = failed
     try:
         # Records (status, logs, README) legitimately change, so the remote mirrors local.
         transfer = push(attempt, remote, storage, overwrite=True)
+        failed = [item for item in failed if Path(item["checkpoint"]) not in checkpoints]
+        handoff = status.get("checkpoint_handoff")
+        if handoff and not handoff.get("checkpoint_remote"):
+            for checkpoint in checkpoints:
+                if str(checkpoint.resolve()) != handoff["checkpoint"]:
+                    continue
+                effective = yaml.safe_load((attempt / "effective.yaml").read_text())
+                path = Path(effective["task"]["arguments"]["--checkpoint_handoff"])
+                if not path.resolve().is_relative_to(attempt.resolve()) or path.is_symlink():
+                    raise ValueError("Checkpoint handoff must be a file within the attempt")
+                delivery = json.loads(path.read_text())
+                if delivery["checkpoint"] != handoff["checkpoint"]:
+                    raise ValueError("Checkpoint handoff does not match the attempt status")
+                delivery["checkpoint_remote"] = remote_path(checkpoint, storage)
+                write_json(path, delivery)
+                handoff["checkpoint_remote"] = delivery["checkpoint_remote"]
+                push(path, remote_path(path, storage), storage, overwrite=True)
+                break
         status["storage"].update(synced=now(), uploaded=transfer["uploaded"], unchanged=transfer["unchanged"])
     except StorageError as exc:
         status["storage"]["problem"] = exc.problem
+    if failed:
+        status["storage"]["checkpoint_problems"] = failed
     line = storage_line(status).strip()
     if "problem" in status["storage"] or failed:
         print(line, file=sys.stderr)
@@ -148,14 +177,18 @@ def sync_attempt(attempt, storage, status):
                 push(attempt / name, remote + "/", storage, overwrite=True)
             except StorageError as exc:
                 print(f"对象存储：{name} 同步失败：{exc}", file=sys.stderr)
+                status["storage"].pop("synced", None)
+                status["storage"]["problem"] = exc.problem
+                write_json(attempt / "status.json", status)
+                update_readme(attempt / "README.md", status)
     return "problem" not in status["storage"]
 
 
 def backend_preflight(config, env):
     task = config["task"]
-    if task.get("backend") == "vllm" and not task.get("server_url"):
-        from open_audio_llm.integrations.vllm import require_vllm_version
-
+    if task.get("backend") == "vllm" and (
+        task["kind"] in {"serve", "rollout"} or not task.get("server_url")
+    ):
         process = subprocess.run(
             [
                 config["runtime"]["python"],
@@ -179,26 +212,26 @@ def backend_preflight(config, env):
             task["server_url"].rstrip("/") + "/version", timeout=10
         ) as response:
             info = json.load(response)
-        if not info.get("version"):
+        version = info.get("version")
+        if not isinstance(version, str) or not version:
             raise ValueError("vLLM server did not return its runtime version")
+        require_vllm_version(version)
         return {
             "backend": "vllm",
             "server": task["server_url"],
-            "version": info["version"],
+            "version": version,
         }
     return {"backend": task.get("backend", "not-applicable")}
 
 
 def amphion_eval_check(config, attempt):
     """Refuse to train when AmphionEval would reject the evaluation or the handoff."""
+    from packaging.version import Version
+
     evaluation = config["evaluation"]
     cmd = [evaluation["python"], "-m", "amphion_eval.cli", "open-audio-llm", "check",
            "--config", evaluation["config"]]
-    credentials = config.get("tracking", {}).get("credentials_file")
-    if credentials:
-        # The evaluation logs to W&B with the same credentials as training.
-        cmd = ["bash", "-c", 'source "$1" >/dev/null 2>&1; shift; exec "$@"',
-               "credentials", credentials, *cmd]
+    cmd = with_credentials(cmd, config.get("tracking", {}).get("credentials_file"))
     env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
     process = subprocess.run(cmd, capture_output=True, text=True, env=env,
                              cwd=config["runtime"]["cwd"], timeout=600)
@@ -209,9 +242,16 @@ def amphion_eval_check(config, attempt):
             "AmphionEval check did not run (needs amphion-eval >= 0.3.0, see requirements-eval.txt): "
             + (process.stdout + process.stderr).strip()[-1000:]
         ) from None
+    if not isinstance(report, dict) or not isinstance(report.get("ok"), bool):
+        raise TypeError("AmphionEval check must return a JSON object with a boolean ok field")
+    if report["ok"] and process.returncode:
+        raise RuntimeError(f"AmphionEval check exited with code {process.returncode} despite reporting success")
     write_json(attempt / "amphion-eval-check.json", report)
-    if not report.get("ok"):
+    if not report["ok"] or report.get("problems"):
         raise ValueError("AmphionEval config check failed: " + "; ".join(report.get("problems", [])))
+    version = report.get("amphion_eval_version")
+    if not isinstance(version, str) or Version(version) < Version("0.3.0"):
+        raise ValueError("AmphionEval check requires amphion_eval_version >= 0.3.0")
     if report.get("handoff_schema") != HANDOFF_SCHEMA_VERSION:
         raise ValueError(
             f"AmphionEval {report.get('amphion_eval_version')} reads handoff schema "
@@ -223,19 +263,8 @@ def amphion_eval_check(config, attempt):
 def tracked_command(config, attempt):
     tracking = config["tracking"]
     python = tracking["python"]
-    credentials = tracking.get("credentials_file")
     cmd = [python, "-m", "open_audio_llm.run_tracking", "--attempt", str(attempt)]
-    if credentials:
-        # Positional arguments keep paths and credentials out of shell interpolation.
-        cmd = [
-            "bash",
-            "-c",
-            'source "$1" >/dev/null 2>&1; shift; exec "$@"',
-            "tracking",
-            credentials,
-            *cmd,
-        ]
-    return cmd
+    return with_credentials(cmd, tracking.get("credentials_file"))
 
 
 def execute(config, attempt):
@@ -284,6 +313,7 @@ def execute(config, attempt):
     original = {s: signal.signal(s, forward) for s in (signal.SIGINT, signal.SIGTERM)}
     code = 1
     tracker = None
+    backfill = None
     storage = config.get("storage")
     restored = []
     try:
@@ -309,18 +339,7 @@ def execute(config, attempt):
             source = Path(data["config"])
             raw = source.read_bytes()
             selected = yaml.safe_load(raw)
-            for key in ("catalog", "roots", "metadata_cache", "experiment_plan"):
-                if selected.get(key):
-                    selected[key] = absolute(selected[key], source.parent)
-            for item in (
-                selected.get("train", [])
-                + selected.get("validation", [])
-                + selected.get("evaluation", [])
-            ):
-                if item.get("sot_alignment_index"):
-                    item["sot_alignment_index"] = absolute(
-                        item["sot_alignment_index"], source.parent
-                    )
+            resolve_data_paths(selected, source.resolve().parent)
             data.update(
                 source_config=str(source), source_sha256=hashlib.sha256(raw).hexdigest()
             )
@@ -356,15 +375,21 @@ def execute(config, attempt):
                 stale = attempt / marker
                 if stale.exists():
                     stale.rename(attempt / f"{stale.stem}-{time.time_ns()}.json")
+
             def start_tracker():
-                with (attempt / "logs/wandb.log").open("a") as log:
-                    started = subprocess.Popen(
-                        tracked_command(config, attempt),
-                        env=tracking_env,
-                        stdout=log,
-                        stderr=subprocess.STDOUT,
-                        start_new_session=True,
-                    )
+                try:
+                    with (attempt / "logs/wandb.log").open("a") as log:
+                        started = subprocess.Popen(
+                            tracked_command(config, attempt),
+                            env=tracking_env,
+                            stdout=log,
+                            stderr=subprocess.STDOUT,
+                            start_new_session=True,
+                        )
+                except OSError as exc:
+                    status["tracking"] = TRACKING_PENDING + backfill
+                    print(f"W&B recorder could not start ({exc}); the run goes on", file=sys.stderr)
+                    return None, time.monotonic()
                 children.append(started)
                 return started, time.monotonic()
 
@@ -372,7 +397,7 @@ def execute(config, attempt):
             tracker, tracker_started = start_tracker()
             deadline = tracker_started + config["tracking"].get("startup_timeout", 180)
             verification = attempt / "wandb-start-verification.json"
-            while not verification.exists():
+            while tracker is not None and not verification.exists():
                 if interrupted:
                     raise KeyboardInterrupt()
                 if tracker.poll() is not None or time.monotonic() > deadline:
@@ -412,8 +437,8 @@ def execute(config, attempt):
             write_json(attempt / "status.json", status)
             while process.poll() is None:
                 if (
-                    tracker is not None
-                    and tracker.poll() is not None
+                    backfill is not None
+                    and (tracker is None or tracker.poll() is not None)
                     and not interrupted
                     and time.monotonic() - tracker_started >= TRACKER_RESTART_SECONDS
                 ):
@@ -457,16 +482,17 @@ def execute(config, attempt):
             status["execution"] = "interrupted"
         status.update(ended=now(), exit_code=code)
         write_json(attempt / "status.json", status)
-        if tracker is not None:
+        if backfill is not None:
             # also when the recorder is dead: a later backfill run stops at this marker
             write_json(attempt / "tracking-stop.json", {"exit_code": code})
-            if tracker.poll() is None:
+            if tracker is not None and tracker.poll() is None:
                 try:
                     tracker.wait(timeout=config["tracking"].get("finish_timeout", 90))
                 except subprocess.TimeoutExpired:
                     os.killpg(tracker.pid, signal.SIGTERM)
             if (
-                tracker.poll() != 0
+                tracker is None
+                or tracker.poll() != 0
                 or not (attempt / "wandb-verification.json").exists()
             ):
                 status["tracking"] = TRACKING_PENDING + backfill
@@ -540,6 +566,7 @@ def experiment(options):
             "Experiment resume requires --task and an explicit attempt path"
         )
     completed = set()
+    pending_states = {"submitting", "submitted", "starting", "running"}
     for task in tasks:
         recipe = Path(absolute(task["config"], path.parent))
         raw = yaml.safe_load(recipe.read_text())
@@ -558,6 +585,11 @@ def experiment(options):
         if not set(task.get("depends_on", [])) <= completed:
             raise ValueError(f"{task['id']}: dependencies have not completed")
         if not options.task and statuses and not options.dry_run:
+            state = statuses[-1].get("execution")
+            if state in pending_states:
+                raise ValueError(
+                    f"{task['id']}: 上次执行记录为 {state}，请先核实任务状态，完成后再运行实验"
+                )
             raise ValueError(
                 f"{task['id']}: select --task for a new attempt or --task and --resume to resume"
             )
@@ -590,9 +622,12 @@ def experiment(options):
                 "last_task": task["id"],
             }
             update_readme(path.parent / "README.md", summary)
-            if latest.get("execution") == "submitted":
-                print(f"{task['id']}: 已提交到集群，完成后再运行后续任务")
+            state = latest.get("execution")
+            if state in pending_states:
+                print(f"{task['id']}: 执行记录为 {state}，完成后再运行后续任务")
                 return code
+            if state != "completed":
+                return code or latest.get("exit_code") or 1
         if code:
             return code
         completed.add(task["id"])
@@ -613,11 +648,14 @@ def storage_sync(config_path, attempt):
         # run_recipe holds this lock for the whole execution.
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         status = read_status(attempt)
-        if not sync_attempt(attempt, storage, status):
+        checkpoints = [
+            path for path in sorted(attempt.glob("artifacts/**/checkpoint-[0-9]*"))
+            if path.is_dir() and not path.is_symlink()
+        ]
+        if not sync_attempt(attempt, storage, status, checkpoints=checkpoints):
             return 1
-        for checkpoint in sorted(attempt.glob("artifacts/**/checkpoint-[0-9]*")):
-            if checkpoint.is_dir() and not checkpoint.is_symlink():
-                shutil.rmtree(checkpoint)
+        for checkpoint in checkpoints:
+            shutil.rmtree(checkpoint)
     print(json.dumps({"attempt": str(attempt), "storage": status["storage"]}, ensure_ascii=False))
     return 0
 

@@ -36,6 +36,12 @@ class TritonAudioEmbedding:
 
     @property
     def frames(self) -> np.ndarray:
+        if self.projector_out.ndim != 2 or self.projector_out.shape[1] == 0:
+            raise ValueError(f"Expected PROJECTOR_OUT shaped (frames, hidden_size), got {self.projector_out.shape}")
+        if not 0 < self.projector_len <= len(self.projector_out):
+            raise ValueError(
+                f"Invalid PROJECTOR_LEN={self.projector_len} for {len(self.projector_out)} available frames"
+            )
         return np.asarray(self.projector_out[: self.projector_len], dtype=np.float32)
 
 
@@ -144,7 +150,10 @@ def tensor_to_vllm_audio_embeds_block(frames: np.ndarray, *, uuid: str | None = 
 
     # Each Chat Completions content block represents one audio item. vLLM will
     # batch multiple 2D tensors from multiple blocks internally.
-    tensor = torch.from_numpy(np.asarray(frames, dtype=np.float32))
+    frames = np.asarray(frames, dtype=np.float32)
+    if not frames.flags.c_contiguous or any(stride < 0 for stride in frames.strides):
+        frames = frames.copy()
+    tensor = torch.from_numpy(frames)
     block = {
         "type": "audio_embeds",
         "audio_embeds": tensor2base64(tensor),

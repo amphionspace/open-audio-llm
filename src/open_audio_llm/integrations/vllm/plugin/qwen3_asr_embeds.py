@@ -20,8 +20,6 @@ from vllm.model_executor.models.interfaces import MultiModalEmbeddings
 from vllm.model_executor.models.qwen3_asr import (
     Qwen3ASRDummyInputsBuilder,
     Qwen3ASRForConditionalGeneration,
-    Qwen3ASRMultiModalDataParser,
-    Qwen3ASRMultiModalProcessor,
     Qwen3ASRProcessingInfo,
     _qwen3asr_field_config,
 )
@@ -33,38 +31,26 @@ from vllm.multimodal.inputs import (
     MultiModalKwargsItems,
 )
 from vllm.multimodal.parse import (
-    DictEmbeddingItems,
+    AudioEmbeddingItems,
     ModalityDataItems,
     MultiModalDataItems,
     MultiModalDataParser,
 )
 from vllm.multimodal.processing import PromptReplacement, PromptUpdate
+from vllm.utils.torch_utils import async_tensor_h2d
+
+from open_audio_llm.integrations.hf.qwen3_audio import qwen3_output_lengths
+from open_audio_llm.integrations.vllm.plugin.audio_parser import (
+    MonoQwen3ASRDataParser,
+    Qwen3AudioProcessor,
+)
+from open_audio_llm.integrations.vllm.processor import process_qwen3_waveforms
 
 
 def _qwen3asr_embed_field_config(hf_inputs: Mapping[str, torch.Tensor]):
     fields = _qwen3asr_field_config(hf_inputs)
     fields["audio_embeds"] = MultiModalFieldConfig.batched("audio")
     return fields
-
-
-def _audio_embed_lengths(audio_embeds) -> list[int]:
-    if audio_embeds is None:
-        return []
-    if isinstance(audio_embeds, torch.Tensor):
-        if audio_embeds.ndim == 4:
-            return [int(item.squeeze(0).shape[-2]) for item in audio_embeds]
-        if audio_embeds.ndim == 3:
-            return [int(item.shape[-2]) for item in audio_embeds]
-        if audio_embeds.ndim == 2:
-            return [int(audio_embeds.shape[0])]
-        return []
-    lengths: list[int] = []
-    for item in audio_embeds:
-        if isinstance(item, torch.Tensor):
-            if item.ndim == 3 and item.shape[0] == 1:
-                item = item.squeeze(0)
-            lengths.append(int(item.shape[-2]))
-    return lengths
 
 
 def _split_audio_embeds(audio_embeds) -> list[torch.Tensor]:
@@ -85,26 +71,32 @@ def _split_audio_embeds(audio_embeds) -> list[torch.Tensor]:
     return out
 
 
-class Qwen3ASREmbedMultiModalDataParser(Qwen3ASRMultiModalDataParser):
+class Qwen3ASREmbedMultiModalDataParser(MonoQwen3ASRDataParser):
     def _parse_audio_data(
         self,
         data: dict[str, torch.Tensor] | ModalityData[AudioItem],
     ) -> ModalityDataItems[Any, Any] | None:
-        if isinstance(data, torch.Tensor):
-            return DictEmbeddingItems(
-                {"audio_embeds": data},
-                modality="audio",
-                required_fields={"audio_embeds"},
-                fields_factory=_qwen3asr_embed_field_config,
-            )
         if isinstance(data, dict) and "audio_embeds" in data:
-            return DictEmbeddingItems(
-                data,
-                modality="audio",
-                required_fields={"audio_embeds"},
-                fields_factory=_qwen3asr_embed_field_config,
-            )
-        return super()._parse_audio_data(data)
+            embeds = data["audio_embeds"]
+        elif self.is_embeddings(data) or (
+            isinstance(data, torch.Tensor)
+            and (data.ndim >= 4 or (data.ndim == 2 and data.shape[-1] == self.expected_hidden_size))
+        ):
+            embeds = data
+        else:
+            return super()._parse_audio_data(data)
+
+        if isinstance(embeds, torch.Tensor):
+            if embeds.ndim == 2:
+                embeds = embeds.unsqueeze(0)
+            elif embeds.ndim == 4 and embeds.shape[1] == 1:
+                embeds = embeds.squeeze(1)
+        else:
+            embeds = _split_audio_embeds(embeds)
+        items = AudioEmbeddingItems(embeds, self.expected_hidden_size)
+        if not items.get_count() or any(items.get_feature_size(index) == 0 for index in range(items.get_count())):
+            raise ValueError("Cannot use empty audio embeddings")
+        return items
 
 
 class Qwen3ASREmbedProcessingInfo(Qwen3ASRProcessingInfo):
@@ -126,7 +118,10 @@ class Qwen3ASREmbedDummyInputsBuilder(Qwen3ASRDummyInputsBuilder):
         return super().get_dummy_mm_data(seq_len, mm_counts, mm_options)
 
 
-class Qwen3ASREmbedMultiModalProcessor(Qwen3ASRMultiModalProcessor):
+class Qwen3ASREmbedMultiModalProcessor(Qwen3AudioProcessor):
+    def _call_hf_processor(self, hf_data, hf_kwargs):
+        return process_qwen3_waveforms(self, hf_data, hf_kwargs, super()._call_hf_processor)
+
     def _get_mm_fields_config(
         self,
         hf_inputs: BatchFeature,
@@ -142,19 +137,22 @@ class Qwen3ASREmbedMultiModalProcessor(Qwen3ASRMultiModalProcessor):
     ) -> Sequence[PromptUpdate]:
         out_mm_data = out_mm_kwargs.get_data()
         audio_embeds = out_mm_data.get("audio_embeds")
-        embed_lens = _audio_embed_lengths(audio_embeds)
-        if not embed_lens:
-            return super()._get_prompt_updates(
-                mm_items,
-                hf_processor_mm_kwargs,
-                out_mm_kwargs,
-            )
+        if audio_embeds is not None:
+            embed_lens = [len(clip) for clip in _split_audio_embeds(audio_embeds)]
+        else:
+            window = self.info.get_hf_config().audio_config.n_window
+            lengths = out_mm_data.get("audio_feature_lengths")
+            if window == 50 or lengths is None:
+                return super()._get_prompt_updates(mm_items, hf_processor_mm_kwargs, out_mm_kwargs)
+            embed_lens = qwen3_output_lengths(lengths, window).tolist()
 
         processor = self.info.get_hf_processor(**hf_processor_mm_kwargs)
         tokenizer = self.info.get_tokenizer()
         audio_token_id = tokenizer.get_vocab()[processor.audio_token]
 
         def get_replacement(item_idx: int):
+            if embed_lens[item_idx] < 1:
+                raise ValueError("Audio is too short to be represented inside the model")
             return [audio_token_id] * embed_lens[item_idx]
 
         return [
@@ -198,7 +196,18 @@ class Qwen3ASRForVLLMWithEmbeds(Qwen3ASRForConditionalGeneration):
     def _process_audio_input(self, audio_input, *args, **kwargs):
         if audio_input["type"] == "audio_embeds":
             return _split_audio_embeds(audio_input["audio_embeds"])
-        return super()._process_audio_input(audio_input, *args, **kwargs)
+        if self.audio_tower.n_window == 50:
+            return super()._process_audio_input(audio_input, *args, **kwargs)
+
+        features = audio_input["input_features"]
+        lengths = audio_input["audio_feature_lengths"]
+        output_lengths = qwen3_output_lengths(lengths, self.audio_tower.n_window)
+        encoded = self.audio_tower(
+            features.to(self.audio_tower.dtype),
+            feature_lens=async_tensor_h2d(lengths, features.device),
+            aftercnn_lens=async_tensor_h2d(output_lengths, features.device),
+        )
+        return encoded.split(output_lengths.tolist())
 
     def embed_multimodal(self, **kwargs: object) -> MultiModalEmbeddings | None:
         mm_input_by_modality = self._parse_and_validate_multimodal_inputs(**kwargs)
@@ -218,54 +227,16 @@ class Qwen3ASRForVLLMWithEmbeds(Qwen3ASRForConditionalGeneration):
         input_tokens: list[int],
         mm_features: list[MultiModalFeatureSpec],
     ) -> tuple[torch.Tensor, int]:
+        """Each expanded audio token advances all three position axes by one."""
         seq_len = len(input_tokens)
-        if not mm_features:
-            llm_positions = (
-                torch.arange(seq_len, dtype=torch.long).view(1, -1).expand(3, -1)
-            )
-            return llm_positions.clone(), 0
-
-        llm_pos_ids_list: list[torch.Tensor] = []
-        st = 0
-
-        for mm_feature in sorted(mm_features, key=lambda f: f.mm_position.offset):
-            offset = mm_feature.mm_position.offset
-            # One placeholder token per audio embedding, for features and embeds alike.
-            # vLLM 0.32 drops mm_feature.data for a prefix that is already covered.
-            audio_len = mm_feature.mm_position.length
-
-            text_len = offset - st
-            st_idx = llm_pos_ids_list[-1].max() + 1 if llm_pos_ids_list else 0
-            text_positions = (
-                torch.arange(text_len, dtype=torch.long).view(1, -1).expand(3, -1)
-                + st_idx
-            )
-            llm_pos_ids_list.append(text_positions)
-            st_idx = st_idx + text_len
-
-            audio_positions = (
-                torch.arange(audio_len, dtype=torch.long).view(1, -1).expand(3, -1)
-                + st_idx
-            )
-            llm_pos_ids_list.append(audio_positions)
-
-            st = offset + audio_len
-
-        if st < seq_len:
-            st_idx = llm_pos_ids_list[-1].max() + 1 if llm_pos_ids_list else 0
-            text_len = seq_len - st
-            final_text_positions = (
-                torch.arange(text_len, dtype=torch.long).view(1, -1).expand(3, -1)
-                + st_idx
-            )
-            llm_pos_ids_list.append(final_text_positions)
-
-        llm_positions = torch.cat(llm_pos_ids_list, dim=1).reshape(3, -1)
-        if llm_positions.shape[1] != seq_len:
-            raise RuntimeError("Position ids length mismatch with input ids length")
-
-        mrope_position_delta = (llm_positions.max() + 1 - seq_len).item()
-        return llm_positions, mrope_position_delta
+        previous_end = 0
+        for feature in sorted(mm_features, key=lambda item: item.mm_position.offset):
+            span = feature.mm_position
+            if span.offset < previous_end or span.length <= 0 or span.offset + span.length > seq_len:
+                raise ValueError(f"Invalid audio placeholder at offset {span.offset} with length {span.length}")
+            previous_end = span.offset + span.length
+        positions = torch.arange(seq_len, dtype=torch.long).expand(3, -1)
+        return positions.clone(), 0
 
 
 @MULTIMODAL_REGISTRY.register_processor(

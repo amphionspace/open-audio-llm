@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+from functools import partial
+
 import torch
 from torch.nn.utils.rnn import pad_sequence
 
 from .base import AudioTower
+from open_audio_llm.integrations.hf.qwen3_audio import (
+    encode_legacy_qwen3_clip,
+    qwen3_output_lengths,
+)
 from open_audio_llm.registry import audio_tower_registry
 
 
@@ -23,9 +29,12 @@ class Qwen3OmniAudioTower(AudioTower):
 
         cfg_dict = config.to_dict() if hasattr(config, "to_dict") else dict(config)
         cfg_dict.pop("type", None)
+        cfg_dict.setdefault("n_window", 50)
         cfg = Qwen3OmniMoeAudioEncoderConfig(**cfg_dict)
         self.encoder = Qwen3OmniMoeAudioEncoder(cfg)
-        self.output_dim = int(getattr(cfg, "output_dim", getattr(cfg, "d_model", 0)))
+        if self.encoder.n_window != 50:
+            self.get_output_lengths = partial(qwen3_output_lengths, n_window=self.encoder.n_window)
+        self.output_dim = cfg.d_model
         self._strip_projection()
 
     def _strip_projection(self):
@@ -39,8 +48,7 @@ class Qwen3OmniAudioTower(AudioTower):
         for b in range(features.shape[0]):
             t = min(max(int(lengths[b].item()), 0), features.shape[1])
             feat_ft = features[b, :t].transpose(0, 1).contiguous()
-            out = self.encoder(input_features=feat_ft, feature_lens=lengths[b : b + 1])
-            hidden = out.last_hidden_state
+            hidden = encode_legacy_qwen3_clip(self.encoder, feat_ft, lengths[b : b + 1].clamp(max=t))
             seqs.append(hidden)
             lens.append(hidden.shape[0])
         return (
@@ -48,8 +56,4 @@ class Qwen3OmniAudioTower(AudioTower):
             torch.tensor(lens, device=features.device, dtype=torch.long),
         )
 
-    @staticmethod
-    def get_output_lengths(input_lengths):
-        leave = input_lengths % 100
-        feat = (leave - 1) // 2 + 1
-        return ((feat - 1) // 2 + 1 - 1) // 2 + 1 + (input_lengths // 100) * 13
+    get_output_lengths = staticmethod(qwen3_output_lengths)

@@ -101,6 +101,7 @@ LoRA checkpoint 先按 [merge-lora.yaml](../../examples/configs/model/merge-lora
 
 - `runtime.python` 填评测环境的解释器，例如 `/path/to/miniconda3/envs/amphion-eval/bin/python`。
 - `task.server_url` 和 `--port`、`--model` 与服务一致。
+- 启动器通过服务的 `/version` 检查 vLLM 版本，要求 `0.32.0`，允许 `+cu129` 等构建后缀。HTTP 客户端环境无需安装 vLLM。
 - `--test-plan-file` 选择测试集组合，manifest 目录填本机路径。
 
 ```bash

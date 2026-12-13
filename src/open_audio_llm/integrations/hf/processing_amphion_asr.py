@@ -11,12 +11,15 @@ Feature extraction strategy depends on the encoder type:
 
 from __future__ import annotations
 
+import json
 from typing import List, Optional, Tuple, Union
 
 import numpy as np
 import torch
 from transformers import AutoTokenizer, WhisperFeatureExtractor
+from transformers.feature_extraction_utils import BatchFeature
 from transformers.processing_utils import ProcessorMixin
+from transformers.utils import CONFIG_NAME, cached_file
 
 from .constants import (
     DEFAULT_SPEECH_TOKEN,
@@ -31,6 +34,12 @@ from .constants import (
 # ======================================================================
 # Kaldi-compatible Fbank (matches lhotse FbankConfig defaults)
 # ======================================================================
+
+def kaldi_feature_dim(encoder_config) -> int:
+    if isinstance(encoder_config, dict):
+        return encoder_config.get("feature_dim", 80)
+    return getattr(encoder_config, "feature_dim", 80)
+
 
 def kaldi_fbank_extract(
     audio: Union[np.ndarray, torch.Tensor],
@@ -98,18 +107,68 @@ TASK_PROMPTS = {
 }
 
 
+def _audio_waveforms(audio, padding):
+    if (isinstance(audio, (np.ndarray, torch.Tensor)) and audio.ndim == 1) or (
+        isinstance(audio, (list, tuple)) and audio and np.isscalar(audio[0])
+    ):
+        audio = [audio]
+    waveforms = [np.asarray(waveform, dtype=np.float32) for waveform in audio]
+    if not waveforms or any(waveform.size == 0 for waveform in waveforms):
+        raise ValueError("Cannot extract features from empty audio")
+    if any(waveform.ndim != 1 for waveform in waveforms):
+        raise ValueError("Expected one-dimensional audio waveforms")
+    if not padding and any(len(waveform) != len(waveforms[0]) for waveform in waveforms):
+        raise ValueError("Unequal audio lengths require padding=True")
+    return waveforms
+
+
+def extract_whisper_features(extractor, audio, sampling_rate, padding=True):
+    """Keep the last STFT window in zero padding and return only valid frames."""
+    audio = [clip[:extractor.n_samples] for clip in _audio_waveforms(audio, padding)]
+    batch = extractor(
+        audio, sampling_rate=sampling_rate, padding="max_length",
+        max_length=min(max(map(len, audio)) + extractor.n_fft, extractor.n_samples),
+        pad_to_multiple_of=extractor.hop_length, return_attention_mask=True, return_tensors="pt",
+    )
+    batch["feature_lens"] = batch.pop("attention_mask").sum(-1).long()
+    frames = int(batch["feature_lens"].max())
+    batch["input_features"] = batch["input_features"][..., :frames].transpose(1, 2).contiguous()
+    return batch
+
+
 class AmphionASRProcessor(ProcessorMixin):
     """Processor that bundles audio feature extraction and tokenisation.
 
     Usage::
 
         processor = AmphionASRProcessor.from_pretrained("path/to/model")
-        inputs = processor(audio=waveform, text="Transcribe", sr=16000)
+        inputs = processor(audio=waveform, task="asr", sampling_rate=16000)
     """
 
     attributes = ["feature_extractor", "tokenizer"]
     feature_extractor_class = "WhisperFeatureExtractor"
     tokenizer_class = "AutoTokenizer"
+
+    @classmethod
+    def get_attributes(cls):
+        return cls.attributes
+
+    @classmethod
+    def from_pretrained(cls, pretrained_model_name_or_path, **kwargs):
+        config_path = cached_file(
+            pretrained_model_name_or_path, CONFIG_NAME, _raise_exceptions_for_missing_entries=False, **kwargs
+        )
+        if config_path is not None:
+            with open(config_path, encoding="utf-8") as config_file:
+                config = json.load(config_file)
+            backend = config.get("feature_extractor_type")
+            if backend == "kaldi_fbank":
+                tokenizer = AutoTokenizer.from_pretrained(pretrained_model_name_or_path, **kwargs)
+                extractor = WhisperFeatureExtractor(
+                    feature_size=kaldi_feature_dim(config.get("audio_encoder_config")), sampling_rate=16000,
+                )
+                return cls.from_args_and_dict([extractor, tokenizer], {"feature_extractor_type": backend}, **kwargs)
+        return super().from_pretrained(pretrained_model_name_or_path, **kwargs)
 
     def __init__(
         self,
@@ -129,12 +188,10 @@ class AmphionASRProcessor(ProcessorMixin):
 
     def _ensure_special_tokens(self):
         """Add Amphion special tokens to the tokenizer if missing."""
-        existing = set(self.tokenizer.additional_special_tokens or [])
-        to_add = [t for t in SPECIAL_TOKENS if t not in existing]
+        existing = set(self.tokenizer.all_special_tokens)
+        to_add = [token for token in SPECIAL_TOKENS if token not in existing]
         if to_add:
-            self.tokenizer.add_special_tokens(
-                {"additional_special_tokens": list(existing | set(to_add))}
-            )
+            self.tokenizer.add_tokens(to_add, special_tokens=True)
 
     @staticmethod
     def build_speech_placeholder() -> str:
@@ -185,7 +242,8 @@ class AmphionASRProcessor(ProcessorMixin):
         Parameters
         ----------
         audio : array-like
-            Raw waveform(s) at ``sampling_rate``.
+            Raw waveform(s) at ``sampling_rate``. A 2-D array or tensor is a
+            batch with shape ``(batch, samples)``.
         text : str or list[str], optional
             If provided, used directly as the text prompt.  Otherwise
             ``task`` is used to build the prompt automatically.
@@ -199,25 +257,22 @@ class AmphionASRProcessor(ProcessorMixin):
         # --- Audio features ---------------------------------------------------
         if audio is not None:
             if self.feature_extractor_type == "kaldi_fbank":
-                input_features, feature_lens = self._extract_kaldi_fbank(
-                    audio, sampling_rate
+                result["input_features"], result["feature_lens"] = self._extract_kaldi_fbank(
+                    audio, sampling_rate, padding
                 )
             else:
-                input_features, feature_lens = self._extract_whisper(
-                    audio, sampling_rate, return_tensors, padding
-                )
-            result["input_features"] = input_features  # (B, T, F)
-            result["feature_lens"] = feature_lens
+                result.update(extract_whisper_features(self.feature_extractor, audio, sampling_rate, padding))
 
         # --- Text tokenisation ------------------------------------------------
         if text is None:
             messages = self.build_chat_messages(task=task, answer=answer, **kwargs)
-            text = self.tokenizer.apply_chat_template(
+            prompt = self.tokenizer.apply_chat_template(
                 messages,
                 tokenize=False,
                 add_generation_prompt=(answer is None),
-                chat_template=CHAT_TEMPLATE,
+                chat_template=self.tokenizer.chat_template or CHAT_TEMPLATE,
             )
+            text = [prompt] * (len(result["feature_lens"]) if audio is not None else 1)
 
         if isinstance(text, str):
             text = [text]
@@ -231,42 +286,21 @@ class AmphionASRProcessor(ProcessorMixin):
         result["input_ids"] = tok_out["input_ids"]
         result["attention_mask"] = tok_out["attention_mask"]
 
-        return result
+        return BatchFeature(data=result, tensor_type=return_tensors).data
 
     # --- Feature extraction backends -----------------------------------------
 
-    def _extract_whisper(
-        self, audio, sampling_rate, return_tensors, padding
-    ) -> Tuple[torch.Tensor, torch.Tensor]:
-        feat_out = self.feature_extractor(
-            audio,
-            sampling_rate=sampling_rate,
-            return_tensors=return_tensors,
-            padding=padding,
-            return_attention_mask=True,
-        )
-        input_features = feat_out["input_features"]  # (B, n_mels, T)
-        attn_mask = feat_out["attention_mask"]  # (B, T)
-        feature_lens = attn_mask.sum(dim=-1).long()
-        return input_features.transpose(1, 2), feature_lens  # (B, T, F)
-
     def _extract_kaldi_fbank(
-        self, audio, sampling_rate
+        self, audio, sampling_rate, padding
     ) -> Tuple[torch.Tensor, torch.Tensor]:
         """Extract Kaldi-compatible fbank for one or more waveforms."""
-        if isinstance(audio, np.ndarray) and audio.ndim == 1:
-            audios = [audio]
-        elif isinstance(audio, list):
-            audios = audio
-        elif isinstance(audio, torch.Tensor) and audio.dim() == 1:
-            audios = [audio.numpy()]
-        else:
-            audios = [audio]
-
         feats_list = []
-        for wav in audios:
-            f = kaldi_fbank_extract(wav, sample_frequency=float(sampling_rate))
-            feats_list.append(f)
+        for wav in _audio_waveforms(audio, padding):
+            if len(wav) < int(sampling_rate * 0.025):
+                raise ValueError("Audio is too short for a 25 ms Kaldi frame")
+            feats_list.append(kaldi_fbank_extract(
+                wav, num_mel_bins=self.feature_extractor.feature_size, sample_frequency=float(sampling_rate),
+            ))
 
         lens = torch.tensor([f.shape[0] for f in feats_list], dtype=torch.long)
         max_len = int(lens.max().item())
