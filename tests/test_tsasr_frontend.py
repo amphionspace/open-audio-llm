@@ -112,7 +112,7 @@ def test_triton_bypass_leaves_cache_identity_to_the_projected_frames(monkeypatch
 
 
 @pytest.fixture
-def ts_extractor(monkeypatch):
+def ts_extractor(monkeypatch, request):
     monkeypatch.setenv("AMPHION_TSASR_INSERT_SEP", "1")
     monkeypatch.setenv("AMPHION_TSASR_ENROLL_SEC", "3")
     # Restore the class method after exercising the process-wide inference patch.
@@ -120,7 +120,7 @@ def ts_extractor(monkeypatch):
         WhisperFeatureExtractor, "__call__", WhisperFeatureExtractor.__call__
     )
     install_independent_mel_fe()
-    return WhisperFeatureExtractor(feature_size=128)
+    return WhisperFeatureExtractor(feature_size=128, hop_length=getattr(request, "param", 160))
 
 
 def extract(extractor, audio):
@@ -147,6 +147,32 @@ def test_native_and_vllm_prepadding_produce_identical_mel(ts_extractor, mix_samp
     assert torch.equal(native["attention_mask"], served["attention_mask"])
     frames = int(native["attention_mask"].sum())
     assert frames == 300 + (mix_samples + 159) // 160
+
+
+@pytest.mark.parametrize("mix_samples", [1, 161, 3201])
+def test_mixture_normalization_excludes_hop_padding(ts_extractor, monkeypatch, mix_samples):
+    enroll = np.ones(48000, dtype=np.float32)
+    mix = np.linspace(-0.1, 0.4, mix_samples, dtype=np.float32)
+    options = {"sampling_rate": 16000, "return_tensors": "pt", "return_attention_mask": True, "do_normalize": True}
+    served = ts_extractor([np.concatenate([enroll, mix])], padding=True, **options)
+    monkeypatch.setenv("AMPHION_TSASR_INSERT_SEP", "0")
+    frames = (mix_samples + 159) // 160
+    reference = ts_extractor([mix], padding="max_length", max_length=max(400, frames * 160), **options)
+    assert served["attention_mask"].sum().item() == 300 + frames
+    torch.testing.assert_close(served["input_features"][..., 300:], reference["input_features"][..., :frames])
+
+
+@pytest.mark.parametrize("limit", [161, 1281])
+def test_truncate_each_clip_before_hop_padding(ts_extractor, limit):
+    wav = np.zeros(48000 + 1601, dtype=np.float32)
+    wav[limit:48000] = 1
+    wav[48000 + limit:] = 1
+    result = ts_extractor([wav], sampling_rate=16000, return_tensors="pt", return_attention_mask=True,
+                          padding=True, truncation=True, max_length=limit)
+    reference = extract(ts_extractor, [np.zeros_like(wav)])
+    frames = 2 * ((limit + 159) // 160)
+    assert result["attention_mask"].sum().item() == frames
+    torch.testing.assert_close(result["input_features"], reference["input_features"][..., :frames])
 
 
 def test_batch_companions_do_not_change_each_clips_features(ts_extractor):
@@ -298,17 +324,19 @@ def test_training_rejects_empty_clips_but_keeps_silence(ts_extractor, monkeypatc
     assert features.shape[-1] == mask.sum().item() == 2
 
 
-@pytest.mark.parametrize("mix_samples", [1, 160, 1281])
+@pytest.mark.parametrize("ts_extractor, mix_samples", [(160, 1), (160, 160), (160, 1281), (480, 1)],
+                         indirect=["ts_extractor"])
 def test_training_preserves_short_and_partial_mixture_frames(ts_extractor, monkeypatch, mix_samples):
     from open_audio_llm.tsasr.sep_token import extract_enroll_mix_mel
 
+    hop = ts_extractor.hop_length
     generator = np.random.default_rng(91)
     enroll = generator.standard_normal(48000, dtype=np.float32)
     mix = generator.standard_normal(mix_samples, dtype=np.float32)
     monkeypatch.setenv("AMPHION_TSASR_INSERT_SEP", "0")
     features, mask, boundary = extract_enroll_mix_mel(ts_extractor, enroll, mix)
-    assert boundary == 300
-    assert features.shape[-1] == mask.sum().item() == 300 + (mix_samples + 159) // 160
+    assert boundary == len(enroll) // hop
+    assert features.shape[-1] == mask.sum().item() == boundary + (mix_samples + hop - 1) // hop
     monkeypatch.setenv("AMPHION_TSASR_INSERT_SEP", "1")
     served = extract(ts_extractor, [np.concatenate([enroll, mix])])
     torch.testing.assert_close(features, served["input_features"], rtol=0, atol=0)
