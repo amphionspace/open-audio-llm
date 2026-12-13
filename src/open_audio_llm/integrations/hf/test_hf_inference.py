@@ -29,14 +29,14 @@ try:
         END_SPEECH_TOKEN,
         START_SPEECH_TOKEN,
     )
-    from .processing_amphion_asr import kaldi_fbank_extract
+    from .processing_amphion_asr import kaldi_fbank_extract, kaldi_feature_dim
 except ImportError:
     from constants import (
         DEFAULT_SPEECH_TOKEN,
         END_SPEECH_TOKEN,
         START_SPEECH_TOKEN,
     )
-    from processing_amphion_asr import kaldi_fbank_extract
+    from processing_amphion_asr import kaldi_fbank_extract, kaldi_feature_dim
 
 MODEL_DIR = "models/Zipformer-noncausal-Qwen2.5-1.5B-Instruct-hf"
 
@@ -169,7 +169,8 @@ class ASREngine:
     def _extract_features(self, audio: np.ndarray):
         """Return (input_features, feature_lens) as (1, T, F) and (1,)."""
         if self.feat_type == "kaldi_fbank":
-            feats = kaldi_fbank_extract(audio)  # (T, F)
+            width = kaldi_feature_dim(self.model.config.audio_encoder_config)
+            feats = kaldi_fbank_extract(audio, num_mel_bins=width)
             return feats.unsqueeze(0), torch.tensor([feats.shape[0]], dtype=torch.long)
         feat_out = self.feature_extractor(
             audio, sampling_rate=16000, return_tensors="pt",

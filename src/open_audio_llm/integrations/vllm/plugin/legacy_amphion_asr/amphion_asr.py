@@ -55,7 +55,11 @@ from vllm.model_executor.models.utils import (
 )
 
 from open_audio_llm.audio.qwen3_asr import Qwen3ASRAudioTower
-from open_audio_llm.integrations.hf.processing_amphion_asr import extract_whisper_features
+from open_audio_llm.integrations.hf.processing_amphion_asr import (
+    extract_whisper_features,
+    kaldi_fbank_extract,
+    kaldi_feature_dim,
+)
 from open_audio_llm.integrations.vllm.plugin.audio_parser import MonoAudioDataParser
 from open_audio_llm.merge import SlotMerger
 
@@ -190,35 +194,6 @@ class AmphionASRDummyInputsBuilder(
 class AmphionASRMultiModalProcessor(
     BaseMultiModalProcessor[AmphionASRProcessingInfo],
 ):
-    @staticmethod
-    def _kaldi_fbank(audio_data, sr: int = 16000) -> torch.Tensor:
-        """Extract Kaldi-compatible log-mel fbank features (T, F)."""
-        import torchaudio
-        import numpy as np
-
-        if isinstance(audio_data, np.ndarray):
-            audio_data = torch.from_numpy(audio_data).float()
-        if audio_data.dim() == 1:
-            audio_data = audio_data.unsqueeze(0)
-
-        return torchaudio.compliance.kaldi.fbank(
-            audio_data,
-            sample_frequency=float(sr),
-            num_mel_bins=80,
-            frame_length=25.0,
-            frame_shift=10.0,
-            preemphasis_coefficient=0.97,
-            window_type="povey",
-            dither=0.0,
-            snip_edges=False,
-            energy_floor=1e-10,
-            raw_energy=True,
-            use_energy=False,
-            low_freq=20.0,
-            high_freq=-400.0,
-            remove_dc_offset=True,
-        )
-
     def _extract_features_single(self, audio_data, sr: int, feat_type: str):
         """Extract features for a single audio item.
 
@@ -229,7 +204,10 @@ class AmphionASRMultiModalProcessor(
         if feat_type == "kaldi_fbank":
             if len(audio_data) < int(sr * 0.025):
                 raise ValueError("Audio is too short for a 25 ms Kaldi frame")
-            feats_tf = self._kaldi_fbank(audio_data, sr)
+            encoder = self.info.ctx.model_config.hf_config.audio_encoder_config
+            feats_tf = kaldi_fbank_extract(
+                audio_data, num_mel_bins=kaldi_feature_dim(encoder), sample_frequency=float(sr),
+            )
             return feats_tf, feats_tf.shape[0]
 
         batch = extract_whisper_features(self.info.get_feature_extractor(), audio_data, sr)
