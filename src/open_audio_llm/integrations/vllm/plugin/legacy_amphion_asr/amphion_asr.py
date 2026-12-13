@@ -60,7 +60,10 @@ from open_audio_llm.integrations.hf.processing_amphion_asr import (
     kaldi_fbank_extract,
     kaldi_feature_dim,
 )
-from open_audio_llm.integrations.vllm.plugin.audio_parser import MonoAudioDataParser
+from open_audio_llm.integrations.vllm.plugin.audio_parser import (
+    MonoAudioDataParser,
+    load_whisper_extractor,
+)
 from open_audio_llm.merge import SlotMerger
 
 _AUDIO_PLACEHOLDER_TOKEN = "<speech>"
@@ -148,16 +151,24 @@ class AmphionASRProcessingInfo(BaseProcessingInfo):
 
     @cached_property
     def _whisper_extractor(self) -> WhisperFeatureExtractor:
-        return WhisperFeatureExtractor.from_pretrained(self.ctx.model_config.model)
+        model_config = self.ctx.model_config
+        encoder = model_config.hf_config.audio_encoder_config
+        width = encoder.get("num_mel_bins", 128) if isinstance(encoder, dict) else encoder.num_mel_bins
+        return load_whisper_extractor(model_config, width)
 
     def get_feature_extractor(self, **kwargs: object) -> WhisperFeatureExtractor | None:
         if self._get_feat_type() == "kaldi_fbank":
             return None
         return self._whisper_extractor
 
+    @property
+    def sampling_rate(self) -> int:
+        extractor = self.get_feature_extractor()
+        return extractor.sampling_rate if extractor is not None else _SAMPLING_RATE
+
     def get_data_parser(self):
         return MonoAudioDataParser(
-            target_sr=_SAMPLING_RATE,
+            target_sr=self.sampling_rate,
             expected_hidden_size=self._get_expected_hidden_size(),
         )
 
@@ -180,7 +191,8 @@ class AmphionASRDummyInputsBuilder(
         mm_options: Mapping[str, BaseDummyOptions],
     ) -> MultiModalDataDict:
         num_audios = mm_counts.get("audio", 0)
-        audio_len = 30 * _SAMPLING_RATE
+        extractor = self.info.get_feature_extractor()
+        audio_len = extractor.n_samples if extractor is not None else 30 * _SAMPLING_RATE
         audio_overrides = mm_options.get("audio")
         return {
             "audio": self._get_dummy_audios(
@@ -227,7 +239,7 @@ class AmphionASRMultiModalProcessor(
             if isinstance(audio_item, tuple):
                 audio_data, sr = audio_item
             else:
-                audio_data, sr = audio_item, _SAMPLING_RATE
+                audio_data, sr = audio_item, self.info.sampling_rate
             feats_tf, length = self._extract_features_single(
                 audio_data, sr, feat_type,
             )

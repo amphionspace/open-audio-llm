@@ -6,7 +6,6 @@ from functools import cached_property
 
 from torch import nn
 from torch.nn.utils.rnn import pad_sequence
-from transformers import WhisperFeatureExtractor
 from transformers.models.auto.modeling_auto import MODEL_FOR_CAUSAL_LM_MAPPING_NAMES
 from vllm.config import VllmConfig
 from vllm.model_executor.models.interfaces import SupportsMultiModal
@@ -27,7 +26,10 @@ from vllm.multimodal.processing import (
 from open_audio_llm.integrations.hf.processing_amphion_asr import (
     extract_whisper_features,
 )
-from open_audio_llm.integrations.vllm.plugin.audio_parser import MonoAudioDataParser
+from open_audio_llm.integrations.vllm.plugin.audio_parser import (
+    MonoAudioDataParser,
+    load_whisper_extractor,
+)
 from open_audio_llm.integrations.vllm.processor import estimate_audio_tokens
 from open_audio_llm.merge import SlotMerger
 from open_audio_llm.modeling_audio_llm import audio_tower_registry, connector_registry
@@ -37,7 +39,7 @@ class AudioLLMProcessingInfo(BaseProcessingInfo):
     @cached_property
     def extractor(self):
         tower = self.get_hf_config().audio_tower_config
-        return WhisperFeatureExtractor(feature_size=tower.input_dim, sampling_rate=16000)
+        return load_whisper_extractor(self.ctx.model_config, tower.input_dim)
 
     def get_data_parser(self):
         return MonoAudioDataParser(target_sr=self.extractor.sampling_rate)
