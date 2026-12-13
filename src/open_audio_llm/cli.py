@@ -20,7 +20,14 @@ import yaml
 
 from .handoff import HANDOFF_SCHEMA_VERSION
 from .integrations.vllm import require_vllm_version
-from .run_config import absolute, child_environment, command, load_config, preview
+from .run_config import (
+    absolute,
+    check_credentials,
+    child_environment,
+    command,
+    load_config,
+    preview,
+)
 from .storage import StorageError, preflight_problems, pull, push, remote_path
 
 # W&B is only a record (user, 2026-12-04): a recorder that cannot reach W&B never fails, stops or delays the run. A dead
@@ -103,6 +110,7 @@ def allocate(config_path, resume=None, dry_run=False):
         if status.get("execution") == "completed":
             raise ValueError("A completed attempt cannot be resumed")
         config = yaml.safe_load((attempt / "effective.yaml").read_text())
+        check_credentials(config)
         if not config["task"].get("resume_supported"):
             raise ValueError(
                 "This task does not support in-place resume; select --task for a new attempt"
