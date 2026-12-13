@@ -1125,6 +1125,36 @@ def test_cluster_status_compares_the_latest_submission_without_writing(tmp_path,
     assert record.read_text() == json.dumps(status)
 
 
+@pytest.mark.parametrize("execution, verified, eligible", [
+    ("running", False, False), ("completed", False, True), ("completed", True, False),
+])
+def test_cluster_status_reports_tracking_without_exposing_the_backfill_command(
+    tmp_path, capsys, execution, verified, eligible,
+):
+    from open_audio_llm.cli import TRACKING_PENDING
+
+    path, _ = cluster_recipe(tmp_path)
+    attempt = tmp_path / "001"
+    attempt.mkdir()
+    submission = {"execution": "submitted", "cluster": {
+        "kind": "acp", "workspace": "workspace-test", "job": "pt-test1234",
+    }}
+    tracking = {"verified_unix": 123, "verified_metrics": {"private": 1}} if verified else TRACKING_PENDING + "private"
+    status = {"execution": execution, "history": [submission], "tracking": tracking}
+    (attempt / "status.json").write_text(json.dumps(status))
+    if execution == "completed":
+        (attempt / "tracking-stop.json").write_text('{"exit_code": 0}')
+    remote = {"name": "pt-test1234", "workspace_name": "workspace-test",
+              "state": "SUCCEEDED" if execution == "completed" else "RUNNING"}
+    (tmp_path / "sco/bin/sco").write_text(f"#!/bin/sh\necho '{json.dumps(remote)}'\n")
+    assert main(["cluster", "status", "--config", str(path), "--attempt", str(attempt)]) == 0
+    output = capsys.readouterr().out
+    assert "private" not in output
+    result = json.loads(output)
+    assert result["wandb_verified"] is verified
+    assert result["backfill_eligible"] is eligible
+
+
 def test_cluster_status_does_not_reuse_an_older_job_or_print_diagnostics(tmp_path, capsys):
     path, _ = cluster_recipe(tmp_path)
     previous = {"execution": "submitted", "cluster": {
