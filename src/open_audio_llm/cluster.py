@@ -214,15 +214,37 @@ def submit(config, attempt):
     return code
 
 
-def job_status(config_path, attempt):
-    from .cli import read_status
-
-    status = read_status(attempt)
+def _submission(status):
     submission = status.get("cluster")
     if submission is None and status.get("history"):
         previous = status["history"][-1]
         if previous.get("execution") == "submitted":
             submission = previous.get("cluster")
+    return submission
+
+
+def pending_jobs(directory, resume):
+    """ACP jobs that may still own the task or the selected resume directory."""
+    from .cli import latest_attempt, read_status
+
+    attempts = {latest_attempt(directory)}
+    if resume and Path(resume).absolute().parent == directory:
+        attempts.add(Path(resume).absolute())
+    jobs = {}
+    for attempt in attempts - {None}:
+        status = read_status(attempt)
+        if status.get("execution") in {"submitted", "starting", "running"}:
+            submission = _submission(status)
+            if submission and submission.get("kind") == "acp":
+                jobs[attempt] = submission.get("job")
+    return jobs
+
+
+def job_status(config_path, attempt):
+    from .cli import read_status
+
+    status = read_status(attempt)
+    submission = _submission(status)
     if not submission or submission.get("kind") != "acp" or not submission.get("job"):
         raise ValueError("No ACP job recorded for this attempt")
     job = submission["job"]
