@@ -76,7 +76,7 @@ def default_enroll_n_frames(
 
 def _clip_padding(extractor, samples):
     if samples <= extractor.n_fft // 2:
-        return {"padding": "max_length", "max_length": extractor.n_fft}
+        return {"padding": "max_length", "max_length": max(extractor.n_fft, extractor.hop_length)}
     if samples % extractor.hop_length:
         return {"padding": True, "pad_to_multiple_of": extractor.hop_length}
     return {}
@@ -234,6 +234,7 @@ def install_independent_mel_fe() -> None:
         return_mask = kwargs.get("return_attention_mask")
         kwargs["return_attention_mask"] = True
         sr = kwargs.get("sampling_rate") or getattr(self, "sampling_rate", 16000)
+        limit = (kwargs.get("max_length") or self.n_samples) if kwargs.get("truncation", True) else None
         feats, masks, enroll_lens = [], [], []
         request_sec = REQUEST_ENROLL_SEC.get()
         first_out = None
@@ -241,9 +242,8 @@ def install_independent_mel_fe() -> None:
             enroll, mix = split_enroll_mix_wav(
                 wav, enroll_sec=request_sec, sr=int(sr), hop_length=self.hop_length,
             )
-            pad = -mix.size % self.hop_length
-            if pad:
-                mix = np.pad(mix, (0, pad))
+            if limit is not None:
+                enroll, mix = enroll[:limit], mix[:limit]
             e_out = orig(self, [enroll], **(kwargs | _clip_padding(self, enroll.size)))
             if first_out is None:
                 first_out = e_out
