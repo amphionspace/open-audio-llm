@@ -77,6 +77,36 @@ def resolve_values(value, base, attempt=None):
     return value
 
 
+def check_environment_credentials(environment):
+    for name in environment:
+        if name in {
+            "TOKENIZERS_PARALLELISM",
+            "VLLM_USE_FASTOKENS",
+            "VLLM_MAX_BAD_WORDS_TOTAL_TOKENS",
+            "VLLM_MAX_TOKENS_PER_EXPERT_FP4_MOE",
+            "VLLM_SHARED_EXPERTS_STREAM_TOKEN_THRESHOLD",
+            "VLLM_MULTI_STREAM_GEMM_TOKEN_THRESHOLD",
+        }:
+            continue
+        if any(marker in name.upper() for marker in ("KEY", "TOKEN", "SECRET", "PASSWORD")):
+            raise ValueError("Credentials belong in the inherited environment, not YAML")
+
+
+def check_credentials(config):
+    for section in ("runtime", "cluster"):
+        check_environment_credentials(config.get(section, {}).get("environment", {}))
+    for task in (config["task"], *config.get("preflight", [])):
+        tokens = task_arguments(task, task.get("arguments", {}))
+        for index, token in enumerate(tokens):
+            name, separator, _ = str(token).partition("=")
+            name = name.replace("_", "-")
+            if name not in {"--api-key", "--hf-token"}:
+                continue
+            has_value = index + 1 < len(tokens) and not str(tokens[index + 1]).startswith("--")
+            if name == "--api-key" or separator or has_value:
+                raise ValueError("Pass credentials through the VLLM_API_KEY or HF_TOKEN environment variable")
+
+
 def load_config(path, attempt=None):
     path = Path(path).expanduser().absolute()
     config = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -134,6 +164,7 @@ def load_config(path, attempt=None):
     task = config.get("task", {})
     if not task.get("kind"):
         raise ValueError(f"{path}: task.kind is required")
+    check_credentials(config)
     if task["kind"] in {"eval", "serve", "rollout"} and task.get("backend") != "vllm":
         raise ValueError("ASR evaluation, serving and rollout require backend: vllm")
     if task["kind"] in {"train", "eval"} and not config.get("tracking", {}).get(
@@ -174,6 +205,15 @@ def arguments(options):
     return result
 
 
+def task_arguments(task, options):
+    tokens = [str(item) for item in task.get("positional", [])]
+    tokens += arguments(options) + task.get("flags", [])
+    for flag, values in task.get("repeated_arguments", {}).items():
+        for value in values:
+            tokens += arguments({flag: value})
+    return tokens
+
+
 def runtime_environment(config):
     runtime = config["runtime"]
     settings = {}
@@ -186,12 +226,7 @@ def runtime_environment(config):
             )
             value = int(value) if numeric else str(value).lower()
         settings[name] = str(value)
-    if any(
-        "KEY" in k or "TOKEN" in k or "SECRET" in k or "PASSWORD" in k
-        for k in settings
-        if k != "TOKENIZERS_PARALLELISM"
-    ):
-        raise ValueError("Credentials belong in the inherited environment, not YAML")
+    check_environment_credentials(settings)
     settings["CUDA_VISIBLE_DEVICES"] = ",".join(map(str, runtime.get("gpus", [])))
     if "pythonpath" in runtime:
         settings["PYTHONPATH"] = os.pathsep.join(runtime["pythonpath"])
@@ -265,7 +300,6 @@ def command(config, effective_file=None):
             cmd = [python, "-m", task["module"]]
     else:
         raise ValueError("task requires module, script or executable")
-    cmd += [str(x) for x in task.get("positional", [])]
     options = dict(task.get("arguments", {}))
     data = config.get("data", {})
     if data.get("config"):
@@ -283,10 +317,7 @@ def command(config, effective_file=None):
         }
     if task.get("accepts_config"):
         options["--config"] = str(effective_file or "<effective.yaml>")
-    cmd += arguments(options) + task.get("flags", [])
-    for flag, values in task.get("repeated_arguments", {}).items():
-        for value in values:
-            cmd += arguments({flag: value})
+    cmd += task_arguments(task, options)
     if runtime.get("credentials_file"):
         cmd = [
             "bash",

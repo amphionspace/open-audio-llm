@@ -119,6 +119,49 @@ def test_credentials_remain_inherited_but_cannot_be_saved_in_config(
     assert not (tmp_path / "tasks").exists()
 
 
+@pytest.mark.parametrize("task_options", [
+    {"arguments": {"--api-key": ["test-private-value", "second"]}},
+    {"repeated_arguments": {"--hf_token": ["test-private-value"]}},
+    {"flags": ["--api_key=test-private-value"]},
+    {"positional": ["--hf-token", "test-private-value"]},
+])
+def test_vllm_credentials_never_reach_preview_or_attempt(tmp_path, capsys, task_options):
+    path, config = recipe(tmp_path)
+    config["task"] = {"kind": "serve", "backend": "vllm", "model": "test", **task_options}
+    path.write_text(yaml.safe_dump(config))
+    for extra in (["--dry-run"], []):
+        assert main(["serve", "--config", str(path), *extra]) == 2
+        output = capsys.readouterr()
+        assert "VLLM_API_KEY" in output.err and "test-private-value" not in output.err
+        assert not output.out
+    assert not (tmp_path / "tasks/prepare/attempts/001").exists()
+
+
+def test_resume_rechecks_credentials_in_saved_preflight(tmp_path, capsys):
+    path, config = recipe(tmp_path)
+    config["task"]["resume_supported"] = True
+    config["preflight"] = [{"kind": "prepare", "executable": "test", "flags": ["--api-key=test-private-value"]}]
+    attempt = tmp_path / "tasks/prepare/attempts/001"
+    attempt.mkdir(parents=True)
+    (attempt / "effective.yaml").write_text(yaml.safe_dump(config))
+    assert main(["prepare", "--config", str(path), "--resume", str(attempt), "--dry-run"]) == 2
+    output = capsys.readouterr()
+    assert "VLLM_API_KEY" in output.err and "test-private-value" not in output.err
+    assert not output.out
+
+
+def test_vllm_allows_cached_login_and_token_limits(tmp_path):
+    path, config = recipe(tmp_path)
+    config["task"]["flags"] = ["--hf-token", "--trust-remote-code"]
+    config["runtime"]["environment"] = {"VLLM_USE_FASTOKENS": True, "VLLM_MAX_BAD_WORDS_TOTAL_TOKENS": 256}
+    path.write_text(yaml.safe_dump(config))
+    loaded = load_config(path, tmp_path)
+    assert command(loaded)[-2:] == ["--hf-token", "--trust-remote-code"]
+    env = child_environment(loaded)
+    assert env["VLLM_USE_FASTOKENS"] == "1"
+    assert env["VLLM_MAX_BAD_WORDS_TOTAL_TOKENS"] == "256"
+
+
 @pytest.mark.parametrize("kind", ["eval", "serve", "rollout"])
 def test_inference_does_not_fall_back_to_transformers(tmp_path, kind):
     path, config = recipe(tmp_path)
@@ -571,6 +614,20 @@ def cluster_recipe(tmp_path):
     }
     path.write_text(yaml.safe_dump(config))
     return path, config
+
+
+@pytest.mark.parametrize("section", ["runtime", "cluster"])
+def test_cluster_rejects_credentials_before_preview_or_submission(tmp_path, capsys, section):
+    path, config = cluster_recipe(tmp_path)
+    config[section]["environment"] = {"SCO_ACCESS_KEY_SECRET": "test-private-value"}
+    path.write_text(yaml.safe_dump(config))
+    for extra in (["--dry-run"], []):
+        assert main(["train", "--config", str(path), *extra]) == 2
+        output = capsys.readouterr()
+        assert "Credentials" in output.err and "test-private-value" not in output.err
+        assert not output.out
+    assert not (tmp_path / "sco/args").exists()
+    assert not (tmp_path / "tasks/prepare/attempts/001").exists()
 
 
 def test_cluster_train_submits_job_and_records_it(tmp_path):
