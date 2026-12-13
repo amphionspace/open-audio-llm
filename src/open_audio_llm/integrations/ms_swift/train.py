@@ -124,7 +124,10 @@ class CatalogSftArguments(CatalogArgumentsMixin, SftArguments):
 @dataclass
 class CatalogRLHFArguments(CatalogArgumentsMixin, RLHFArguments):
     data_config: str | None = None
+    checkpoint_handoff: str | None = None
+    checkpoint_selection: str = "final"
     storage_sync: str | None = None
+    amphion_eval_check: str | None = None
     # Keep training a joint MTP module (joint_mtp.py) during GRPO on each micro-batch's best
     # completion; same meaning as the SFT fields. joint_mtp_init is usually the SFT checkpoint's mtp/.
     joint_mtp_weight: float = 0.0

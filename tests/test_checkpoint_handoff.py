@@ -8,6 +8,23 @@ from open_audio_llm.integrations.ms_swift.checkpoint_handoff import (
 )
 
 
+def test_grpo_accepts_checkpoint_delivery_arguments(monkeypatch):
+    from swift.utils import parse_args
+
+    from open_audio_llm.integrations.ms_swift.train import CatalogRLHFArguments
+
+    monkeypatch.setattr(CatalogRLHFArguments, "__post_init__", lambda self: None)
+    args, remaining = parse_args(CatalogRLHFArguments, [
+        "--checkpoint_handoff", "handoff.json",
+        "--checkpoint_selection", "best",
+        "--amphion_eval_check", "preflight.json",
+    ])
+    assert not remaining
+    assert args.checkpoint_handoff == "handoff.json"
+    assert args.checkpoint_selection == "best"
+    assert args.amphion_eval_check == "preflight.json"
+
+
 def test_final_checkpoint_is_explicit_and_includes_lora_base(tmp_path):
     checkpoint = tmp_path / "checkpoint-10"
     checkpoint.mkdir()
