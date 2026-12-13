@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import fcntl
 import hashlib
 import json
 import math
@@ -11,7 +12,7 @@ from pathlib import Path
 
 import yaml
 
-from .cli import write_json
+from .cli import TRACKING_PENDING, read_status, write_json
 from .run_config import tracking_run_id
 
 
@@ -104,8 +105,22 @@ HISTORY_READ_RETRY_SECONDS = 60
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--attempt", type=Path, required=True)
+    parser.add_argument("--backfill", action="store_true", help="Update a finished attempt after remote verification")
     options = parser.parse_args()
     attempt = options.attempt
+    if not options.backfill:
+        record(attempt)
+        return
+    with (attempt.parent / ".execution.lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        status = read_status(attempt)
+        if not (attempt / "tracking-stop.json").is_file() or not str(status.get("tracking")).startswith(TRACKING_PENDING):
+            parser.error("Backfill requires a stopped attempt with unverified W&B tracking")
+        status["tracking"] = record(attempt)
+        write_json(attempt / "status.json", status)
+
+
+def record(attempt):
     config = yaml.safe_load((attempt / "effective.yaml").read_text())
     tracking = config["tracking"]
     import wandb
@@ -157,9 +172,10 @@ def main():
         while True:
             final_pass = stop.exists()
             events = collect_metrics(config)
+            previous_count = len(seen)
             for key, values in sorted(
                 events.items(),
-                key=lambda pair: (pair[1].get("global_step", 0), pair[0]),
+                key=lambda pair: pair[1].get("global_step", 0),
             ):
                 signature = (
                     key
@@ -170,12 +186,13 @@ def main():
                 )
                 if signature not in seen:
                     run.log({"sync_event": signature, **values})
-                    run.summary.update(values)
-                    expected.update(values)
                     seen.add(signature)
+                expected.update(values)
             if final_pass:
                 code = json.loads(stop.read_text())["exit_code"]
                 break
+            if len(seen) != previous_count:
+                run.summary.update(expected)
             if not stop.exists():
                 time.sleep(tracking.get("interval", 5))
         expected.update(
@@ -184,10 +201,9 @@ def main():
         run.summary.update(expected)
         run.finish(exit_code=code)
         terminal = "finished" if code == 0 else "failed"
-        write_json(
-            attempt / "wandb-verification.json",
-            verify(wandb, run, expected, tracking.get("finish_timeout", 90), terminal),
-        )
+        verification = verify(wandb, run, expected, tracking.get("finish_timeout", 90), terminal)
+        write_json(attempt / "wandb-verification.json", verification)
+        return verification
     except BaseException:
         run.finish(exit_code=1)
         raise
