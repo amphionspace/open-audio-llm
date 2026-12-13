@@ -41,13 +41,15 @@ def test_only_tsasr_allows_a_per_request_split_point(monkeypatch):
             mm_processor_kwargs=options, media_io_kwargs=media, trust_request_mm_kwargs=False,
         )
 
-    split = {"enroll_seconds": 2.35}
     validate(None)
-    validate(split)
-    assert split == {"enroll_seconds": 2.35}
-    for invalid in (None, [], True, "3"):
+    for seconds in (0.01, 2.35, 30):
+        options = {"enroll_seconds": seconds}
+        validate(options)
+        assert options == {"enroll_seconds": seconds}
+    for invalid in (None, [], True, "3", 0, -2, 0.001, 2.351, 30.01, float("nan"), float("inf")):
         with pytest.raises(VLLMValidationError, match="enroll_seconds"):
             validate({"enroll_seconds": invalid})
+    split = {"enroll_seconds": 2.35}
     with pytest.raises(VLLMValidationError, match="mm_processor_kwargs"):
         validate({**split, "max_length": 480000})
     with pytest.raises(VLLMValidationError, match="media_io_kwargs"):

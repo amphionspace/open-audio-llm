@@ -10,9 +10,12 @@ def _validate_tsasr_request_mm_kwargs(*, mm_processor_kwargs, media_io_kwargs, t
     from vllm.exceptions import VLLMValidationError
 
     if mm_processor_kwargs and mm_processor_kwargs.keys() == {"enroll_seconds"}:
-        seconds = mm_processor_kwargs["enroll_seconds"]
-        if isinstance(seconds, bool) or not isinstance(seconds, (int, float)):
-            raise VLLMValidationError("enroll_seconds must be a number", parameter="mm_processor_kwargs")
+        from open_audio_llm.tsasr.concat_audio import transport_split_samples
+
+        try:
+            transport_split_samples(mm_processor_kwargs["enroll_seconds"])
+        except ValueError as exc:
+            raise VLLMValidationError(str(exc), parameter="mm_processor_kwargs") from exc
         mm_processor_kwargs = None
     validate_request_mm_kwargs(
         mm_processor_kwargs=mm_processor_kwargs,
