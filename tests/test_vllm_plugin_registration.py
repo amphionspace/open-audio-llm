@@ -95,3 +95,8 @@ def test_only_tsasr_allows_a_per_request_split_point(monkeypatch):
         validate({**split, "max_length": 480000})
     with pytest.raises(VLLMValidationError, match="media_io_kwargs"):
         validate(split, {"audio": {"sample_rate": 16000}})
+
+    monkeypatch.delenv("AMPHION_TSASR_INSERT_SEP")
+    register()
+    with pytest.raises(VLLMValidationError, match="mm_processor_kwargs"):
+        validate(split)
