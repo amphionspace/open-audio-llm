@@ -49,10 +49,10 @@ def test_online_synthetic_stream_needs_audit_and_real_evidence(tmp_path):
     assert result["pass"]
     effect = tmp_path / "effect.json"
     effect.write_text(json.dumps({"kind": "effect", "differences": {"x": {"verdict": "supported"}},
-                                  "synthetic_sources": ["police_scene_bench@v1-20261028"]}))
+                                  "sources": ["police_scene_bench@v1-20261028"], "synthetic_sources": ["police_scene_bench@v1-20261028"]}))
     s = stream(gen, audit={"path": str(out / "audit.json")}, real_benefit={"path": str(effect)})
     assert any("on synthetic sets" in p for p in ds.stream_problems(s))
-    effect.write_text(json.dumps({"kind": "effect", "differences": {"x": {"verdict": "supported"}}, "synthetic_sources": []}))
+    effect.write_text(json.dumps({"kind": "effect", "differences": {"x": {"verdict": "supported"}}, "sources": ["real_dialog@v1"], "synthetic_sources": []}))
     assert ds.stream_problems(s) == []
     gen.write_text(gen.read_text() + "# changed\n")
     assert any("changed since declared" in p for p in ds.stream_problems(s))
@@ -69,7 +69,7 @@ def test_training_uses_audited_streams_from_the_execution_record(tmp_path, capsy
     gen = generator(tmp_path)
     audit(tmp_path, gen)
     effect = tmp_path / "effect.json"
-    effect.write_text(json.dumps({"kind": "effect", "differences": {"x": {"verdict": "supported"}}, "synthetic_sources": []}))
+    effect.write_text(json.dumps({"kind": "effect", "differences": {"x": {"verdict": "supported"}}, "sources": ["real_dialog@v1"], "synthetic_sources": []}))
     worker = tmp_path / "worker.py"
     worker.write_text(f"import os, pathlib\npathlib.Path('source').write_text(os.environ[{ds.ENV!r}])\n")
     path = tmp_path / "recipe.yaml"
@@ -130,3 +130,22 @@ def test_data_risks_need_a_reason(monkeypatch, tmp_path):
     assert "machine_text" in ds.data_risk_problems(config)[0]
     config["data_risks_accepted"] = {"machine_text": "阿语 Emilia2 机器转写，双引擎清洗后使用"}
     assert ds.data_risk_problems(config) == []
+
+
+def test_trainer_data_configs_must_be_declared_and_carried_streams_skip_only_the_gain_proof(tmp_path):
+    data = tmp_path / "ce.yaml"
+    data.write_text("catalog: c\ntrain:\n- {dataset_id: d, version: v}\n")
+    config = {"task": {"kind": "train"}, "parameters": {"ce_data": str(data)}}
+    assert "no data_streams entry declares" in ds.launch_problems(config)[0]
+    previous = tmp_path / "attempts/001"
+    previous.mkdir(parents=True)
+    (previous / "effective.yaml").write_text(f"parameters:\n  ce_data: {data}\n")
+    (previous / "status.json").write_text(json.dumps({"execution": "completed"}))
+    stream = {"name": "ce", "online": False, "construction": ["real_recording", "simulated_mix"],
+              "text_source": "human_final", "answer": "other", "data_config": str(data),
+              "carried_from": {"path": str(previous / "effective.yaml")}}
+    config["data_streams"] = [stream]
+    problems = ds.launch_problems(config)
+    assert problems and all("listening audit" in p for p in problems)  # audit still needed, no real-gain proof
+    del stream["carried_from"]
+    assert any("gain on real data" in p for p in ds.launch_problems(config))

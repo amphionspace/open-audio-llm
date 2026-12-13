@@ -162,7 +162,21 @@ METRICS = {
     "inserted_rate": (lambda r: r["inserted"], lambda r: r["units"]),
     "inserted": (lambda r: r["inserted"], lambda r: 1),
     "nonempty": (lambda r: r["nonempty"], lambda r: 1),
+    "value": (lambda r: r["value"], lambda r: 1),  # per-item scores (load_scores)
 }
+
+
+def load_scores(path):
+    """{id: row} from per-item scores of an analysis (JSONL {"id", "value"[, "cluster", "source"]}), so white-box or
+    custom measurements go through the same paired, cluster-resampled effect and calibration as eval runs (metric
+    "value"). Items without a cluster are independent."""
+    rows = {}
+    for line in Path(path).read_text().splitlines():
+        r = json.loads(line)
+        cluster = str(r.get("cluster", r["id"]))
+        rows[r["id"]] = {"id": r["id"], "cluster": cluster, "reference": cluster, "value": float(r["value"]),
+                         "source": r.get("source", ""), "reference_kind": "human"}
+    return rows
 
 
 def compare(base, cand, metric):
