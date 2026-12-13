@@ -829,6 +829,20 @@ def test_cluster_submission_failure_is_recorded(tmp_path):
     assert "quota denied" in status["error"]
 
 
+def test_missing_tracker_interpreter_preserves_worker_exit_and_backfill(tmp_path, monkeypatch):
+    path, config = recipe(tmp_path, code=37)
+    missing = str(tmp_path / "missing-tracker-python")
+    config["tracking"] = {"enabled": True, "python": missing}
+    path.write_text(yaml.safe_dump(config))
+    monkeypatch.setattr("open_audio_llm.cli.TRACKER_RESTART_SECONDS", 0)
+    assert main(["prepare", "--config", str(path)]) == 37
+    attempt = tmp_path / "tasks/prepare/attempts/001"
+    status = json.loads((attempt / "status.json").read_text())
+    assert status["process_exit_code"] == status["exit_code"] == 37
+    assert missing in status["tracking"] and "open_audio_llm.run_tracking" in status["tracking"]
+    assert json.loads((attempt / "tracking-stop.json").read_text()) == {"exit_code": 37}
+
+
 def test_wandb_failure_never_stops_the_run(tmp_path, monkeypatch):
     """W&B is only a record: a recorder that cannot start or dies leaves the run, its exit code and status alone."""
     path, config = recipe(tmp_path)
