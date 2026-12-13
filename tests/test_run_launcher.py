@@ -1115,6 +1115,76 @@ def test_cluster_train_submits_job_and_records_it(tmp_path):
     assert "sk-test" not in "".join(args)
 
 
+@pytest.mark.parametrize("entry", ["train", "experiment", "resume"])
+def test_cluster_rechecks_an_active_attempt_before_resubmitting(tmp_path, capsys, entry):
+    path, config = cluster_recipe(tmp_path)
+    config["task"]["resume_supported"] = True
+    path.write_text(yaml.safe_dump(config))
+    args = ["train", "--config", str(path)]
+    assert main(args) == 0
+    attempt = tmp_path / "tasks/prepare/attempts/001"
+    record = attempt / "status.json"
+    state = "QUEUEING"
+    if entry == "experiment":
+        manifest = tmp_path / "experiment.yaml"
+        manifest.write_text(yaml.safe_dump({"tasks": [{"id": "train", "config": path.name}]}))
+        args = ["experiment", "run", "--config", str(manifest), "--task", "train"]
+        record.write_text(json.dumps({"execution": "running", "history": [json.loads(record.read_text())]}))
+        state = "RUNNING"
+    if entry == "resume":
+        args += ["--resume", str(attempt)]
+    saved = record.read_bytes()
+    remote = {"name": "pt-test1234", "workspace_name": "workspace-test", "state": state}
+    (tmp_path / "sco/bin/sco").write_text(
+        '#!/bin/sh\n' 'printf "%s\\n" "$@" > "$SCO_HOME/args"\n'
+        f"echo '{json.dumps(remote)}'\n"
+    )
+    assert main([*args, "--dry-run"]) == 0
+    assert (tmp_path / "sco/args").read_text().splitlines()[2] == "create"
+    assert main(args) == 2
+    error = capsys.readouterr().err
+    assert "pt-test1234" in error and state in error
+    assert (tmp_path / "sco/args").read_text().splitlines()[2] == "describe"
+    assert record.read_bytes() == saved
+    assert not (attempt.parent / "002").exists()
+
+
+def test_cluster_allows_new_attempt_after_suspension(tmp_path, monkeypatch):
+    from open_audio_llm import cluster
+
+    path, _ = cluster_recipe(tmp_path)
+    args = ["train", "--config", str(path)]
+    assert main(args) == 0
+    attempts = tmp_path / "tasks/prepare/attempts"
+    previous = (attempts / "001/status.json").read_bytes()
+    monkeypatch.setattr(cluster, "job_status", lambda path, attempt: {"job": "pt-test1234", "acp_state": "SUSPENDED"})
+    assert main(args) == 0
+    assert json.loads((attempts / "002/status.json").read_text())["execution"] == "submitted"
+    assert (attempts / "001/status.json").read_bytes() == previous
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_cluster_stops_when_the_previous_job_cannot_be_confirmed(tmp_path, monkeypatch, changed):
+    from open_audio_llm import cluster
+
+    path, _ = cluster_recipe(tmp_path)
+    args = ["train", "--config", str(path)]
+    assert main(args) == 0
+
+    def describe(config_path, attempt):
+        if not changed:
+            raise subprocess.TimeoutExpired("sco", 30)
+        record = attempt / "status.json"
+        status = json.loads(record.read_text())
+        status["cluster"]["job"] = "pt-new-job"
+        record.write_text(json.dumps(status))
+        return {"job": "pt-test1234", "acp_state": "SUSPENDED"}
+
+    monkeypatch.setattr(cluster, "job_status", describe)
+    assert main(args) == 2
+    assert not (tmp_path / "tasks/prepare/attempts/002").exists()
+
+
 @pytest.mark.parametrize("extra", [["--dry-run"], []])
 def test_cluster_rejects_an_attempt_outside_storage_before_submission(tmp_path, capsys, extra):
     path, config = cluster_recipe(tmp_path)
