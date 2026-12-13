@@ -138,11 +138,11 @@ def _get_feat_extract_output_lengths(n_frames: int) -> int:
     return int(output_lengths)
 
 
-def _get_n_audio_tokens(wav, hop_length: int) -> int:
+def _get_n_audio_tokens(wav, hop_length: int, min_length: int) -> int:
     """Count placeholders from the same decoded waveform used for features."""
     # Fixed-window padding keeps the final partial hop in the attention mask.
     # Speed perturbation frequently produces these non-aligned lengths.
-    n_frames = (len(wav) + hop_length - 1) // hop_length
+    n_frames = (max(len(wav), min_length) + hop_length - 1) // hop_length
     return max(1, _get_feat_extract_output_lengths(n_frames))
 
 
@@ -511,6 +511,7 @@ class Qwen3ASRTemplate(Template):
             n_tokens = _get_n_audio_tokens(
                 wav,
                 hop_length=self._hop_length,
+                min_length=getattr(self.feature_extractor, 'min_length', 0),
             )
         return ['<|audio_start|>'] + ['<|audio_pad|>'] * n_tokens + ['<|audio_end|>']
 
@@ -606,6 +607,8 @@ class Qwen3ASRTemplate(Template):
             raise ValueError(
                 f'Qwen3ASRTemplate: load_audio failed for '
                 f'{inputs.audios!r}: {e}') from e
+        if any(len(wav) == 0 for wav in audios):
+            raise ValueError('Qwen3ASRTemplate: zero-length audio before feature extraction')
 
         # replace_tag and feature extraction share this decode. Keep the
         # waveforms off extra_kwargs so they cannot leak into training rows.
