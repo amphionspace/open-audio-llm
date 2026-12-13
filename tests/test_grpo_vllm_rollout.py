@@ -222,6 +222,33 @@ def test_rollout_preflight_preserves_environment_on_failure(monkeypatch, sep, un
     assert os.environ["VLLM_ENABLE_V1_MULTIPROCESSING"] == "1"
 
 
+@pytest.mark.parametrize("fail", [False, True])
+def test_rollout_startup_leaves_the_training_allocator_unchanged(monkeypatch, fail):
+    config = "expandable_segments:False,max_split_size_mb:256"
+    monkeypatch.setenv("PYTORCH_CUDA_ALLOC_CONF", config)
+    monkeypatch.setenv("AMPHION_TSASR_INSERT_SEP", "0")
+    monkeypatch.setenv("OPEN_AUDIO_LLM_TARGET_SOT_VLLM", "0")
+    monkeypatch.setenv("VLLM_ENABLE_V1_MULTIPROCESSING", "1")
+    tokenizer = SimpleNamespace(unk_token_id=None, convert_tokens_to_ids=lambda tokens: [1, 2, 3])
+    engine = SimpleNamespace(template=SimpleNamespace(tokenizer=tokenizer))
+    constructor = Mock(side_effect=RuntimeError("startup") if fail else None)
+    allocator = Mock()
+    modules = {"vllm": SimpleNamespace(LLM=constructor), "swift.rlhf_trainers.utils": allocator}
+    with (
+        patch.dict("sys.modules", modules),
+        patch("open_audio_llm.integrations.ms_swift.grpo_vllm_rollout.version", return_value="0.32.0"),
+        patch("open_audio_llm.integrations.vllm.plugin.register"),
+    ):
+        options = {"gpu_memory_utilization": 0.1, "max_model_len": 32, "max_num_seqs": 1, "seed": 0}
+        if fail:
+            with pytest.raises(RuntimeError, match="startup"):
+                VllmAudioRolloutEngine(engine, "unused", **options)
+        else:
+            VllmAudioRolloutEngine(engine, "unused", **options)
+    allocator.set_expandable_segments.assert_not_called()
+    assert os.environ["PYTORCH_CUDA_ALLOC_CONF"] == config
+
+
 @pytest.mark.parametrize("temperature", [0.0, 0.001, 2.1, float("nan")])
 def test_rollout_rejects_incompatible_temperatures_before_engine_init(temperature):
     trainer = SimpleNamespace(args=SimpleNamespace(temperature=temperature))
