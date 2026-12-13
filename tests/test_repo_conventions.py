@@ -49,6 +49,17 @@ def test_catalog_installations_use_the_contract_revision_tested_in_ci():
     assert contract(extras["lance"]) == tested
 
 
+def test_catalog_examples_do_not_shadow_the_installed_contract():
+    from open_audio_llm.run_config import resolve_values
+
+    sibling = ROOT.parent / "audio-data-contract/src"
+    for name in tracked("examples/configs/train/*.yaml", "examples/configs/prepare/*.yaml"):
+        path = ROOT / name
+        runtime = yaml.safe_load(path.read_text())["runtime"]
+        paths = resolve_values(runtime.get("pythonpath", []), path.parent)
+        assert str(sibling) not in paths, name
+
+
 def test_experiment_roots_hold_only_the_standard_entries():
     files = [Path(f) for f in tracked("runs")]
     roots = {f.parent for f in files if len(f.parts) == 3 and f.name == "experiment.yaml"}
