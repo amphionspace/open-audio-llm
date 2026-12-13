@@ -166,7 +166,8 @@ def _carried(stream):
     """True when the stream is carried over unchanged from an earlier completed training (``carried_from``: its
     effective.yaml uses the same data config or generator): a new synthetic stream must show a real-data gain, a stream
     that already trained earlier rounds keeps its listening audit but not that proof. Otherwise None or a problem."""
-    source = (stream.get("carried_from") or {}).get("path")
+    source = stream.get("carried_from")
+    source = source.get("path") if isinstance(source, dict) else source  # {path: ...} is resolved to a string
     if not source:
         return None
     p = Path(source)
