@@ -328,6 +328,7 @@ def test_tsasr_profile_reserves_enrollment_and_mixture(monkeypatch):
     processor = object.__new__(backend.Qwen3ASRMultiModalProcessor)
     processor.info = SimpleNamespace(
         ctx=SimpleNamespace(tokenizer=None),
+        get_hf_config=lambda: SimpleNamespace(audio_config=SimpleNamespace(n_window=50)),
         get_hf_processor=lambda: SimpleNamespace(audio_token="<audio>"),
         get_feature_extractor=lambda: extractor,
         parse_mm_data=lambda data, validate: parser.parse_mm_data(data),

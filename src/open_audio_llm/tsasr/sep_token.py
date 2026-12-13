@@ -17,44 +17,41 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from open_audio_llm.integrations.hf.qwen3_audio import qwen3_output_lengths
+
 SEP_TOKENS = 1
 SEP_INIT_STD = 0.02
 _ENV_INSERT = "AMPHION_TSASR_INSERT_SEP"
 
 
-def conv_token_count(n_frames: int) -> int:
+def conv_token_count(n_frames: int, n_window: int = 50) -> int:
     """Whisper conv + chunked encoder token count (no SEP)."""
-    n_frames = int(n_frames)
-    leave = n_frames % 100
-    feat_lengths = (leave - 1) // 2 + 1
-    return int(((feat_lengths - 1) // 2 + 1 - 1) // 2 + 1 + (n_frames // 100) * 13)
+    return qwen3_output_lengths(int(n_frames), n_window)
 
 
-def feat_extract_output_lengths(input_lengths: torch.Tensor) -> torch.Tensor:
+def feat_extract_output_lengths(input_lengths: torch.Tensor, n_window: int = 50) -> torch.Tensor:
     """Tensor form of ``conv_token_count`` (same formula as Qwen3-ASR)."""
-    input_lengths = input_lengths.to(dtype=torch.long)
-    leave = input_lengths % 100
-    feat_lengths = (leave - 1) // 2 + 1
-    return ((feat_lengths - 1) // 2 + 1 - 1) // 2 + 1 + (input_lengths // 100) * 13
+    return qwen3_output_lengths(input_lengths.long(), n_window)
 
 
 def audio_token_count(
     n_frames: int,
     insert_sep: bool,
     enroll_n_frames: int = 0,
+    n_window: int = 50,
 ) -> int:
     """LLM audio-pad count.
 
-    TS-ASR: ``conv(enroll) + 1 + conv(mix)``. When enroll is a multiple of 100
+    TS-ASR: ``conv(enroll) + 1 + conv(mix)``. When enroll is a multiple of ``2 * n_window``
     frames this equals ``conv(enroll+mix) + 1``.
     """
     n_frames = int(n_frames)
     enroll = int(enroll_n_frames or 0)
     if insert_sep and enroll > 0:
         mix = max(n_frames - enroll, 0)
-        return conv_token_count(enroll) + SEP_TOKENS + conv_token_count(mix)
-    n = conv_token_count(n_frames)
-    return n + SEP_TOKENS if insert_sep else n
+        return conv_token_count(enroll, n_window) + SEP_TOKENS + conv_token_count(mix, n_window)
+    count = conv_token_count(n_frames, n_window)
+    return count + SEP_TOKENS if insert_sep else count
 
 
 def tsasr_sep_enabled() -> bool:
@@ -337,7 +334,7 @@ def transformer_window_aftercnn(tower: nn.Module) -> int:
     """cu_seqlens window size after conv. Independent of enroll/mix split."""
     chunk_frames = int(tower.n_window) * 2
     factor = int(tower.n_window_infer) // chunk_frames
-    return conv_token_count(chunk_frames) * factor
+    return conv_token_count(chunk_frames, tower.n_window) * factor
 
 
 def expand_enroll_mix_lens(feature_lens, enroll_n_frames):
@@ -415,7 +412,7 @@ def conv_pack_features(tower: nn.Module, input_features: torch.Tensor, feature_l
     # Length arithmetic stays where the lengths are: host lengths (vLLM) need no GPU sync for
     # the .item()/.tolist() calls below; device lengths (training) behave as before.
     feature_lens = feature_lens.to(dtype=torch.long)
-    aftercnn_lens = feat_extract_output_lengths(feature_lens)
+    aftercnn_lens = feat_extract_output_lengths(feature_lens, tower.n_window)
     chunk_size = int(tower.n_window) * 2
     chunk_num = torch.ceil(feature_lens / chunk_size).long()
     chunk_lengths = torch.tensor(
@@ -429,7 +426,7 @@ def conv_pack_features(tower: nn.Module, input_features: torch.Tensor, feature_l
 
     chunk_list = input_features.T.split(chunk_lengths.tolist(), dim=0)
     padded_feature = nn.utils.rnn.pad_sequence(chunk_list, batch_first=True).transpose(1, 2)
-    feature_lens_after_cnn = feat_extract_output_lengths(chunk_lengths)
+    feature_lens_after_cnn = feat_extract_output_lengths(chunk_lengths, tower.n_window)
     padded_mask_after_cnn = nn.utils.rnn.pad_sequence(
         [
             torch.ones(int(length), dtype=torch.bool, device=padded_feature.device)
