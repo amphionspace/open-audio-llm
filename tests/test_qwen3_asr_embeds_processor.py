@@ -337,16 +337,26 @@ def test_amphion_uses_checkpoint_prompt_embeddings_around_audio(monkeypatch):
     torch.testing.assert_close(model.embed_input_ids(ids[:4]), embeddings[:4])
 
 
-def test_funasr_transcription_uses_request_metadata():
+@pytest.mark.parametrize("prompt, language, hotwords", [
+    ("Language: zh\nHotwords: Amphion", "中文", "Amphion"),
+    ("Hotwords: \r\nLanguage: zh\r\n", "中文", None),
+    ("Language:\nHotwords:甲,乙", "英文", "甲, 乙"),
+    ("Hotwords:\nTranscribe the following audio.", "英文", None),
+])
+def test_funasr_transcription_uses_request_metadata(prompt, language, hotwords):
     from vllm.config.speech_to_text import SpeechToTextParams
 
     from open_audio_llm.integrations.vllm.plugin.funasr.funasr_model import FunASRForVLLM
 
     params = SpeechToTextParams(
         audio=np.zeros(16000, dtype=np.float32), stt_config=SimpleNamespace(sample_rate=16000),
-        model_config=None, language="en", request_prompt="Language: zh\nHotwords: Amphion",
+        model_config=None, language="en", request_prompt=prompt,
     )
     result = FunASRForVLLM.get_generation_prompt(params)
-    assert "Amphion" in result["prompt"] and "中文" in result["prompt"]
+    assert f"语音转写成{language}" in result["prompt"]
+    if hotwords:
+        assert f"热词列表：[{hotwords}]" in result["prompt"]
+    else:
+        assert "热词列表" not in result["prompt"]
     audio, rate = result["multi_modal_data"]["audio"]
     assert audio is params.audio and rate == 16000
