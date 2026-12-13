@@ -1,5 +1,6 @@
 """Render concrete Compose files from a deployment YAML, without env interpolation."""
 
+import re
 import shlex
 import subprocess
 from pathlib import Path
@@ -42,7 +43,8 @@ def render(path):
                 raise ValueError("Model mounts must remain read-only")
         if not service.get("gpus"):
             raise ValueError("Serving deployment must specify GPUs")
-    if "${" in yaml.safe_dump(compose):
+    rendered = yaml.safe_dump(compose)
+    if "${" in rendered or re.search(r"\$[A-Za-z_]", rendered.replace("$$", "")):
         raise ValueError("Business environment interpolation is not supported")
     return config, compose
 
