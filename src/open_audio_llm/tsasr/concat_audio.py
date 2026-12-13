@@ -176,7 +176,7 @@ def split_enroll_mix_wav(
     if enroll_sec is None:
         enroll_sec = configured_enroll_sec()
     n_enroll = enroll_n_samples(enroll_sec, sr)
-    wav = np.asarray(wav, dtype=np.float32).reshape(-1)
+    wav = mono_waveform(wav)
     if wav.shape[0] <= n_enroll:
         return _crop_or_pad(wav, n_enroll), np.zeros(0, dtype=np.float32)
     return wav[:n_enroll], wav[n_enroll:]
