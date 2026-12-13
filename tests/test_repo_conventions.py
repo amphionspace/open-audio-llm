@@ -5,6 +5,11 @@ from pathlib import Path
 import yaml
 from packaging.requirements import Requirement
 
+try:
+    import tomllib
+except ModuleNotFoundError:
+    import tomli as tomllib
+
 ROOT = Path(__file__).parents[1]
 # docs/guides/experiments.md: an experiment root holds only these entries.
 EXPERIMENT_ROOT_ENTRIES = {"README.md", "experiment.yaml", "configs", "scripts", "tasks", "shared", "tracking"}
@@ -30,6 +35,18 @@ def test_constraints_hold_only_canonical_pins():
                 requirement = Requirement(line)
                 assert not requirement.extras, f"{path.name}: {line}"
                 assert requirement.name == requirement.name.lower(), f"{path.name}: {line}"
+
+
+def test_catalog_installations_use_the_contract_revision_tested_in_ci():
+    def contract(requirements):
+        return next(Requirement(line) for line in requirements if line.startswith("audio-data-contract"))
+
+    extras = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["optional-dependencies"]
+    tested = contract((ROOT / "requirements-ci.txt").read_text().splitlines())
+    assert tested.url
+    assert contract((ROOT / "requirements.txt").read_text().splitlines()).url == tested.url
+    assert contract(extras["data"]).url == tested.url
+    assert contract(extras["lance"]) == tested
 
 
 def test_experiment_roots_hold_only_the_standard_entries():
