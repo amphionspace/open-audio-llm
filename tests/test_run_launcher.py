@@ -547,6 +547,21 @@ def test_preflight_and_worker_keep_paths_from_the_source_data_recipe(tmp_path):
     assert frozen["interference_sources"][0]["lookalike_table"] == str(source.parent / "matches.json")
 
 
+def test_freezing_manifest_inputs_keeps_the_original_data_directory(tmp_path):
+    path, config = recipe(tmp_path)
+    source = tmp_path / "inputs/data.yaml"
+    source.parent.mkdir()
+    source.write_text("train: {manifests: [speech.jsonl], seconds: 30}\nvalidation: {manifests: [dev.jsonl]}\n")
+    config["data"] = {"config": {"path": "inputs/data.yaml"}}
+    path.write_text(yaml.safe_dump(config))
+    assert main(["prepare", "--config", str(path)]) == 0
+    snapshot = tmp_path / "tasks/prepare/attempts/001/data-effective.yaml"
+    assert yaml.safe_load(snapshot.read_text()) == {
+        "train": {"manifests": [str(source.parent / "speech.jsonl")], "seconds": 30},
+        "validation": {"manifests": [str(source.parent / "dev.jsonl")]},
+    }
+
+
 def test_missing_data_input_is_recorded_as_failed_startup(tmp_path):
     path, config = recipe(tmp_path)
     config["data"] = {"config": {"path": "missing.yaml"}}

@@ -132,6 +132,38 @@ def test_data_risks_need_a_reason(monkeypatch, tmp_path):
     assert ds.data_risk_problems(config) == []
 
 
+def test_manifest_inputs_need_every_undeclared_risk_for_each_stream(tmp_path, monkeypatch):
+    monkeypatch.setitem(sys.modules, "audio_data_contract", None)
+    data = tmp_path / "distill.yaml"
+    data.write_text("train: {manifests: [speech.jsonl, noise.jsonl], seconds: 30}\nvalidation: {manifests: [dev.jsonl]}\n")
+    for name in ("speech.jsonl", "noise.jsonl", "dev.jsonl"):
+        (tmp_path / name).touch()
+    risks = {"undeclared", "unknown_audio", "unknown_text", "unknown_speaker", "not_for_training"}
+    assert ds.catalog_risks(data) == {risk: ["speech.jsonl", "noise.jsonl"] for risk in risks}
+    config = {"task": {"kind": "train"}, "data": {"config": str(data)}}
+    reasons = {risk: "Reviewed the sources for this training task" for risk in risks}
+    config["data_risks_accepted"] = {**reasons, "unknown_text": "short"}
+    problems = ds.data_risk_problems(config, before_submission=True)
+    assert len(problems) == 1 and "unknown_text" in problems[0] and "2 sources" in problems[0]
+    config["data_risks_accepted"] = reasons
+    config["data_streams"] = [{"name": "extra", "data_config": str(data)}]
+    assert len(ds.data_risk_problems(config)) == len(risks)
+    config["data_streams"][0]["risks_accepted"] = reasons
+    assert ds.data_risk_problems(config) == []
+    config["preflight"] = [{"module": "open_audio_llm.data.catalog_cache"}]
+    assert "catalog_cache" in ds.data_risk_problems(config, before_submission=True)[0]
+    (tmp_path / "dev.jsonl").unlink()
+    assert "dev.jsonl" in ds.data_risk_problems(config)[0]
+
+
+@pytest.mark.parametrize("manifests", [[], "not-a-list.jsonl", [None]])
+def test_invalid_manifest_lists_are_rejected(tmp_path, manifests):
+    data = tmp_path / "distill.yaml"
+    data.write_text(yaml.safe_dump({"train": {"manifests": manifests}}))
+    with pytest.raises(ValueError, match="train.manifests"):
+        ds.catalog_risks(data)
+
+
 def test_trainer_data_configs_must_be_declared_and_carried_streams_skip_only_the_gain_proof(tmp_path):
     data = tmp_path / "ce.yaml"
     data.write_text("catalog: c\ntrain:\n- {dataset_id: d, version: v}\n")

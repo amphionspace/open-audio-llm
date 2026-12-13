@@ -41,6 +41,7 @@ TEXT_SOURCES = {"human", "human_final", "machine", "model_output", "tts_script",
 ANSWERS = {"asr_all", "ts_target", "asr_hotwords", "other"}
 SYNTHETIC = {"concatenated", "tts", "simulated_mix", "unknown"}
 TRUSTED_TEXT = {"human", "human_final", "none"}
+UNDECLARED_RISKS = ("undeclared", "unknown_audio", "unknown_text", "unknown_speaker", "not_for_training")
 ENV = "OPEN_AUDIO_LLM_DATA_STREAMS"
 MIN_HEARD = 30
 MAX_BAD = 0.05
@@ -128,20 +129,38 @@ def _risk_problems(data_config, accepted, what, *, cache_steps=()):
     try:
         risks = catalog_risks(data_config, cache_steps=cache_steps)
     except (ImportError, RuntimeError, OSError, KeyError, ValueError) as exc:
-        return [f"{what}: cannot load catalog inputs ({exc})"]
+        return [f"{what}: cannot load data inputs ({exc})"]
     accepted = accepted or {}
     return [f"{what}: data risk {risk} ({len(src)} sources, e.g. {', '.join(src[:3])}) is not accepted with a reason"
             for risk, src in sorted(risks.items()) if len(str(accepted.get(risk) or "").strip()) < 10]
 
 
+def manifest_files(section, sources):
+    files = sources.get("manifests") if isinstance(sources, dict) else None
+    if not isinstance(files, list) or not files or not all(isinstance(name, str) and name.strip() for name in files):
+        raise ValueError(f"{section}.manifests must be a non-empty list of paths")
+    return files
+
+
 def catalog_risks(data_config, *, cache_steps=()):
-    """{risk: [dataset@version ...]} of the train sources of a data config (audio-data-contract provenance)."""
+    """Training risks by source, treating raw manifests as having no declared provenance."""
+    path = Path(data_config).resolve()
+    config = yaml.safe_load(path.read_text())
+    if isinstance(config.get("train"), dict):
+        if "catalog" in config or cache_steps:
+            raise ValueError("Catalog and catalog_cache require a list of catalog training sources")
+        for section in ("train", "validation"):
+            if section in config:
+                for name in manifest_files(section, config[section]):
+                    manifest = path.parent / Path(name).expanduser()
+                    if not manifest.is_file():
+                        raise ValueError(f"Missing {section} manifest: {manifest}")
+        return {risk: config["train"]["manifests"] for risk in UNDECLARED_RISKS}
+
     import audio_data_contract as adc
 
     if not hasattr(adc, "provenance_of"):
         raise RuntimeError("audio-data-contract has no provenance_of (needs amphionspace/audio-data-contract#462)")
-    path = Path(data_config).resolve()
-    config = yaml.safe_load(path.read_text())
     roots = adc.load_roots(path.parent / config["roots"]) if config.get("roots") else None
     catalog = adc.load_catalog(path.parent / config["catalog"])
     if cache_steps:

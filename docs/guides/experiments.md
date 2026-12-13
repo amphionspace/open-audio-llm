@@ -135,6 +135,7 @@ evidence: {record: {path: evidence.yaml}}   # 或 {waiver: "为什么这一轮�
   - 训练器自己读的数据配置（写在任务参数里的 CE / 回放配置等）必须在 `data_streams` 里声明，漏一个就拒绝；
   - 原样沿用自已完成训练的流写 `carried_from: {path: 那次执行的 effective.yaml}`（须用同一份数据配置或生成器），免去“真实数据收益”证明，但听审照样要做；新加的合成流不能这样免。
   - `data.config` 和各流 `data_config` 的来源风险（未声明、合成音频、机器文本等，`provenance_of(...).training_risks()`）要在 `data_risks_accepted` / `risks_accepted` 里逐项写理由。
+  - 直接读取音频清单的训练器可在数据配置中使用 `train: {manifests: [lists/train.jsonl]}`，`validation` 同理。路径相对数据配置所在目录解析，启动前检查文件是否存在。每份训练清单都按来源未声明处理，即使只读取音频，也需要为 `undeclared`、`unknown_audio`、`unknown_text`、`unknown_speaker` 和 `not_for_training` 分别说明理由。该格式不能与 Catalog 或 `catalog_cache` 预检混用。
 - **训练器**：开启在线流前调 `data_streams.approve(name, files)`，配置里没声明、或生成代码和声明的不一致，就直接报错；生成每条样本时用 `check_answer` 按片段重建应有答案（普通识别取全部听得清的保留片段，TS 只取注册人，缺席为空），对不上就报错。
 - **抽样听审**：
   1. `open-audio-llm data-audit render --generator 文件:函数 --files 生成器文件 --n 40 --out 目录`：按固定种子渲染样本，生成 amphion-data 听审页，答案和音频并排；
