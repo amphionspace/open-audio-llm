@@ -27,7 +27,7 @@ audio 路径与 Triton embedding 路径输出一致。
 - `examples/serve/vllm/serve.sh`
   默认读取 `examples/configs/serve/vllm.yaml`，其中已开启 `--enable-mm-embeds` 和 Qwen3-ASR 插件。
 - `examples/serve/vllm/validate_triton_bypass.py`
-  用同一条音频分别请求 raw `input_audio` 和 Triton `audio_embeds`。
+  用同一条音频分别请求 raw `input_audio` 和 Triton `audio_embeds`。示例由 vLLM 按实际 embedding 内容计算缓存键，切换 Triton 编码器后可以区分同一条音频的新旧特征。
 
 ## 安装
 
@@ -100,7 +100,7 @@ PY
 
 ```bash
 source /path/to/miniconda3/etc/profile.d/conda.sh
-conda activate triton
+conda activate vllm-serving-032
 cd /path/to/open-audio-llm
 
 python examples/serve/vllm/validate_triton_bypass.py \

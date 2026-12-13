@@ -16,7 +16,6 @@ import soundfile as sf
 from open_audio_llm.integrations.vllm.triton_audio_embed import (
     DEFAULT_TRITON_MODEL,
     TritonAudioEmbedClient,
-    stable_audio_embed_uuid,
     tensor_to_vllm_audio_embeds_block,
 )
 from open_audio_llm.tsasr.concat_audio import pack_ts_transport_b64
@@ -78,19 +77,15 @@ def _messages_with_triton_embeds(
                 new_content.append(block)
                 continue
             embedding = client.infer_base64_wav(audio_b64, top_k=top_k)
+            frames = embedding.frames
             embeds.append(
                 {
                     "projector_len": embedding.projector_len,
-                    "frames_shape": list(embedding.frames.shape),
+                    "frames_shape": list(frames.shape),
                     "word_list": embedding.word_list,
                 }
             )
-            new_content.append(
-                tensor_to_vllm_audio_embeds_block(
-                    embedding.frames,
-                    uuid=stable_audio_embed_uuid(audio_b64),
-                )
-            )
+            new_content.append(tensor_to_vllm_audio_embeds_block(frames))
         message["content"] = new_content
     return converted, embeds
 
