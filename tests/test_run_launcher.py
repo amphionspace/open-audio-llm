@@ -197,6 +197,22 @@ def test_inference_does_not_fall_back_to_transformers(tmp_path, kind):
     assert main([kind, "--config", str(path), "--dry-run"]) == 2
 
 
+def test_sot_examples_use_the_previous_stage_artifacts(tmp_path):
+    examples = Path(__file__).resolve().parents[1] / "examples/configs"
+
+    def first_attempt(stage):
+        path = examples / stage / "sot.yaml"
+        directory = load_config(path, tmp_path)["recording"]["attempts_dir"]
+        return load_config(path, Path(directory) / "001")
+
+    synthesis = first_attempt("synthesize")
+    preparation = first_attempt("prepare")["task"]["arguments"]
+    training = first_attempt("train")
+    assert preparation["--data-root"] == synthesis["task"]["arguments"]["--output"]
+    prepared = str(Path(preparation["--output"]) / "train-data.yaml")
+    assert training["data"]["config"] == training["preflight"][0]["arguments"]["--data_config"] == prepared
+
+
 def test_audio_rollout_selects_multimodal_architecture(tmp_path, monkeypatch):
     root = Path(__file__).resolve().parents[1]
     flag = "OPEN_AUDIO_LLM_ENABLE_EXPERIMENTAL_VLLM_REGISTRY"
@@ -285,6 +301,19 @@ def test_tsasr_configuration_preserves_sep_and_global_attention_without_ambient_
     )
 
 
+@pytest.mark.parametrize("run_id, expected", [(None, "catalog-sft-003"), ("custom-id", "custom-id")])
+def test_training_worker_uses_recorder_run_id(tmp_path, monkeypatch, run_id, expected):
+    monkeypatch.setenv("WANDB_RUN_ID", "unrelated-run")
+    config = {
+        "runtime": {},
+        "task": {"kind": "train"},
+        "tracking": {"enabled": True, "name": "catalog-sft", "run_id": run_id},
+    }
+    env = child_environment(config, tmp_path / "003/effective.yaml")
+    assert env["WANDB_RUN_ID"] == expected
+    assert env["WANDB_MODE"] == "disabled" and env["WANDB_DISABLED"] == "true"
+
+
 def test_train_requires_tracking_and_generates_distributed_command(tmp_path):
     path, config = recipe(tmp_path)
     config["task"] = {
@@ -298,6 +327,10 @@ def test_train_requires_tracking_and_generates_distributed_command(tmp_path):
     path.write_text(yaml.safe_dump(config))
     assert main(["train", "--config", str(path), "--dry-run"]) == 2
     config["tracking"] = {"enabled": True}
+    path.write_text(yaml.safe_dump(config))
+    with pytest.raises(ValueError, match="Evidence gate"):
+        load_config(path, tmp_path / "attempt")
+    config["evidence"] = {"waiver": "unit test of the launch command only"}
     path.write_text(yaml.safe_dump(config))
     loaded = load_config(path, tmp_path / "attempt")
     assert command(loaded) == [
@@ -386,6 +419,34 @@ def test_http_evaluation_checks_server_without_importing_local_model_runtime(
         backend_preflight(loaded, {})
     with pytest.raises(ValueError, match="runtime version"):
         backend_preflight(loaded, {})
+
+
+def test_training_checks_catalog_in_worker_environment(tmp_path, monkeypatch):
+    path, config = recipe(tmp_path)
+    config["task"]["kind"] = "train"
+    config["runtime"]["pythonpath"] = [{"path": "runtime"}]
+    config["tracking"] = {"enabled": True, "python": str(tmp_path / "missing-tracker")}
+    config["evidence"] = {"waiver": "unit test of the catalog preflight"}
+    config["data"] = {"config": {"path": "data.yaml"}}
+    (tmp_path / "data.yaml").write_text("catalog: catalog\ntrain: []\n")
+    path.write_text(yaml.safe_dump(config))
+    monkeypatch.setitem(sys.modules, "audio_data_contract", None)
+    contract = tmp_path / "runtime/audio_data_contract.py"
+    contract.parent.mkdir()
+    contract.write_text("raise ImportError('training contract unavailable')\n")
+    attempts = tmp_path / "tasks/prepare/attempts"
+    assert main(["train", "--config", str(path)]) == 1
+    status = json.loads((attempts / "001/status.json").read_text())
+    assert status["execution"] == "failed" and "training contract unavailable" in status["error"]
+    assert not (attempts / "001/artifacts/observed.json").exists()
+    contract.write_text(
+        "from pathlib import Path\n"
+        "def load_catalog(path):\n"
+        "    assert path == Path.cwd() / 'catalog'\n"
+        "def provenance_of(): pass\n"
+    )
+    assert main(["train", "--config", str(path)]) == 0
+    assert (attempts / "002/artifacts/observed.json").is_file()
 
 
 def test_preflight_and_worker_keep_paths_from_the_source_data_recipe(tmp_path):
@@ -670,6 +731,7 @@ def cluster_recipe(tmp_path):
         pythonpath=[{"path": "."}],
     )
     config["tracking"] = {"enabled": True, "name": "acp-test"}
+    config["evidence"] = {"waiver": "unit test of cluster submission only"}
     config["cluster"] = {
         "kind": "acp",
         "sco_home": {"path": "sco"},
@@ -777,7 +839,7 @@ def test_cluster_rejects_paths_the_container_cannot_see(tmp_path):
 
 
 def test_cluster_nodes_join_torchrun_with_platform_layout(tmp_path, monkeypatch):
-    from open_audio_llm import cluster
+    from open_audio_llm import cluster, data_streams
 
     path, _ = cluster_recipe(tmp_path)
     attempt = tmp_path / "tasks/prepare/attempts/001"
@@ -795,10 +857,11 @@ def test_cluster_nodes_join_torchrun_with_platform_layout(tmp_path, monkeypatch)
     launched = []
     monkeypatch.setattr(
         subprocess, "run",
-        lambda cmd, **k: launched.append(cmd) or subprocess.CompletedProcess(cmd, 0),
+        lambda cmd, **kwargs: launched.append((cmd, kwargs["env"])) or subprocess.CompletedProcess(cmd, 0),
     )
     assert cluster.run(attempt) == 0
-    cmd = launched[0]
+    cmd, environment = launched[0]
+    assert environment[data_streams.ENV] == str(attempt / "effective.yaml")
     assert cmd[cmd.index("--nnodes") + 1] == "2"
     assert cmd[cmd.index("--node_rank") + 1] == "1"
     assert cmd[cmd.index("--master_addr") + 1] == "10.0.0.1"

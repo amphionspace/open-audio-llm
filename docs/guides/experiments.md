@@ -91,3 +91,48 @@ Compose 使用 `open-audio-llm deploy --config examples/configs/deploy/vllm.yaml
 - 配比除了任务权重，还要按独特内容统计重复遍数：同一段音频的不同窗长、声道视角和增强版本算同一份内容。实验 README 写明每轮遍数和整条模型链的累计遍数（算法见 `docs/guides/training.md`）。重复遍数是超参数，不设固定上限，由评测决定，所以评测必须能反映它。
 - 评测要能看出模型是否背熟了数据：选模面板除了没训过的 dev / test，还要包含一份训过数据的固定抽样，并用同一口径报告两者的差距。没训过的对照要确认整条模型链都没训过。真实能力不涨、训练 loss 下降而 dev 不动、最好的点总在中段时，先看这个差距，再改数据或开新组。差距明显就是背熟了数据，要处理重复和数据量，不再靠换标签、换格式的续训去试。现有评测反映不出某个问题时，先升级评测。
 - 报告里写下的“疑似”问题，下一轮启动前要用现有证据核实或排除；暂不处理的，在新实验 README 里写明理由。
+
+## 证据门：针对回退的轮次先过三道检查
+
+2026-12 交付线复盘（`runs/ts-overlap-20261119` 任务 41–42）：连续三次用看不见客户问题的数据去迭代——一次用原因不同的代理集定方向，一次把 1 段录音（17 个变体）的起伏当成配方的因果，一次按“结构像”做探针集而没先看串进来的是什么。每次都有几分钟到几小时就能发现的检查，现在改成代码里的门（`src/open_audio_llm/evidence.py`）：
+
+| 命令 | 做什么 | 不通过时 |
+|---|---|---|
+| `open-audio-llm evidence profile --base 旧=RUN --cand 新=RUN --select 子串` | 逐条对比失败集：多出了什么、在哪、来自几段独立录音（n_eff）、参考是人标还是模型输出；需要听时写 `listening-spec.json`（`amphion-data review build` 直接可用） | 参考不是人工转写（模型输出、机器文本、来源未标都算），或回退多出了参考里没有的内容：**必须先请人或音频模型听**，听审题每一条都要有答案，答案进证据记录 |
+| `evidence calibrate --contrast 名=旧RUN,新RUN,increase ...` | 代理集要在客户问题已知的对比上（版本对比，以及隔离成因的组件交换）方向一致、按录音聚类的配对区间不含 0 | 任一对比不复现：这个集子不能用来归因、当训练目标或铺开评测 |
+| `evidence effect --base 名=RUN --run 名=RUN ...` | 各模型的值和差，按录音聚类给区间 | 独立录音少于 30 段：只作描述（`descriptive_only`）；区间含 0：`inconclusive` |
+
+训练任务（`task.kind: train`）启动前由 `run_config.load_config` 检查 `evidence`：
+
+```yaml
+evidence: {record: {path: evidence.yaml}}   # 或 {waiver: "为什么这一轮不需要证据（复现已发表的配方等）"}
+```
+
+`evidence.yaml` 写 `hypothesis`、`profile`、`listening`（需要听时）、`calibrations`、`effects`（都是上面命令的输出路径）；`open-audio-llm evidence check evidence.yaml` 可先自查。缺记录、校准不过、效应只有描述性、该听没听，都会拒绝起训；豁免理由原样记进执行记录。代码挡不住的是假设本身是否正确——没把握时请人和音频模型一起听、一起判断，不要自己拖着。
+
+## 共享机器的显存预算
+
+开发机每卡给受控作业的预算由 `src/open_audio_llm/gpu_guard.py` 的主机策略决定（现为每卡 20 GB，到 18,000 MiB 即停）。vLLM 的 `--gpu-memory-utilization` 只决定 KV 缓存分多少，不是上限：CUDA 上下文、分配器缓存和真实长音频的激活都在它之外，实测会多出 2–5 GiB。
+
+- 在受控卡上跑 `open-audio-llm` 任务要写 `runtime.gpu_memory_mib`（**实测**的每卡峰值）；启动前与同卡其他受控作业的申报合计不得超过停止线，卡上还得真有空间；运行中按作业的整棵进程树（含 `setsid` 出去的子进程和未回收的退出进程）采样，超线整棵树停掉，退出码 97，峰值记进 `status.json`。
+- 不走 `open-audio-llm` 的脚本用 `open-audio-llm gpu-guard run --gpus 2,4 --need-mib 实测峰值 -- 命令…` 包住；作业里起下一个服务前调 `open-audio-llm gpu-guard wait-free --gpus 2`，等上一个服务放完显存。`gpu-guard status` 查看各卡占用和申报。
+- 峰值先用一个模型、最长的输入单独测，再铺开；汇报显存只报实测峰值。
+
+## 训练数据流门：产生 loss 的每条流都要声明、听审、核对
+
+2026-12 交付线复盘（任务 42）：第二阶段训练器里在线生成的“对话 CE 流”把互不相干的朗读句拼成“对话”、标成全转，去修一个同样拼接出来的模拟评测；它没进数据预检，没人听过样本，在真实对话上没有收益，却让模型在 TS 模式下把别人的话也转了。`src/open_audio_llm/data_streams.py` 把这些检查放进代码：
+
+- **声明**：训练配置的 `data_streams` 列出 `data.config` 以外每条产生 loss 的流（训练器自己读的 CE / 回放配置、在线生成流），写 `online`、`construction`（`real_recording` / `real_conversation` / `concatenated` / `tts` / `simulated_mix` / `unknown`，与 audio-data-contract 来源字段同词）、`text_source`、`answer`（`asr_all` / `ts_target` / …）；在线流写 `generator.files` 和它们的 `sha256`。训练器读的数据配置写在流的 `data_config`。
+- **启动检查**（流的声明在 `run_config.load_config` 查；数据来源风险在训练器启动前对冻结的数据配置查）：
+  - 在线流、拼接 / TTS / 模拟构造、非人工文本的流，必须带通过的抽样听审 `audit`，而且听审绑定的生成器哈希就是当前代码；
+  - 拼接 / TTS / 模拟构造的流，还必须带 `real_benefit`：在**非模拟**集上 `open-audio-llm evidence effect` 判为 supported 的收益；集子的来源由 audio-data-contract 判定，未声明的不算真实；
+  - `data.config` 和各流 `data_config` 的来源风险（未声明、合成音频、机器文本等，`provenance_of(...).training_risks()`）要在 `data_risks_accepted` / `risks_accepted` 里逐项写理由。
+- **训练器**：开启在线流前调 `data_streams.approve(name, files)`，配置里没声明、或生成代码和声明的不一致，就直接报错；生成每条样本时用 `check_answer` 按片段重建应有答案（普通识别取全部听得清的保留片段，TS 只取注册人，缺席为空），对不上就报错。
+- **抽样听审**：
+  1. `open-audio-llm data-audit render --generator 文件:函数 --files 生成器文件 --n 40 --out 目录`：按固定种子渲染样本，生成 amphion-data 听审页，答案和音频并排；
+  2. 人和音频模型（GPT-6.3）分别作答；
+  3. `data-audit check --dir 目录 --answers 人的答案 --answers 模型的答案`：至少 30 条、每条都有答案、不一致不超过 5% 才通过，结果写成 `audit.json`。
+- 用任务 42 的真实情况回放：
+  - 不声明直接开对话流，训练器报错；
+  - 照实声明后，因为没有听审、真实对话上的效果是 inconclusive 而被拒；
+  - 拿 scene-asr（模拟集）当收益证据，同样被拒。

@@ -241,10 +241,17 @@ def test_execution_restores_inputs_and_mirrors_the_record(tmp_path):
     assert json.loads((remote / "status.json").read_text())["storage"] == status["storage"]
 
 
-def test_storage_sync_uploads_attempt_then_drops_local_checkpoints(tmp_path):
+@pytest.mark.parametrize("kind", ["prepare", "train"])
+def test_storage_sync_uploads_attempt_then_drops_local_checkpoints(tmp_path, kind):
     storage, bucket = fake_storage(tmp_path)
     path = recipe(tmp_path, storage)
     attempt = tmp_path / "runs/prepare/attempts/001"
+    if kind == "train":
+        config = yaml.safe_load(path.read_text())
+        config.update(task={"kind": "train", "module": "trainer"}, tracking={"enabled": True})
+        path.write_text(yaml.safe_dump(config))
+        with pytest.raises(ValueError, match="Evidence gate"):
+            load_config(path, attempt)
     attempt.mkdir(parents=True)
     (attempt / "status.json").write_text(json.dumps({"execution": "failed"}))
     save(attempt / "artifacts/training", 7)
@@ -254,8 +261,10 @@ def test_storage_sync_uploads_attempt_then_drops_local_checkpoints(tmp_path):
     assert not (attempt / "artifacts/training/checkpoint-7").exists()
 
 
-@pytest.mark.parametrize("failed_file", [None, "delivery.json", "status.json", "README.md"])
-def test_storage_retry_publishes_handoff_before_cleanup(tmp_path, monkeypatch, failed_file):
+@pytest.mark.parametrize("failed_file, recorded", [
+    (None, False), (None, True), ("delivery.json", True), ("status.json", True), ("README.md", True),
+])
+def test_storage_retry_publishes_handoff_before_cleanup(tmp_path, monkeypatch, failed_file, recorded):
     from open_audio_llm import cli
 
     storage, bucket = fake_storage(tmp_path)
@@ -268,7 +277,10 @@ def test_storage_retry_publishes_handoff_before_cleanup(tmp_path, monkeypatch, f
     delivery = {"checkpoint": str(checkpoint), "checkpoint_remote": None,
                 "selection": "final", "global_step": 7}
     cli.write_json(handoff, {**delivery, "schema_version": 2, "base_model": "base"})
-    cli.write_json(attempt / "status.json", {"execution": "completed", "checkpoint_handoff": delivery})
+    status = {"execution": "completed"}
+    if recorded:
+        status["checkpoint_handoff"] = delivery
+    cli.write_json(attempt / "status.json", status)
     effective = load_config(path, attempt)
     effective["task"]["arguments"] = {"--checkpoint_handoff": str(handoff)}
     (attempt / "effective.yaml").write_text(yaml.safe_dump(effective))
@@ -290,6 +302,8 @@ def test_storage_retry_publishes_handoff_before_cleanup(tmp_path, monkeypatch, f
         assert failed["storage"]["problem"] == error and "synced" not in failed["storage"]
     assert main(command_args) == 0
     assert not checkpoint.exists()
+    if failed_file is None:
+        assert main(command_args) == 0
     remote = bucket / attempt.relative_to(tmp_path)
     assert (remote / checkpoint.relative_to(attempt) / "optimizer.pt").is_file()
     location = "whai:open-audio-llm/runs/prepare/attempts/001/artifacts/training/checkpoint-7"
@@ -302,6 +316,25 @@ def test_storage_retry_publishes_handoff_before_cleanup(tmp_path, monkeypatch, f
         assert location in (root / "README.md").read_text()
 
 
+def test_sync_reports_only_unresolved_checkpoint_uploads(tmp_path):
+    from open_audio_llm import cli
+
+    storage, _ = fake_storage(tmp_path)
+    attempt = tmp_path / "attempt"
+    output = attempt / "artifacts/training"
+    output.mkdir(parents=True)
+    first, last = str(output / "checkpoint-1"), str(output / "checkpoint-2")
+    error = {"cause": "bucket-unreachable", "detail": "offline"}
+    cli.write_json(output / "storage-uploads.json", [
+        {"checkpoint": first, "problem": error},
+        {"checkpoint": last, "problem": error},
+        {"checkpoint": last, "resume_state": True, "transfers": []},
+    ])
+    status = {"execution": "completed"}
+    assert not cli.sync_attempt(attempt, storage, status)
+    assert status["storage"]["checkpoint_problems"] == [{"checkpoint": first, "problem": error}]
+
+
 def test_training_command_receives_storage_from_yaml(tmp_path):
     storage, _ = fake_storage(tmp_path)
     config = {
@@ -310,6 +343,7 @@ def test_training_command_receives_storage_from_yaml(tmp_path):
         "task": {"kind": "train", "module": "trainer"},
         "storage": storage,
         "tracking": {"enabled": True},
+        "evidence": {"waiver": "unit test of the trainer arguments only"},
     }
     path = tmp_path / "train.yaml"
     path.write_text(yaml.safe_dump(config))

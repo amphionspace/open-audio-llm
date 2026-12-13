@@ -12,6 +12,7 @@ from pathlib import Path
 import yaml
 
 from .cli import write_json
+from .run_config import tracking_run_id
 
 
 def numeric_tree(value, prefix=""):
@@ -112,7 +113,7 @@ def main():
     run = wandb.init(
         entity=tracking["entity"],
         project=tracking["project"],
-        id=tracking.get("run_id") or f"{tracking['name']}-{attempt.name}",
+        id=tracking_run_id(tracking, attempt),
         name=f"{tracking['name']}-{attempt.name}",
         resume="allow",
         mode="online",
