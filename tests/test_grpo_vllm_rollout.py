@@ -3,7 +3,7 @@ import pickle
 import runpy
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 import torch
@@ -58,6 +58,32 @@ def test_grouping_keeps_enrollment_boundaries_and_valid_frames_separate():
     changed_split = dict(item, enrollment_lengths=torch.tensor([[3, 2, 0]]))
     shorter = dict(item, feature_attention_mask=torch.tensor([[1] * 9 + [0]]))
     assert list(group_prompts([item, changed_split, shorter, item]).values()) == [[0, 3], [1], [2]]
+
+
+def test_rollout_defaults_use_the_expanded_prompt_length():
+    protocol = pytest.importorskip("swift.infer_engine.protocol")
+    engine = object.__new__(VllmAudioRolloutEngine)
+    engine.pad_id, engine.blocked = PAD, {PAD: -100.0}
+    engine.tokenizer = SimpleNamespace(pad_token_id=0)
+    engine.hf_engine = Mock()
+    engine.hf_engine.template.use_model = False
+    engine.hf_engine.template.decode_generate_ids.return_value = ""
+    ids = [1, PAD, PAD, 2]
+    engine.hf_engine._batch_encode.side_effect = lambda *args, **kwargs: ([{"input_ids": ids, "template_inputs": None}], None)
+    engine._audio_embeddings = Mock(return_value=[torch.zeros(2, 4)])
+    completion = SimpleNamespace(token_ids=[], logprobs=[], finish_reason="stop")
+    engine.llm = Mock()
+    engine.llm.model_config.max_model_len = 32
+    engine.llm.generate.return_value = [SimpleNamespace(prompt_token_ids=ids, outputs=[completion])]
+    with patch.dict("sys.modules", vllm=SimpleNamespace(SamplingParams=SimpleNamespace)):
+        engine.infer([{}])
+        engine.infer([{}], protocol.RequestConfig())
+        engine.infer([{}], protocol.RequestConfig(max_tokens=7))
+        engine.infer([{}], protocol.RequestConfig(max_tokens=0, repetition_penalty=0.0))
+    params = [call.args[1][0] for call in engine.llm.generate.call_args_list]
+    assert params[0] == params[1]
+    assert [param.max_tokens for param in params] == [28, 28, 7, 0]
+    assert params[-1].repetition_penalty == 0.0
 
 
 def test_policy_weights_skip_the_audio_tower_and_unwrap_checkpoint_names():
