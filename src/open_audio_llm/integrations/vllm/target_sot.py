@@ -78,13 +78,14 @@ class TargetSOTVLLM:
         else:
             raise ValueError("targets_only requires enrollments")
         params = SamplingParams(temperature=0, max_tokens=max_tokens)
-        waves = [read_waveform(p) for p in [*enrollments, mixture]]
-        if any(not 1 <= len(w) / 16000 <= 5 for w in waves[:-1]):
+        extractor = self.processor.feature_extractor
+        sampling_rate = extractor.sampling_rate
+        waves = [read_waveform(path, sampling_rate) for path in [*enrollments, mixture]]
+        if any(not sampling_rate <= len(wave) <= 5 * sampling_rate for wave in waves[:-1]):
             raise ValueError("Supply enrollment clips of 1--5 seconds")
         messages = [{"role": "system", "content": prompt},
                     {"role": "user", "content": "<|audio_start|><|audio_pad|><|audio_end|>"}]
         text = self.processor.tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
-        extractor = self.processor.feature_extractor
         hop = extractor.hop_length
         minimum = getattr(extractor, "min_length", 0)
         frames = [(max(len(wave), minimum) + hop - 1) // hop for wave in waves]
@@ -101,4 +102,4 @@ class TargetSOTVLLM:
         if result.finish_reason in {"abort", "error"}:
             raise RuntimeError(f"vLLM target SOT request ended with {result.finish_reason}")
         return {"prediction": result.text, "finish_reason": result.finish_reason,
-                "backend": self.backend, "duration": len(waves[-1]) / 16000}
+                "backend": self.backend, "duration": len(waves[-1]) / sampling_rate}
