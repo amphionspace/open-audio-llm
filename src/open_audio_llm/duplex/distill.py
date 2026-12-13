@@ -9,6 +9,13 @@ The recipe follows D2's encoder distillation (arXiv 2610.17124): the loss is its
 frame-wise `L1 - log sigmoid(cosine)`, attention is fine-tuned in full at a small
 learning rate and the feed-forward layers through LoRA. Our front end is unchanged, so
 unlike D2 it stays frozen.
+
+Two teachers. `block` is the re-chunked tower in its bidirectional mode, on the student's
+80 ms clock by construction. `released` (`ReleasedAuTTeacher`) runs the encoder exactly as
+released and reads its frames on the student's clock by interpolation in time. On the E1
+probes (linear CTC on AISHELL-1 / LibriSpeech) the released encoder scored 12.32 % CER and
+23.66 % WER, read on the 80 ms grid 12.75 % / 24.15 %, and the block teacher with 13-frame
+chunks 14.1 % / 27.3 %.
 """
 
 from __future__ import annotations
@@ -65,6 +72,113 @@ def merged_state(student: StreamingAuTTower) -> dict[str, torch.Tensor]:
     return state
 
 
+def released_to_grid(frames: torch.Tensor, count: int) -> torch.Tensor:
+    """(released frames, D) -> (count, D) on the 80 ms grid.
+
+    The released encoder cuts 100-mel conv chunks and gives 13 frames each: frame j of
+    chunk k is centred on mel frame 100k + 8j (three stride-2 convolutions, kernel 3,
+    padding 1), and the 13th reaches into the chunk's padding. Frame n of the 80 ms grid is
+    centred on mel frame 8n. Each grid frame interpolates linearly in mel time between the
+    two released frames around it, held at the ends: in every 2 s the first 13 frames are
+    taken as they are and the next 12 are averages of two neighbours.
+    """
+    if frames.shape[0] == 1:
+        return frames.expand(count, -1)
+    index = torch.arange(frames.shape[0], device=frames.device)
+    centres = (100 * (index // 13) + 8 * (index % 13)).float()
+    target = 8.0 * torch.arange(count, device=frames.device)
+    left = (torch.searchsorted(centres, target, right=True) - 1).clamp(0, frames.shape[0] - 2)
+    weight = ((target - centres[left]) / (centres[left + 1] - centres[left])).clamp(0, 1)
+    return torch.lerp(frames[left].float(), frames[left + 1].float(), weight[:, None])
+
+
+class ReleasedAuTTeacher(nn.Module):
+    """The AuT encoder exactly as released, read on the student's 80 ms clock.
+
+    Runs transformers' Qwen3-Omni audio encoder (100-mel conv chunks, 8 s attention windows)
+    on flash-attention, takes the output of `ln_post` (before the encoder's own projection,
+    where the student ends too) and interpolates it onto the student's frames
+    (`released_to_grid`). Gives the last layer only. It keeps per-call state, so run it on
+    one GPU or under DDP (one process per GPU), not `nn.DataParallel`.
+    """
+
+    def __init__(self, encoder: nn.Module):
+        super().__init__()
+        self.encoder = encoder.requires_grad_(False).eval()
+        self._out: list[torch.Tensor] = []
+        encoder.ln_post.register_forward_hook(lambda module, args, output: self._out.append(output))
+
+    @classmethod
+    def from_pretrained(cls, model_dir: str, prefix: str = "thinker.audio_tower.") -> "ReleasedAuTTeacher":
+        from safetensors import safe_open
+        from transformers import AutoConfig
+        from transformers.models.qwen3_omni_moe.modeling_qwen3_omni_moe import Qwen3OmniMoeAudioEncoder
+
+        config = AutoConfig.from_pretrained(model_dir).thinker_config.audio_config
+        # transformers 4.57 builds the 8 s attention windows only on the flash-attention
+        # path; with sdpa every frame of the concatenated batch would see every other one.
+        config._attn_implementation = "flash_attention_2"
+        encoder = Qwen3OmniMoeAudioEncoder(config)
+        if encoder.config._attn_implementation != "flash_attention_2":
+            raise RuntimeError("the released teacher must run on flash-attention")
+        root = Path(model_dir)
+        weight_map = json.loads((root / "model.safetensors.index.json").read_text())["weight_map"]
+        state = {}
+        for shard in sorted({shard for key, shard in weight_map.items() if key.startswith(prefix)}):
+            with safe_open(str(root / shard), framework="pt") as handle:
+                for key in handle.keys():
+                    if key.startswith(prefix):
+                        state[key[len(prefix):]] = handle.get_tensor(key)
+        missing, unexpected = encoder.load_state_dict(state, strict=False)
+        if unexpected or [key for key in missing if "positional_embedding" not in key]:
+            raise ValueError(f"{model_dir}: AuT weights do not fit, missing {missing[:4]} unexpected {unexpected[:4]}")
+        return cls(encoder.to(torch.bfloat16))
+
+    def train(self, mode: bool = True):
+        super().train(mode)
+        self.encoder.eval()
+        return self
+
+    def released_frames(self, features: torch.Tensor, lengths: torch.Tensor) -> list[torch.Tensor]:
+        """Mel (B, T_mel, n_mels) -> each clip's released frames, (n_b, D)."""
+        from transformers.models.qwen3_omni_moe.modeling_qwen3_omni_moe import (
+            _get_feat_extract_output_lengths,
+        )
+
+        dtype = self.encoder.conv2d1.weight.dtype
+
+        def run(rows):
+            self._out.clear()
+            flat = torch.cat([features[i, : int(lengths[i])] for i in rows]).T.to(dtype)
+            # As released (and as in E1): the encoder's own dtype throughout, not the
+            # trainer's mixed precision, which would keep layer norms in fp32.
+            with torch.autocast(device_type=flat.device.type, enabled=False):
+                self.encoder(flat, feature_lens=lengths[rows].to(flat.device))
+            counts = _get_feat_extract_output_lengths(lengths[rows]).tolist()
+            return self._out.pop().split(counts)
+
+        # The encoder pads every chunk to the batch's longest one, which only clips under
+        # 100 mel frames (one short chunk) notice; those run alone, as they would by themselves.
+        out: list[torch.Tensor | None] = [None] * features.shape[0]
+        full = [i for i in range(features.shape[0]) if int(lengths[i]) >= 100]
+        if full:
+            for i, frames in zip(full, run(full)):
+                out[i] = frames
+        for i in range(features.shape[0]):
+            if out[i] is None:
+                out[i] = run([i])[0]
+        return out
+
+    @torch.no_grad()
+    def forward_frames(self, features: torch.Tensor, lengths: torch.Tensor, frames: torch.Tensor) -> torch.Tensor:
+        """(B, max(frames), D) targets: each clip's released output on its first `frames[b]` grid frames."""
+        released = self.released_frames(features, lengths)
+        target = torch.zeros(features.shape[0], int(frames.max()), released[0].shape[-1], device=features.device)
+        for b, clip in enumerate(released):
+            target[b, : int(frames[b])] = released_to_grid(clip, int(frames[b]))
+        return target
+
+
 def frame_loss(output: torch.Tensor, target: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
     """D2's distillation loss on (N, D) frames; also returns the mean cosine."""
     cosine = F.cosine_similarity(output, target, dim=-1)
@@ -75,14 +189,20 @@ def frame_loss(output: torch.Tensor, target: torch.Tensor) -> tuple[torch.Tensor
 class EncoderDistiller(nn.Module):
     """Frozen offline teacher, causal student, frame-wise feature matching.
 
-    `layers` adds the same loss on intermediate layer outputs, weighted by `layer_weight`.
+    `layers` adds the same loss on intermediate layer outputs, weighted by `layer_weight`
+    (block teacher only).
     """
 
-    def __init__(self, teacher: StreamingAuTTower, student: StreamingAuTTower,
+    def __init__(self, teacher: StreamingAuTTower | ReleasedAuTTeacher, student: StreamingAuTTower,
                  layers: tuple[int, ...] = (), layer_weight: float = 0.5):
         super().__init__()
-        if teacher.attention != "block" or student.attention != "causal":
-            raise ValueError("the teacher attends in blocks and the student causally")
+        if student.attention != "causal":
+            raise ValueError("the student attends causally")
+        if isinstance(teacher, ReleasedAuTTeacher):
+            if layers:
+                raise ValueError("the released teacher gives its last layer only")
+        elif teacher.attention != "block":
+            raise ValueError("a tower teacher attends in blocks")
         self.teacher = teacher.requires_grad_(False).eval()
         self.student = student
         self.layers, self.layer_weight = tuple(layers), layer_weight
@@ -93,11 +213,21 @@ class EncoderDistiller(nn.Module):
         self.teacher.eval()
         return self
 
-    def forward(self, teacher_features, student_features, feature_lens, **kwargs):
+    def forward(self, teacher_features, student_features, feature_lens, teacher_lens=None, **kwargs):
+        """`feature_lens` counts the student's mel frames (whole 80 ms frames); the teacher's
+        features may run a few mel frames longer (`teacher_lens`), up to the end of the audio."""
+        teacher_lens = feature_lens if teacher_lens is None else teacher_lens
+        output, lengths, taps = self.student.forward_layers(student_features, feature_lens, self.layers)
         with torch.no_grad():
-            target, lengths, target_taps = self.teacher.forward_layers(
-                teacher_features, feature_lens, self.layers)
-        output, _, taps = self.student.forward_layers(student_features, feature_lens, self.layers)
+            if isinstance(self.teacher, ReleasedAuTTeacher):
+                target, target_taps = self.teacher.forward_frames(teacher_features, teacher_lens, lengths), {}
+            else:
+                target, teacher_frames, target_taps = self.teacher.forward_layers(
+                    teacher_features, teacher_lens, self.layers)
+                if not torch.equal(teacher_frames, lengths):
+                    raise ValueError("teacher and student disagree on the number of 80 ms frames")
+        target = target[:, : output.shape[1]]
+        target_taps = {layer: tap[:, : output.shape[1]] for layer, tap in target_taps.items()}
         valid = torch.arange(output.shape[1], device=output.device)[None, :] < lengths[:, None]
         loss, cosine = frame_loss(output[valid].float(), target[valid].float())
         metrics = {"cosine": float(cosine.detach()),
@@ -130,8 +260,8 @@ class WaveDataset(Dataset):
                     self.items.append(json.loads(line))
         if not self.items:
             raise ValueError("the distillation set is empty")
-        frame = HOP * MEL_PER_FRAME
-        self.samples = int(seconds * 16000) // frame * frame
+        # The cap applies to the teacher's audio; the student keeps its whole 80 ms frames.
+        self.samples = round(seconds * 16000)
         self.fixed_crops = fixed_crops
         self._filters = None
 
@@ -168,28 +298,27 @@ class WaveDataset(Dataset):
         # Without a generator the crop comes from the loader worker's own random stream.
         generator = torch.Generator().manual_seed(index) if self.fixed_crops else None
         wave = self._wave(self.items[index], generator)
-        if wave.shape[0] < 16000:
-            wave = F.pad(wave, (0, 16000 - wave.shape[0]))
         frame = HOP * MEL_PER_FRAME
-        wave = wave[: wave.shape[0] // frame * frame]
+        if wave.shape[0] < frame:
+            raise ValueError(f"{self.items[index]['audio']}: shorter than one 80 ms frame")
         if self._filters is None:
             self._filters = mel_filters()
+        # The student gets whole 80 ms frames; the teacher reads the clip to its true end
+        # (no padding: an offline teacher would let added silence into every frame).
         return {
             "teacher_features": log_mel(wave, self._filters, causal=False),
-            "student_features": log_mel(wave, self._filters, causal=True),
+            "student_features": log_mel(wave[: wave.shape[0] // frame * frame], self._filters, causal=True),
         }
 
 
 def collate_waves(batch: list[dict]) -> dict:
-    longest = max(item["teacher_features"].shape[0] for item in batch)
-
     def pad(key):
-        return torch.stack([
-            F.pad(item[key], (0, 0, 0, longest - item[key].shape[0])) for item in batch
-        ])
+        longest = max(item[key].shape[0] for item in batch)
+        return torch.stack([F.pad(item[key], (0, 0, 0, longest - item[key].shape[0])) for item in batch])
 
     return {
         "teacher_features": pad("teacher_features"),
         "student_features": pad("student_features"),
-        "feature_lens": torch.tensor([item["teacher_features"].shape[0] for item in batch]),
+        "feature_lens": torch.tensor([item["student_features"].shape[0] for item in batch]),
+        "teacher_lens": torch.tensor([item["teacher_features"].shape[0] for item in batch]),
     }

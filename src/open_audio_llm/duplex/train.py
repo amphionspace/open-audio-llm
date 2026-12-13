@@ -18,7 +18,7 @@ from pathlib import Path
 import torch
 import yaml
 from torch.utils.data import DataLoader
-from transformers import HfArgumentParser, Trainer, TrainerCallback, TrainingArguments
+from transformers import HfArgumentParser, Trainer, TrainerCallback, TrainingArguments, set_seed
 
 from open_audio_llm.audio.streaming_aut import StreamingAuTTower, load_aut_weights
 from open_audio_llm.configuration_audio_llm import AudioTowerConfig
@@ -26,6 +26,7 @@ from open_audio_llm.duplex.configuration_duplex import DuplexConfig
 from open_audio_llm.duplex.data import EmiliaDuplexCompact, FrameBudgetSampler, collate
 from open_audio_llm.duplex.distill import (
     EncoderDistiller,
+    ReleasedAuTTeacher,
     WaveDataset,
     collate_waves,
     merged_state,
@@ -63,9 +64,12 @@ class DistillArguments(TowerArguments):
     ffn_lora_rank: int = 32
     # Train this layer and the ones above it (numbered from 1); the rest stay as released.
     train_from_layer: int = 1
-    # Intermediate layers that also match the teacher, and the weight of each.
+    # Intermediate layers that also match the teacher, and the weight of each (block teacher).
     distill_layers: list[int] = field(default_factory=list)
     distill_layer_weight: float = 0.5
+    teacher: str = field(default="block", metadata={
+        "help": "block: this tower attending in blocks; released: the released AuT read on the 80 ms "
+                "grid (needs a Qwen3-Omni checkpoint directory and flash-attention)"})
 
 
 @dataclass
@@ -93,13 +97,35 @@ def _tower_config(args: TowerArguments, attention: str) -> dict:
             "causal_chunk_frames": args.audio_tower_chunk_frames, **sizes}
 
 
+# Settings that are not in a tower's weights but change what the weights compute.
+TOWER_SETTINGS = ("chunk_frames", "window_frames", "causal_chunk_frames")
+
+
+def tower_settings(tower: StreamingAuTTower) -> dict[str, int]:
+    return {name: getattr(tower, name) for name in TOWER_SETTINGS}
+
+
 def load_tower(tower: StreamingAuTTower, weights: str | None) -> StreamingAuTTower:
-    """Fill a tower from a Qwen3 checkpoint directory or a distilled tower file."""
+    """Fill a tower from a Qwen3 checkpoint directory or a distilled tower file.
+
+    A distilled file comes with `<name>.json`, the settings it was trained with; loading it
+    into a tower set up differently would run without error and give wrong frames.
+    """
     if weights and Path(weights).is_dir():
         load_aut_weights(tower, weights)
     elif weights:
         from safetensors.torch import load_file
 
+        sidecar = Path(weights).with_suffix(".json")
+        if not sidecar.exists():
+            raise ValueError(f"{weights}: no {sidecar.name} with the settings the tower was trained with")
+        recorded = json.loads(sidecar.read_text())
+        missing = [name for name in TOWER_SETTINGS if name not in recorded]
+        if missing:
+            raise ValueError(f"{sidecar}: lacks {missing}")
+        trained = {name: recorded[name] for name in TOWER_SETTINGS}
+        if trained != tower_settings(tower):
+            raise ValueError(f"{weights} was trained with {trained}, this tower has {tower_settings(tower)}")
         tower.load_state_dict(load_file(weights), strict=True)
     return tower
 
@@ -143,6 +169,9 @@ def build_duplex(args: DuplexArguments, bf16: bool) -> DuplexThinker:
         # The frozen language model always comes from --text_model.
         state = {key: value for key, value in load_file(args.init_from).items()
                  if "lora_" in key or key.startswith(_DUPLEX_MODULES)}
+        if args.audio_tower_weights and any(key.startswith("audio_tower.") for key in state):
+            raise ValueError(f"{args.init_from} also holds audio tower tensors; give the tower "
+                             "through --audio_tower_weights or --init_from, not both")
         unexpected = model.load_state_dict(state, strict=False).unexpected_keys
         if unexpected:
             raise ValueError(f"{args.init_from}: unexpected tensors {unexpected[:5]}")
@@ -264,6 +293,8 @@ def train_duplex(argv: list[str]):
     if not stage.text_model:
         raise ValueError("--text_model is required")
     data = yaml.safe_load(Path(stage.data_config).read_text())
+    # Seed before the LoRA adapters are created: `Trainer` seeds only later.
+    set_seed(training.seed)
     model = build_duplex(stage, training.bf16)
     config = model.config
     ids = {"pad_id": config.frame_pad_token_id, "turn_start_id": config.turn_start_token_id,
@@ -299,10 +330,20 @@ def train_duplex(argv: list[str]):
 def train_distill(argv: list[str]):
     stage, training = HfArgumentParser((DistillArguments, TrainingArguments)).parse_args_into_dataclasses(argv)
     data = yaml.safe_load(Path(stage.data_config).read_text())
+    # Seed before the student's LoRA is created: `Trainer` seeds only later, and runs that
+    # differ in the teacher alone must start from the same student.
+    set_seed(training.seed)
     student = prepare_student(_tower(stage, "causal"), train_from_layer=stage.train_from_layer,
                               ffn_lora_rank=stage.ffn_lora_rank)
-    model = EncoderDistiller(_tower(stage, "block"), student, tuple(stage.distill_layers),
-                             stage.distill_layer_weight)
+    if stage.teacher == "released":
+        if not (stage.audio_tower_weights and Path(stage.audio_tower_weights).is_dir()):
+            raise ValueError("the released teacher needs --audio_tower_weights to be a Qwen3-Omni checkpoint directory")
+        teacher = ReleasedAuTTeacher.from_pretrained(stage.audio_tower_weights)
+    elif stage.teacher == "block":
+        teacher = _tower(stage, "block")
+    else:
+        raise ValueError(f"--teacher must be block or released, not {stage.teacher!r}")
+    model = EncoderDistiller(teacher, student, tuple(stage.distill_layers), stage.distill_layer_weight)
 
     def source(section):
         if section not in data:
@@ -321,8 +362,12 @@ def train_distill(argv: list[str]):
     if trainer.is_world_process_zero():
         from safetensors.torch import save_file
 
-        # The tower the duplex stage loads: the student with its LoRA folded in.
-        save_file(merged_state(student), str(Path(training.output_dir) / "audio_tower.safetensors"))
+        # The tower the duplex stage loads: the student with its LoRA folded in, and the
+        # settings it has to be loaded with.
+        out = Path(training.output_dir)
+        save_file(merged_state(student), str(out / "audio_tower.safetensors"))
+        (out / "audio_tower.json").write_text(json.dumps(
+            {**tower_settings(student), "teacher": stage.teacher}, indent=1))
 
 
 def main():

@@ -19,8 +19,12 @@ task:
   arguments:
     # A causal LM with the Qwen3.5 tokenizer, e.g. MiMo-V2.6-Distill-Qwen-9B.
     --text_model: {path: "../../../models/thinker-llm"}
-    # A Qwen3-Omni checkpoint for the released AuT weights, or the distilled tower file.
+    # A Qwen3-Omni checkpoint for the released AuT weights, or the distilled tower file
+    # (with the audio_tower.json next to it). The tower settings must match the distillation.
     --audio_tower_weights: {path: "../../../runs/duplex-distill/audio_tower.safetensors"}
+    --audio_tower_config: '{"chunk_frames": 13}'
+    --audio_tower_window: 104
+    --audio_tower_chunk_frames: 1
     # The aligned connector from the listening stage.
     --init_from: {path: "../../../runs/duplex-align/trained.safetensors"}
     --lora_rank: 64

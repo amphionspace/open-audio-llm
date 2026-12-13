@@ -11,7 +11,10 @@ run live:
 This tower keeps the released weights and parameter names and changes two things. It
 cuts chunks of `chunk_frames * 8` mel frames (96 by default) instead of 100, which gives
 exactly 12 frames per chunk, one per 80 ms, at positions the encoder saw in pre-training
-(the released chunking yields 13 frames per second with a short last frame). And its
+(the released chunking yields 13 frames per second with a short last frame). The
+duplex configurations use `chunk_frames=13` (104-mel chunks, the released 13 positions per
+chunk) with a 104-frame window: on the E1 probes that read closer to the released encoder
+than 12 frames per chunk. And its
 attention is either `block` (bidirectional inside consecutive windows, the offline
 teacher) or `causal` (each frame sees itself and `window_frames - 1` earlier frames).
 The causal encoder is trained from the offline one by distillation (`duplex.distill`).

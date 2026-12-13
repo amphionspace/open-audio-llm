@@ -16,7 +16,12 @@ task:
   positional: [distill]
   arguments:
     --audio_tower_weights: {path: "../../../models/Qwen3-Omni-30B-A3B-Instruct"}
-    --audio_tower_window: 96
+    # 13 frames per 104-mel conv chunk (the released encoder's 13 positions per chunk) and
+    # a 104-frame attention window: E1 found these closer to the released encoder than 12/96.
+    --audio_tower_config: '{"chunk_frames": 13}'
+    --audio_tower_window: 104
+    # released: the released AuT read on the 80 ms grid; block: this tower attending in blocks.
+    --teacher: released
     # 1: no look-ahead. 2: the two frames of a chunk see each other (80 ms look-ahead).
     --audio_tower_chunk_frames: 1
     --attention_lr: 0.000002
