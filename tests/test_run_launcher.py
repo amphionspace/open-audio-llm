@@ -622,9 +622,21 @@ def test_sigterm_reaches_worker_and_is_recorded(tmp_path):
             process.communicate()
 
 
-def test_wandb_includes_events_written_during_the_last_upload(tmp_path, monkeypatch):
+@pytest.fixture
+def wandb_client(tmp_path, monkeypatch):
     from unittest.mock import Mock
 
+    client = Mock()
+    remote = client.Api.return_value.run.return_value
+    remote.scan_history.return_value = []
+    remote.summary = client.init.return_value.summary = {}
+    remote.state, remote.url = "finished", "local"
+    monkeypatch.setitem(sys.modules, "wandb", client)
+    monkeypatch.setattr(sys, "argv", ["recorder", "--attempt", str(tmp_path)])
+    return client
+
+
+def test_wandb_includes_events_written_during_the_last_upload(tmp_path, wandb_client):
     from open_audio_llm import run_tracking
 
     metrics = tmp_path / "events.jsonl"
@@ -637,12 +649,7 @@ def test_wandb_includes_events_written_during_the_last_upload(tmp_path, monkeypa
         },
     }
     (tmp_path / "effective.yaml").write_text(yaml.safe_dump(config))
-    client = Mock()
-    run = client.init.return_value
-    remote = client.Api.return_value.run.return_value
-    remote.scan_history.return_value = []
-    remote.summary = run.summary = {}
-    remote.state, remote.url = "finished", "local"
+    run = wandb_client.init.return_value
     uploaded = []
 
     def log(event):
@@ -654,12 +661,45 @@ def test_wandb_includes_events_written_during_the_last_upload(tmp_path, monkeypa
                 (tmp_path / "tracking-stop.json").write_text('{"exit_code": 0}')
 
     run.log.side_effect = log
-    monkeypatch.setitem(sys.modules, "wandb", client)
-    monkeypatch.setattr(sys, "argv", ["recorder", "--attempt", str(tmp_path)])
     run_tracking.main()
     assert uploaded == [1, 2]
     assert run.summary["launcher/metric_events"] == 2
     assert run.summary["train/step"] == 2
+
+
+def test_wandb_backfill_keeps_latest_metrics_without_relogging_history(tmp_path, wandb_client):
+    from open_audio_llm import run_tracking
+
+    training = tmp_path / "training"
+    training.mkdir()
+    (training / "logging.jsonl").write_text(
+        '{"global_step/max_steps":"2/12","loss":2}\n{"global_step/max_steps":"12/12","loss":1}\n'
+    )
+    metrics = tmp_path / "events.jsonl"
+    metrics.write_text("".join(json.dumps({"step": step}) + "\n" for step in range(1, 13)))
+    config = {
+        "task": {"kind": "train", "arguments": {"--output_dir": str(training)}},
+        "tracking": {
+            "name": "training", "entity": "team", "project": "test",
+            "metrics": [{"file": str(metrics), "format": "jsonl", "prefix": "extra"}],
+        },
+    }
+    (tmp_path / "effective.yaml").write_text(yaml.safe_dump(config))
+    (tmp_path / "tracking-stop.json").write_text('{"exit_code": 0}')
+    run = wandb_client.init.return_value
+    run_tracking.main()
+    history = [call.args[0] for call in run.log.call_args_list if "sync_event" in call.args[0]]
+    assert [row["extra/step"] for row in history if "extra/step" in row] == list(range(1, 13))
+    remote = wandb_client.Api.return_value.run.return_value
+    for missing in (2, None):
+        remote.scan_history.return_value = [row for row in history if row.get("global_step", 0) != missing]
+        run.log.reset_mock()
+        run_tracking.main()
+        uploaded = [call.args[0] for call in run.log.call_args_list if "sync_event" in call.args[0]]
+        assert [row["global_step"] for row in uploaded] == ([2] if missing else [])
+        verified = json.loads((tmp_path / "wandb-verification.json").read_text())["verified_metrics"]
+        assert verified["global_step"] == verified["extra/step"] == 12
+        assert verified["train/loss"] == 1
 
 
 def test_wandb_verification_checks_real_remote_values():
