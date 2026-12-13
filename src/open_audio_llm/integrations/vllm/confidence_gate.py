@@ -164,10 +164,11 @@ def as_stream(response, report, include_usage, continuous_usage):
     choice = response["choices"][0]
     base = {"id": response["id"], "object": "chat.completion.chunk", "created": response["created"], "model": response["model"]}
     chunks = [{**base, "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}, "logprobs": None, "finish_reason": None}]}]
-    if response.get("prompt_token_ids") is not None:
-        chunks[0]["prompt_token_ids"] = response["prompt_token_ids"]
+    for field in ("prompt_token_ids", "prompt_text"):
+        if response.get(field) is not None:
+            chunks[0][field] = response[field]
     content = choice["message"].get("content") or ""
-    if content or choice.get("token_ids"):
+    if content or choice.get("token_ids") or choice.get("logprobs"):
         delta = {"index": 0, "delta": {"content": content}, "logprobs": choice.get("logprobs"), "finish_reason": None}
         if choice.get("token_ids") is not None:
             delta["token_ids"] = choice["token_ids"]
@@ -183,6 +184,10 @@ def as_stream(response, report, include_usage, continuous_usage):
             for chunk in chunks[1:]:
                 chunk["usage"] = response["usage"]
         chunks.append({**base, "choices": [], "usage": response["usage"]})
+        if response.get("metrics") is not None:
+            chunks[-1]["metrics"] = response["metrics"]
+    if response.get("system_fingerprint") is not None:
+        chunks[-1]["system_fingerprint"] = response["system_fingerprint"]
     return sse(chunks)
 
 
