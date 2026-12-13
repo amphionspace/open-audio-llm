@@ -4,6 +4,7 @@ import pytest
 
 from open_audio_llm.integrations.ms_swift.rewards.base import (
     hotword_match_accuracy,
+    parse_hotwords_from_instruction,
     parse_structured_answer,
 )
 from open_audio_llm.integrations.ms_swift.rewards.plugin import (
@@ -20,6 +21,24 @@ def test_structured_answer_parses_language_hotwords_and_transcription():
     assert parsed["language"] == "zh-cn"
     assert parsed["hotwords"] == ["北京", "清华"]
     assert parsed["transcription"] == "我在北京"
+
+
+def test_empty_answer_fields_do_not_consume_other_lines():
+    answer = "Language:\r\nHotwords: \r\nTranscription: 第一行\n第二行"
+    assert parse_structured_answer(answer) == {
+        "language": None, "hotwords": [], "transcription": "第一行\n第二行",
+    }
+    assert ASRFormatReward()([answer]) == [0.3333]
+    assert parse_hotwords_from_instruction("Hotwords:\n<audio>") == []
+    assert parse_hotwords_from_instruction("Hotwords:") == []
+    assert parse_hotwords_from_instruction("<audio>") is None
+
+
+def test_empty_transcription_is_distinct_from_an_unstructured_answer():
+    answer = "Language: en\nHotwords: N/A\nTranscription:"
+    assert parse_structured_answer(answer)["transcription"] == ""
+    assert ASRFormatReward()([answer]) == [0.6667]
+    assert parse_structured_answer("plain text")["transcription"] == "plain text"
 
 
 def test_hotword_candidate_match_accuracy():
