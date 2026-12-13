@@ -759,6 +759,46 @@ def test_repeated_arguments_preserve_each_input_flag(tmp_path):
     ]
 
 
+@pytest.mark.parametrize("settings", [
+    {"environment": {"VLLM_API_KEY": "test-private-value"}},
+    {"environment": ["HF_TOKEN=test-private-value"]},
+    {"build": {"args": {"HF_TOKEN": "test-private-value"}}},
+    {"build": {"args": ["HF_TOKEN=test-private-value"]}},
+    {"command": ["--api-key", "test-private-value"]},
+    {"entrypoint": "vllm serve model --hf_token='test-private-value'"},
+])
+def test_deployment_rejects_credentials_before_rendering(tmp_path, capsys, monkeypatch, settings):
+    path = tmp_path / "deploy.yaml"
+    path.write_text(yaml.safe_dump({
+        "version": 1,
+        "output": {"path": "compose.yaml"},
+        "compose": {"services": {"serving": {"gpus": "all", **settings}}},
+    }))
+    monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: pytest.fail("ran Docker"))
+    for extra in (["--dry-run"], []):
+        assert main(["deploy", "--config", str(path), *extra]) == 2
+        output = capsys.readouterr()
+        assert not output.out and "test-private-value" not in output.err
+        assert not (tmp_path / "compose.yaml").exists()
+
+
+def test_deployment_preview_keeps_inherited_credentials_unresolved(tmp_path, monkeypatch, capsys):
+    path = tmp_path / "deploy.yaml"
+    monkeypatch.setenv("VLLM_API_KEY", "test-private-value")
+    service = {"gpus": "all", "environment": ["VLLM_API_KEY", "VLLM_USE_FASTOKENS=1"]}
+    path.write_text(yaml.safe_dump({
+        "version": 1,
+        "output": {"path": "compose.yaml"},
+        "compose": {"services": {"serving": service}},
+    }))
+    assert main(["deploy", "--config", str(path), "--dry-run"]) == 0
+    output = capsys.readouterr()
+    assert "test-private-value" not in output.out + output.err
+    preview = yaml.safe_load(output.out)
+    assert preview["compose"]["services"]["serving"] == service
+    assert preview["command"][-2:] == ["config", "--quiet"]
+
+
 def test_deployment_renders_paths_readonly_models_and_no_environment_overrides(
     monkeypatch,
 ):
