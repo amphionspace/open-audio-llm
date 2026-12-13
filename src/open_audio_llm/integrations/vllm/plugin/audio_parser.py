@@ -35,6 +35,10 @@ class Qwen3AudioProcessor(Qwen3ASRMultiModalProcessor):
         """Resolve audio limits before vLLM adds truncation=False for dummy text."""
         if isinstance(mm_items.get("audio"), AudioProcessorItems):
             hf_kwargs = self.info._merge_and_resolve_mm_processor_kwargs(hf_kwargs)
+            hf_kwargs["audio_kwargs"] = {
+                "sampling_rate": self.info.get_feature_extractor().sampling_rate,
+                **hf_kwargs.get("audio_kwargs", {}),
+            }
         return super()._get_hf_mm_inputs(mm_items, hf_kwargs)
 
     def _merge_mm_kwargs(self, cache, mm_hashes, mm_is_cached, mm_missing_kwargs, mm_missing_prompt_updates):
