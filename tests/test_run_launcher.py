@@ -1216,6 +1216,15 @@ def test_cluster_status_does_not_reuse_an_older_job_or_print_diagnostics(tmp_pat
     output = capsys.readouterr()
     assert not output.out and "sk-test" not in output.err
 
+    (tmp_path / "sco/bin/sco").write_text(
+        '#!/bin/sh\necho "code=write_state_failed $SCO_ACCESS_KEY_SECRET: no space left on device" >&2\nexit 1\n'
+    )
+    assert main(args) == 2
+    output = capsys.readouterr()
+    assert "sco_home" in output.err and "quota" in output.err
+    assert not output.out and "sk-test" not in output.err
+    assert json.loads(record.read_text()) == previous
+
 
 def test_cluster_train_submits_job_and_records_it(tmp_path):
     path, _ = cluster_recipe(tmp_path)
