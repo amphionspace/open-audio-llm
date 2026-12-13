@@ -78,7 +78,7 @@ git clone https://github.com/amphionspace/open-audio-llm.git
 cd open-audio-llm
 
 # 训练 / 数据 / 开发
-pip install -e ".[hf,swift,data,dev]"
+pip install -e ".[hf,swift,data,tracking,dev]"
 
 # vLLM 推理（独立 Python 3.11 环境，CUDA 12.9）
 pip install -e ".[vllm]" -c constraints/vllm-serving.txt \
