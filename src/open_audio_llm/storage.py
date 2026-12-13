@@ -55,8 +55,11 @@ def archive_checkpoints(attempt):
         raise error
 
     checkpoints = {}
+    cleanup_dirs = set()
     for root, directories, files in os.walk(attempt, onerror=fail):
         parent = Path(root)
+        if (directories or files) and (parent in checkpoints or any(path in checkpoints for path in parent.parents)):
+            cleanup_dirs.add(parent)
         for name in directories:
             path = parent / name
             if path.is_symlink():
@@ -65,10 +68,14 @@ def archive_checkpoints(attempt):
                 raise ValueError(f"Cannot archive a checkpoint during an active or incomplete restore: {path}")
             if parent.is_relative_to(attempt / "artifacts") and re.fullmatch(r"checkpoint-\d+", name):
                 checkpoints[path] = path.stat()
+                cleanup_dirs.add(parent)
         for name in files:
             path = parent / name
             if not path.is_symlink() and not os.access(path, os.R_OK):
                 raise PermissionError(f"Cannot read file for storage sync: {path}")
+    for directory in sorted(cleanup_dirs):
+        if not os.access(directory, os.W_OK | os.X_OK):
+            raise PermissionError(f"Cannot remove checkpoint entries in {directory}. Storage sync did not start.")
     return checkpoints
 
 

@@ -479,6 +479,32 @@ def test_storage_sync_rejects_unreadable_checkpoint_before_upload(tmp_path, caps
         blocked.chmod(mode)
 
 
+@pytest.mark.parametrize("restricted", ["training", "training/checkpoint-5/global_step5"])
+def test_storage_sync_requires_cleanup_access_before_pruning_any_checkpoint(tmp_path, capsys, restricted):
+    import os
+
+    storage, bucket = fake_storage(tmp_path)
+    path = recipe(tmp_path, storage)
+    attempt = tmp_path / "runs/prepare/attempts/001"
+    artifacts = attempt / "artifacts"
+    first = save(artifacts / "training", 4)
+    last = save(artifacts / "training", 5)
+    (attempt / "status.json").write_text('{"execution": "completed"}')
+    directory = artifacts / restricted
+    mode = directory.stat().st_mode
+    directory.chmod(0o555)
+    try:
+        if os.access(directory, os.W_OK):
+            pytest.skip("user can write to read-only directories")
+        assert main(["storage", "sync", "--config", str(path), "--attempt", str(attempt)]) == 2
+        assert str(directory) in capsys.readouterr().err
+        assert not bucket.exists()
+        assert (first / "optimizer.pt").is_file()
+        assert (last / "adapter_model.safetensors").is_file()
+    finally:
+        directory.chmod(mode)
+
+
 @pytest.mark.parametrize("kind", ["prepare", "train"])
 def test_storage_sync_uploads_attempt_then_drops_local_checkpoints(tmp_path, kind):
     storage, bucket = fake_storage(tmp_path)
