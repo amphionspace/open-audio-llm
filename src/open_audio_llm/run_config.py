@@ -134,6 +134,22 @@ def check_credentials(config):
 
 
 def load_config(path, attempt=None):
+    config = load_record_config(path, attempt)
+    if config["task"]["kind"] == "train":
+        from .data_streams import launch_problems as stream_problems
+        from .evidence import launch_problems
+
+        problems = launch_problems(config)
+        if problems:
+            raise ValueError("Evidence gate: " + "; ".join(problems))
+        problems = stream_problems(config)
+        if problems:
+            raise ValueError("Data stream gate: " + "; ".join(problems))
+    return config
+
+
+def load_record_config(path, attempt):
+    """Resolve and validate a recipe for record operations. Launches use load_config."""
     path = Path(path).expanduser().absolute()
     config = yaml.safe_load(path.read_text(encoding="utf-8"))
     if not isinstance(config, dict) or config.get("version") != 1:
@@ -197,19 +213,6 @@ def load_config(path, attempt=None):
         "enabled"
     ):
         raise ValueError("Training and evaluation require W&B tracking")
-    if task["kind"] == "train":
-        # Evidence gate (docs/guides/experiments.md): a training round names checked evidence or states a waiver.
-        from .evidence import launch_problems
-
-        problems = launch_problems(config)
-        if problems:
-            raise ValueError("Evidence gate: " + "; ".join(problems))
-        # Data stream gate (src/open_audio_llm/data_streams.py): declared, audited streams and accepted data risks.
-        from .data_streams import launch_problems as stream_problems
-
-        problems = stream_problems(config)
-        if problems:
-            raise ValueError("Data stream gate: " + "; ".join(problems))
     if "storage" in config:
         from .storage import check
 

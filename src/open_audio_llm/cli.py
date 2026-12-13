@@ -36,6 +36,7 @@ from .run_config import (
     child_environment,
     command,
     load_config,
+    load_record_config,
     preview,
     resolve_data_paths,
     with_credentials,
@@ -142,14 +143,21 @@ def allocate(config_path, resume=None, dry_run=False):
 def sync_attempt(attempt, storage, status, *, checkpoints=()):
     """Mirror the whole execution record; a storage failure never changes the exit code."""
     remote = remote_path(attempt, storage)
+    previous = status.get("storage", {})
     status["storage"] = {"remote": remote}
-    # Training uploads checkpoints itself; surface what it could not upload.
-    failed = [
-        {"checkpoint": record["checkpoint"], "problem": record["problem"]}
-        for log in sorted(attempt.glob("artifacts/**/storage-uploads.json"))
-        for record in json.loads(log.read_text())
-        if "problem" in record
-    ]
+    if previous.get("remote") == remote:
+        failed = previous.get("checkpoint_problems", [])
+    else:
+        latest = {
+            record["checkpoint"]: record
+            for log in sorted(attempt.glob("artifacts/**/storage-uploads.json"))
+            for record in json.loads(log.read_text())
+        }
+        failed = [
+            {"checkpoint": checkpoint, "problem": record["problem"]}
+            for checkpoint, record in latest.items()
+            if "problem" in record
+        ]
     try:
         # Records (status, logs, README) legitimately change, so the remote mirrors local.
         transfer = push(attempt, remote, storage, overwrite=True)
@@ -191,7 +199,7 @@ def sync_attempt(attempt, storage, status, *, checkpoints=()):
                 status["storage"]["problem"] = exc.problem
                 write_json(attempt / "status.json", status)
                 update_readme(attempt / "README.md", status)
-    return "problem" not in status["storage"]
+    return "problem" not in status["storage"] and not failed
 
 
 def backend_preflight(config, env):
@@ -677,7 +685,7 @@ def storage_sync(config_path, attempt):
     directory = Path(absolute(raw["recording"]["attempts_dir"]["path"], config_path.parent))
     if attempt.parent != directory or not (attempt / "status.json").is_file():
         raise ValueError("--attempt must select an existing attempt of this task")
-    storage = load_config(config_path, attempt).get("storage")
+    storage = load_record_config(config_path, attempt).get("storage")
     if not storage:
         raise ValueError("The config has no storage section")
     with (directory / ".execution.lock").open("w") as lock:
