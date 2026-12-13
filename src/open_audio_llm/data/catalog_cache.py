@@ -92,6 +92,7 @@ class AudioIndex:
                     temporary.unlink(missing_ok=True)
                     db = sqlite3.connect(temporary)
                     try:
+                        db.execute("PRAGMA cache_size = -32768")
                         db.execute(
                             "CREATE TABLE audio (id TEXT PRIMARY KEY, duration REAL, payload TEXT)"
                         )
