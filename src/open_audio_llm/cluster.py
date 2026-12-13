@@ -228,32 +228,41 @@ def placement():
 
 def run(attempt):
     """Job entry point: rank 0 records the attempt, other nodes join its torchrun."""
-    from .cli import execute, read_status
+    from .cli import execute, now, read_status, update_readme, write_json
 
     attempt = Path(attempt).absolute()
     effective = attempt / "effective.yaml"
     config = yaml.safe_load(effective.read_text())
     layout = placement()
     distributed = config["runtime"]["distributed"]
+    layout_error = None
     if layout["nodes"] != config["cluster"]["nodes"]:
-        raise ValueError(f"ACP started {layout['nodes']} nodes, config asks for "
-                         f"{config['cluster']['nodes']}")
-    if layout["devices"] != distributed["processes"]:
-        raise ValueError(f"Worker has {layout['devices']} GPUs, runtime.distributed."
-                         f"processes is {distributed['processes']}")
+        layout_error = f"ACP started {layout['nodes']} nodes, config asks for {config['cluster']['nodes']}"
+    elif layout["devices"] != distributed["processes"]:
+        layout_error = f"Worker has {layout['devices']} GPUs, runtime.distributed.processes is {distributed['processes']}"
     del layout["devices"]
     done = attempt / DONE_MARKER
     if layout["node_rank"] == 0:
-        done.unlink(missing_ok=True)
-        distributed.update(layout)
-        code = 1
-        try:
-            with (attempt.parent / ".execution.lock").open("w") as lock:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with (attempt.parent / ".execution.lock").open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if layout_error:
+                status = read_status(attempt)
+                if status.get("execution") == "submitted":
+                    status.update(execution="failed", ended=now(), exit_code=2, error=layout_error)
+                    write_json(attempt / "status.json", status)
+                    update_readme(attempt / "README.md", status)
+                    write_json(done, {"exit_code": status["exit_code"]})
+                raise ValueError(layout_error)
+            done.unlink(missing_ok=True)
+            distributed.update(layout)
+            code = 1
+            try:
                 code = execute(config, attempt)
-        finally:
-            done.write_text(json.dumps({"exit_code": code}) + "\n")
+            finally:
+                write_json(done, {"exit_code": code})
         return code
+    if layout_error:
+        raise ValueError(layout_error)
     while (state := read_status(attempt).get("execution")) != "running":
         if state in FINISHED:
             print(f"Main launcher ended as {state} before training started", file=sys.stderr)
