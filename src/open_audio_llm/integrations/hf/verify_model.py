@@ -8,12 +8,15 @@ model from scratch to verify the full save/load round-trip.
 
 from __future__ import annotations
 
+import logging
 import sys
 import tempfile
 from pathlib import Path
+from unittest import SkipTest
 
 import torch
-from loguru import logger
+
+logger = logging.getLogger(__name__)
 
 # Ensure the local package is importable
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -100,7 +103,7 @@ def test_config_roundtrip():
         enc_cfg = loaded.audio_encoder_config
         d_model = enc_cfg["d_model"] if isinstance(enc_cfg, dict) else getattr(enc_cfg, "d_model", None)
         assert d_model == 64, f"d_model={d_model}"
-        logger.success("  PASSED: config round-trip OK")
+        logger.info("  PASSED: config round-trip OK")
     return True
 
 
@@ -132,14 +135,14 @@ def test_model_instantiation():
     y = act(x)
     expected = torch.logaddexp(torch.tensor(0.0), x - 1.0) - 0.08 * x - 0.313261687
     assert torch.allclose(y, expected, atol=1e-6), "SwooshR mismatch"
-    logger.success("  PASSED: SwooshR activation OK")
+    logger.info("  PASSED: SwooshR activation OK")
 
     # Test MultiModalProjector
     proj = AmphionASRMultiModalProjector(config)
     x = torch.randn(2, 20, 64)  # (B, T, encoder_dim)
     out = proj(x)
     assert out.shape == (2, 20, 64), f"Projector output shape: {out.shape}"
-    logger.success(f"  PASSED: Projector output shape {tuple(out.shape)} OK")
+    logger.info(f"  PASSED: Projector output shape {tuple(out.shape)} OK")
 
     # Test with downsample_rate > 1
     config2 = _build_tiny_config()
@@ -149,7 +152,7 @@ def test_model_instantiation():
     x2 = torch.randn(2, 23, 64)
     out2 = proj2(x2)
     assert out2.shape == (2, 4, 64), f"DS projector shape: {out2.shape}"
-    logger.success(f"  PASSED: Downsample projector shape {tuple(out2.shape)} OK")
+    logger.info(f"  PASSED: Downsample projector shape {tuple(out2.shape)} OK")
 
     return True
 
@@ -182,9 +185,19 @@ def test_model_save_load():
         assert "auto_map" in saved_cfg, "auto_map missing from config.json"
         assert "AutoModelForCausalLM" in saved_cfg["auto_map"]
         logger.info(f"  auto_map: {saved_cfg['auto_map']}")
-        logger.success("  PASSED: auto_map present in config.json")
+        logger.info("  PASSED: auto_map present in config.json")
 
     return True
+
+
+def _peft_api():
+    try:
+        from peft import LoraConfig, get_peft_model
+    except ModuleNotFoundError as error:
+        if error.name != "peft":
+            raise
+        raise SkipTest("peft not installed") from error
+    return LoraConfig, get_peft_model
 
 
 def test_peft_compatibility():
@@ -193,11 +206,7 @@ def test_peft_compatibility():
     logger.info("TEST: PEFT compatibility (structural)")
     logger.info("=" * 60)
 
-    try:
-        from peft import LoraConfig, get_peft_model
-    except ImportError:
-        logger.warning("  SKIPPED: peft not installed")
-        return True
+    LoraConfig, get_peft_model = _peft_api()
 
     from transformers import AutoModelForCausalLM, AutoConfig
 
@@ -230,7 +239,7 @@ def test_peft_compatibility():
     logger.info(f"  Trainable params: {trainable:,} / {total:,} ({100*trainable/total:.2f}%)")
     assert trainable > 0, "No trainable parameters after PEFT"
     assert trainable < total, "All parameters trainable (LoRA not applied)"
-    logger.success("  PASSED: PEFT LoRA applied successfully to LLM component")
+    logger.info("  PASSED: PEFT LoRA applied successfully to LLM component")
 
     return True
 
@@ -276,7 +285,7 @@ def test_automodel_from_pretrained():
         # 4. Try to load config via AutoConfig
         loaded_cfg = AutoConfig.from_pretrained(tmpdir, trust_remote_code=True)
         assert loaded_cfg.model_type == "amphion_asr"
-        logger.success("  PASSED: AutoConfig.from_pretrained loaded correctly")
+        logger.info("  PASSED: AutoConfig.from_pretrained loaded correctly")
 
         # 5. Verify config.json has correct structure
         with open(Path(tmpdir) / "config.json") as f:
@@ -285,7 +294,7 @@ def test_automodel_from_pretrained():
         assert "audio_encoder_config" in cfg_json
         assert "projector_config" in cfg_json
         assert "text_config" in cfg_json
-        logger.success("  PASSED: config.json structure verified")
+        logger.info("  PASSED: config.json structure verified")
 
     return True
 
@@ -296,11 +305,7 @@ def test_peft_on_amphion_model():
     logger.info("TEST: PEFT LoRA on AmphionASR model (structural)")
     logger.info("=" * 60)
 
-    try:
-        from peft import LoraConfig, get_peft_model
-    except ImportError:
-        logger.warning("  SKIPPED: peft not installed")
-        return True
+    LoraConfig, get_peft_model = _peft_api()
 
     from transformers import AutoConfig, AutoModelForCausalLM
 
@@ -360,12 +365,13 @@ def test_peft_on_amphion_model():
     merged_llm = peft_llm.merge_and_unload()
     merged_params = sum(p.numel() for p in merged_llm.parameters())
     logger.info(f"  After merge_and_unload: {merged_params:,} params (all base)")
-    logger.success("  PASSED: PEFT LoRA + merge_and_unload works correctly")
+    logger.info("  PASSED: PEFT LoRA + merge_and_unload works correctly")
 
     return True
 
 
 def main():
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
     results = []
     for test_fn in [
         test_config_roundtrip,
@@ -376,29 +382,26 @@ def main():
         test_peft_on_amphion_model,
     ]:
         try:
-            ok = test_fn()
-            results.append((test_fn.__name__, ok))
-        except Exception as e:
-            logger.error(f"  FAILED: {e}")
-            import traceback
-            traceback.print_exc()
-            results.append((test_fn.__name__, False))
+            status = "PASS" if test_fn() else "FAIL"
+        except SkipTest as reason:
+            logger.warning("  SKIPPED: %s", reason)
+            status = "SKIP"
+        except Exception:
+            logger.exception("  FAILED: %s", test_fn.__name__)
+            status = "FAIL"
+        results.append((test_fn.__name__, status))
 
     logger.info("\n" + "=" * 60)
     logger.info("SUMMARY")
     logger.info("=" * 60)
-    all_ok = True
-    for name, ok in results:
-        status = "PASS" if ok else "FAIL"
+    for name, status in results:
         logger.info(f"  [{status}] {name}")
-        if not ok:
-            all_ok = False
 
-    if all_ok:
-        logger.success("\nAll tests passed!")
-    else:
+    if any(status == "FAIL" for _, status in results):
         logger.error("\nSome tests failed!")
         sys.exit(1)
+    skipped = sum(status == "SKIP" for _, status in results)
+    logger.info("\n%d passed, %d skipped", len(results) - skipped, skipped)
 
 
 if __name__ == "__main__":
