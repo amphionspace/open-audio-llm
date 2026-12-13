@@ -38,6 +38,18 @@ def enroll_nopad_enabled() -> bool:
     return os.environ.get(_ENV_NOPAD, "").strip().lower() in {"1", "true", "yes", "on"}
 
 
+def mono_waveform(audio: np.ndarray) -> np.ndarray:
+    """Downmix a single clip using the smaller axis for channels, as in vLLM."""
+    audio = np.asarray(audio, dtype=np.float32)
+    if audio.ndim == 2:
+        if not audio.size:
+            return audio.reshape(-1)
+        audio = audio.mean(axis=0 if audio.shape[0] <= audio.shape[1] else 1)
+    if audio.ndim != 1:
+        raise ValueError(f"Expected one audio clip, got shape {audio.shape}")
+    return np.ascontiguousarray(audio)
+
+
 def _read_mono(
     path: str,
     *,
