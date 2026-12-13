@@ -303,12 +303,15 @@ def test_restore_failure_does_not_remove_a_concurrent_local_copy(tmp_path, monke
     assert main(["prepare", "--config", str(path)]) == 1
     assert (target / "local").read_text() == "keep"
     assert not (target / "partial").exists()
+    assert not (target.parent / ".checkpoint-5.restore.active").exists()
 
 
-def test_overlapping_restores_keep_the_copy_until_the_last_reader_exits(tmp_path, monkeypatch):
+def test_overlapping_restores_keep_the_copy_without_cross_host_flock(tmp_path, monkeypatch):
+    import fcntl
     from contextlib import ExitStack
     from open_audio_llm import storage
 
+    monkeypatch.setattr(fcntl, "flock", lambda *args: None)
     settings, bucket = fake_storage(tmp_path)
     target = tmp_path / "runs/train/checkpoint-5"
     save(bucket / "runs/train", 5)
@@ -323,6 +326,45 @@ def test_overlapping_restores_keep_the_copy_until_the_last_reader_exits(tmp_path
     with storage.restored_input(target, settings) as managed:
         assert not managed
     assert (target / "optimizer.pt").is_file()
+
+
+def test_restore_readers_wait_for_publication_without_cross_host_flock(tmp_path, monkeypatch):
+    import fcntl
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from open_audio_llm import storage
+
+    settings, _ = fake_storage(tmp_path)
+    target = tmp_path / "runs/train/checkpoint-5"
+    downloading, waiting, published, joined = Event(), Event(), Event(), Event()
+
+    def download(source, staging, config):
+        staging.mkdir()
+        downloading.set()
+        assert waiting.wait(5)
+        (staging / "weights").touch()
+
+    def first_reader():
+        with storage.restored_input(target, settings):
+            published.set()
+            assert joined.wait(5)
+
+    def wait_for_publication(seconds):
+        assert not target.exists()
+        waiting.set()
+        assert published.wait(5)
+
+    monkeypatch.setattr(fcntl, "flock", lambda *args: None)
+    monkeypatch.setattr(storage, "pull", download)
+    monkeypatch.setattr(storage, "time", SimpleNamespace(monotonic=lambda: 0, sleep=wait_for_publication))
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        first = pool.submit(first_reader)
+        assert downloading.wait(5)
+        with storage.restored_input(target, settings):
+            joined.set()
+            first.result(timeout=5)
+            assert (target / "weights").exists()
+    assert not target.exists()
 
 
 def test_restore_cleanup_leaves_a_replaced_directory_alone(tmp_path):
