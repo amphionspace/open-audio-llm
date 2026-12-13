@@ -1,6 +1,6 @@
 """EAGLE draft heads distilled from a frozen Qwen3-ASR model, served by vLLM speculative decoding.
 
-Each head is exactly what vLLM 0.18 runs for its ``--speculative-config`` method, driven by
+Each head follows the vLLM 0.32 implementation of its ``--speculative-config`` method, driven by
 ``vllm/v1/spec_decode/eagle.py`` with the target's embeddings and ``lm_head`` shared:
 
 - ``eagle`` (EAGLE-1, ``EagleLlamaForCausalLM`` in ``llama_eagle.py``): draft row ``i`` of the
@@ -322,6 +322,7 @@ def export_eagle(head, directory, *, vocab_size, eos_token_id=None, pad_token_id
     directory.mkdir(parents=True, exist_ok=True)
     eagle3 = {
         "eagle_aux_hidden_state_layer_ids": list(head.aux_layers),
+        "num_aux_hidden_states": len(head.aux_layers),
         "target_hidden_size": head.config["hidden_size"],
     } if head.eagle3 else {}
     config = {

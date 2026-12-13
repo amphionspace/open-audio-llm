@@ -1,7 +1,7 @@
 """GRPO rewards for native Qwen3-ASR outputs ``language X<asr_text>text``.
 
-Scores are computed on mixed error units: one unit per CJK/kana/Hangul character and one per
-Latin/digit word, after NFKC, lower-casing and dropping punctuation; ``context`` reads given spans of the
+Scores use one unit per CJK/kana/Hangul character and one per other alphanumeric word
+after NFKC, lower-casing and dropping punctuation. ``context`` reads given spans of the
 reference on the output aligned with it. Repetition loops are scored
 as produced (no ``detect_and_fix_repetitions``), so the policy pays for them.
 """
@@ -15,7 +15,9 @@ from rapidfuzz.distance import Levenshtein
 
 ASR_TEXT_TAG = "<asr_text>"
 _FORMAT = re.compile(r"^language [A-Za-z]+<asr_text>")
-_UNITS = re.compile(r"[぀-ヿ㐀-䶿一-鿿가-힯豈-﫿]|[a-z0-9]+(?:'[a-z0-9]+)*")
+_CJK = "぀-ヿ㐀-䶿一-鿿가-힯豈-﫿"
+_WORD_CHAR = rf"[^\W_{_CJK}]"
+_UNITS = re.compile(rf"(?=\w)[{_CJK}]|{_WORD_CHAR}+(?:'{_WORD_CHAR}+)*")
 
 
 def transcript(output: str | None) -> str:

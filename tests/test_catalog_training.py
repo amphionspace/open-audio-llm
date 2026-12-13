@@ -1904,7 +1904,11 @@ def test_mixture_channel_ref_reads_one_microphone(catalog_config, tmp_path):
     np.testing.assert_allclose(waveform, np.full(sr // 2, 0.5), atol=1e-6)
 
 
-def test_catalog_to_real_template_and_model_backward(catalog_config):
+@pytest.mark.parametrize("speech_tokens", [
+    ("<start_speech>", "<speech>", "<end_speech>"),
+    ("<|audio_start|>", "<|audio_pad|>", "<|audio_end|>"),
+])
+def test_catalog_to_real_template_and_model_backward(catalog_config, speech_tokens):
     from swift.template import TemplateMeta
     from tokenizers import Tokenizer
     from tokenizers.models import WordLevel
@@ -1921,9 +1925,7 @@ def test_catalog_to_real_template_and_model_backward(catalog_config):
         "<|im_end|>",
         "<start_text>",
         "<end_text>",
-        "<start_speech>",
-        "<speech>",
-        "<end_speech>",
+        *speech_tokens,
     ]
     vocab = {token: i for i, token in enumerate(tokens)}
     backend = Tokenizer(WordLevel(vocab, unk_token="[UNK]"))
@@ -1950,11 +1952,11 @@ def test_catalog_to_real_template_and_model_backward(catalog_config):
             "n_head": 1,
             "vocab_size": len(tokens),
         },
-        default_speech_token_id=vocab["<speech>"],
+        default_speech_token_id=vocab[speech_tokens[1]],
         start_text_token_id=vocab["<start_text>"],
         end_text_token_id=vocab["<end_text>"],
-        start_speech_token_id=vocab["<start_speech>"],
-        end_speech_token_id=vocab["<end_speech>"],
+        start_speech_token_id=vocab[speech_tokens[0]],
+        end_speech_token_id=vocab[speech_tokens[2]],
     )
     tokenizer.model_info = SimpleNamespace(
         config=config, task_type="causal_lm", max_model_len=512
@@ -1974,6 +1976,7 @@ def test_catalog_to_real_template_and_model_backward(catalog_config):
         ),
     )
     template.set_mode("train")
+    assert template.placeholder_tokens == [config.default_speech_token_id]
     dataset = CatalogSwiftDataset(catalog_config, encode=template.encode)
     batch = template.data_collator([dataset[0], dataset[1]])
     model = AudioLLMForConditionalGeneration(config)

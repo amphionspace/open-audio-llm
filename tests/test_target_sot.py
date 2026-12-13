@@ -285,8 +285,31 @@ def test_full_forward_and_checkpoint_round_trip(tmp_path):
     assert model.thinker.audio_tower.sep_token.weight.grad is not None
 
 
-def test_vllm_request_uses_same_segment_embeddings(monkeypatch):
+def test_vllm_rejects_invalid_sampling_before_audio_io(monkeypatch):
     import sys
+
+    from open_audio_llm.integrations.vllm import target_sot as module
+
+    def sampling_params(*, temperature, max_tokens):
+        assert max_tokens == 0
+        raise ValueError("invalid max_tokens")
+
+    monkeypatch.setitem(sys.modules, "vllm", SimpleNamespace(SamplingParams=sampling_params))
+    monkeypatch.setattr(module, "read_waveform", lambda path: pytest.fail("unexpected audio read"))
+    runner = object.__new__(module.TargetSOTVLLM)
+    with pytest.raises(ValueError, match="invalid max_tokens"):
+        runner.transcribe("mixture", [], max_tokens=0)
+
+
+@pytest.mark.parametrize("sampling_rate", [16000, 24000])
+def test_vllm_request_uses_same_segment_embeddings(monkeypatch, sampling_rate):
+    import sys
+    from io import BytesIO
+
+    import soundfile as sf
+
+    monkeypatch.setitem(sys.modules, "open_audio_llm.data.target_sot", None)
+    monkeypatch.setitem(sys.modules, "open_audio_llm.data.sot", None)
 
     from transformers import WhisperFeatureExtractor
 
@@ -298,29 +321,52 @@ def test_vllm_request_uses_same_segment_embeddings(monkeypatch):
     from open_audio_llm.integrations.vllm import target_sot as module
 
     calls = []
+    completion = SimpleNamespace(text="", finish_reason="stop")
     engine = SimpleNamespace(generate=lambda prompts, params, **kwargs: (
-        calls.append(prompts) or [SimpleNamespace(outputs=[SimpleNamespace(text="", finish_reason="stop")])]))
-    monkeypatch.setitem(sys.modules, "vllm", SimpleNamespace(SamplingParams=lambda **kwargs: kwargs))
-    wavs = {"ref": np.ones(16000, dtype=np.float32), "mixture": np.zeros(32000, dtype=np.float32)}
-    monkeypatch.setattr(module, "read_waveform", lambda p: wavs[p])
+        calls.append(prompts) or [SimpleNamespace(outputs=[completion])]))
+
+    def wav_bytes(samples, value=0):
+        buffer = BytesIO()
+        sf.write(buffer, np.full(samples, value, dtype=np.float32), 16000, format="WAV", subtype="FLOAT")
+        return buffer.getvalue()
+
+    reference, mixture = wav_bytes(16000, 1), wav_bytes(32000)
     runner = object.__new__(module.TargetSOTVLLM)
     runner.tower = tiny_tower().eval()
     attach_separator(runner.tower)
-    extractor = WhisperFeatureExtractor(feature_size=128, chunk_length=1)
+    extractor = WhisperFeatureExtractor(feature_size=128, chunk_length=1, sampling_rate=sampling_rate)
     tokenizer = SimpleNamespace(
         apply_chat_template=lambda messages, **kwargs: messages[0]["content"] + messages[1]["content"],
         encode=lambda text: [1] * 20)
     runner.processor = SimpleNamespace(feature_extractor=extractor, tokenizer=tokenizer)
-    runner.engine, runner.backend, runner.max_model_len = engine, "vllm", 16384
-    result = runner.transcribe("mixture", ["ref"], "targets_only")
-    assert result == {"prediction": "", "finish_reason": "stop", "backend": "vllm", "duration": 2}
-    features, lengths = extract_segments(extractor, list(wavs.values()))
+    runner.engine, runner.backend = engine, "vllm"
+    waves = [module.read_waveform(clip, sampling_rate) for clip in (reference, mixture)]
+    features, lengths = extract_segments(extractor, waves)
+    assert lengths == [sampling_rate // 160, 2 * sampling_rate // 160]
     expected = encode_segments(runner.tower, features[0], lengths)
+    runner.max_model_len = 20 - 1 + len(expected) + 4096
+    monkeypatch.setitem(sys.modules, "vllm", SimpleNamespace(SamplingParams=lambda **kwargs: kwargs))
+    result = runner.transcribe(mixture, [reference], "targets_only")
+    assert result == {"prediction": "", "finish_reason": "stop", "backend": "vllm", "duration": 2}
     request = calls[0][0]
     torch.testing.assert_close(request["multi_modal_data"]["audio"]["audio_embeds"], expected.unsqueeze(0), rtol=0, atol=0)
     assert request["prompt"].startswith(target_prompt(1, "targets_only"))
     assert request["prompt"].count("<|audio_pad|>") == 1
-    runner.max_model_len = 25
+    completion.text = "unfinished transcript"
+    completion.finish_reason = "length"
+    assert runner.transcribe(mixture, [reference], "targets_only")["finish_reason"] == "length"
+    for reason in ("abort", "error"):
+        completion.finish_reason = reason
+        with pytest.raises(RuntimeError, match=reason):
+            runner.transcribe(mixture, [reference], "targets_only")
+    calls.clear()
+    monkeypatch.setattr(module, "extract_segments", lambda *args: pytest.fail("oversized audio reached Mel extraction"))
+    with pytest.raises(ValueError, match="1--5 seconds"):
+        runner.transcribe(mixture, [wav_bytes(15999)], "targets_only")
     with pytest.raises(ValueError, match="no audio was truncated"):
-        runner.transcribe("mixture", ["ref"])
-    assert len(calls) == 1
+        runner.transcribe(wav_bytes(32001), [reference], "targets_only")
+    runner.processor.feature_extractor = SimpleNamespace(hop_length=160, min_length=8000, sampling_rate=sampling_rate)
+    runner.max_model_len = 20 - 1 + module.segment_tokens([lengths[0], 50]) + 4096 - 1
+    with pytest.raises(ValueError, match="no audio was truncated"):
+        runner.transcribe(wav_bytes(161), [reference], "targets_only")
+    assert not calls

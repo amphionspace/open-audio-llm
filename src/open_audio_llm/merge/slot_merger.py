@@ -26,11 +26,13 @@ class SlotMerger(nn.Module):
         audio_lengths: list[torch.Tensor],
         inputs_embeds: torch.Tensor,
         input_ids: torch.Tensor,
-        attention_mask: torch.Tensor,
+        attention_mask: torch.Tensor | None = None,
         labels: Optional[torch.Tensor] = None,
     ) -> tuple[torch.Tensor, torch.Tensor, Optional[torch.Tensor]]:
         if not audio_features:
             raise ValueError("At least one audio feature slot is required")
+        if attention_mask is None:
+            attention_mask = torch.ones_like(input_ids, dtype=torch.bool)
         batch_size = audio_features[0].shape[0]
         final_embeds = []
         final_masks = []
@@ -63,6 +65,17 @@ class SlotMerger(nn.Module):
 
             for slot_idx, pos in enumerate(torch.sort(speech_pos)[0].tolist()):
                 feat_len = int(selected_lengths[slot_idx][i].item())
+                if feat_len < 1:
+                    raise ValueError(
+                        f"Audio at batch index {i}, slot {slot_idx} is too short "
+                        "for the configured tower and connector"
+                    )
+                available = selected_features[slot_idx].shape[1]
+                if feat_len > available:
+                    raise ValueError(
+                        f"Audio at batch index {i}, slot {slot_idx} declares {feat_len} "
+                        f"projected frames but only {available} are available"
+                    )
                 embed_parts.append(active_embeds[current:pos])
                 embed_parts.append(selected_features[slot_idx][i, :feat_len])
                 if label_parts is not None and active_labels is not None:

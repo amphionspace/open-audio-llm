@@ -254,6 +254,54 @@ def test_storage_sync_uploads_attempt_then_drops_local_checkpoints(tmp_path):
     assert not (attempt / "artifacts/training/checkpoint-7").exists()
 
 
+@pytest.mark.parametrize("failed_file", [None, "delivery.json", "status.json", "README.md"])
+def test_storage_retry_publishes_handoff_before_cleanup(tmp_path, monkeypatch, failed_file):
+    from open_audio_llm import cli
+
+    storage, bucket = fake_storage(tmp_path)
+    path = recipe(tmp_path, storage)
+    attempt = tmp_path / "runs/prepare/attempts/001"
+    output = attempt / "artifacts/training"
+    save(output, 7)
+    checkpoint = output / "checkpoint-7"
+    handoff = attempt / "artifacts/delivery.json"
+    delivery = {"checkpoint": str(checkpoint), "checkpoint_remote": None,
+                "selection": "final", "global_step": 7}
+    cli.write_json(handoff, {**delivery, "schema_version": 2, "base_model": "base"})
+    cli.write_json(attempt / "status.json", {"execution": "completed", "checkpoint_handoff": delivery})
+    effective = load_config(path, attempt)
+    effective["task"]["arguments"] = {"--checkpoint_handoff": str(handoff)}
+    (attempt / "effective.yaml").write_text(yaml.safe_dump(effective))
+    error = {"cause": "bucket-unreachable", "detail": "offline"}
+    cli.write_json(output / "storage-uploads.json", [{"checkpoint": str(checkpoint), "problem": error}])
+
+    def fail_record(source, *args, **kwargs):
+        if source.name == failed_file:
+            raise StorageError(error)
+        return push(source, *args, **kwargs)
+
+    command_args = ["storage", "sync", "--config", str(path), "--attempt", str(attempt)]
+    if failed_file:
+        with monkeypatch.context() as patch:
+            patch.setattr(cli, "push", fail_record)
+            assert main(command_args) == 1
+        assert (checkpoint / "optimizer.pt").is_file()
+        failed = json.loads((attempt / "status.json").read_text())
+        assert failed["storage"]["problem"] == error and "synced" not in failed["storage"]
+    assert main(command_args) == 0
+    assert not checkpoint.exists()
+    remote = bucket / attempt.relative_to(tmp_path)
+    assert (remote / checkpoint.relative_to(attempt) / "optimizer.pt").is_file()
+    location = "whai:open-audio-llm/runs/prepare/attempts/001/artifacts/training/checkpoint-7"
+    for root in (attempt, remote):
+        payload = json.loads((root / "artifacts/delivery.json").read_text())
+        assert payload["checkpoint_remote"] == location and payload["base_model"] == "base"
+        status = json.loads((root / "status.json").read_text())
+        assert status["checkpoint_handoff"]["checkpoint_remote"] == location
+        assert "checkpoint_problems" not in status["storage"]
+        assert location in (root / "README.md").read_text()
+
+
 def test_training_command_receives_storage_from_yaml(tmp_path):
     storage, _ = fake_storage(tmp_path)
     config = {

@@ -14,14 +14,19 @@ Lhotse 批量模式:
 import argparse
 import gzip
 import json
+import logging
 import time
 from pathlib import Path
 
 import numpy as np
 import soundfile as sf
 import torch
-from loguru import logger
-from transformers import AutoModelForCausalLM, AutoConfig, AutoTokenizer, WhisperFeatureExtractor
+from transformers import (
+    AutoConfig,
+    AutoModelForCausalLM,
+    AutoTokenizer,
+    WhisperFeatureExtractor,
+)
 
 try:
     from .constants import (
@@ -29,14 +34,24 @@ try:
         END_SPEECH_TOKEN,
         START_SPEECH_TOKEN,
     )
-    from .processing_amphion_asr import kaldi_fbank_extract
+    from .processing_amphion_asr import (
+        extract_whisper_features,
+        kaldi_fbank_extract,
+        kaldi_feature_dim,
+    )
 except ImportError:
     from constants import (
         DEFAULT_SPEECH_TOKEN,
         END_SPEECH_TOKEN,
         START_SPEECH_TOKEN,
     )
-    from processing_amphion_asr import kaldi_fbank_extract
+    from processing_amphion_asr import (
+        extract_whisper_features,
+        kaldi_fbank_extract,
+        kaldi_feature_dim,
+    )
+
+logger = logging.getLogger(__name__)
 
 MODEL_DIR = "models/Zipformer-noncausal-Qwen2.5-1.5B-Instruct-hf"
 
@@ -169,15 +184,11 @@ class ASREngine:
     def _extract_features(self, audio: np.ndarray):
         """Return (input_features, feature_lens) as (1, T, F) and (1,)."""
         if self.feat_type == "kaldi_fbank":
-            feats = kaldi_fbank_extract(audio)  # (T, F)
+            width = kaldi_feature_dim(self.model.config.audio_encoder_config)
+            feats = kaldi_fbank_extract(audio, num_mel_bins=width)
             return feats.unsqueeze(0), torch.tensor([feats.shape[0]], dtype=torch.long)
-        feat_out = self.feature_extractor(
-            audio, sampling_rate=16000, return_tensors="pt",
-            padding=True, return_attention_mask=True,
-        )
-        input_features = feat_out["input_features"].transpose(1, 2)
-        feature_lens = feat_out["attention_mask"].sum(dim=-1).long()
-        return input_features, feature_lens
+        batch = extract_whisper_features(self.feature_extractor, audio, sampling_rate=16000)
+        return batch["input_features"], batch["feature_lens"]
 
     @torch.no_grad()
     def transcribe(self, audio: np.ndarray, task: str = "asr",
@@ -315,6 +326,7 @@ def run_lhotse(args):
 # ======================================================================
 
 def main():
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
     parser = argparse.ArgumentParser(
         description="AmphionASR HF 推理测试 (单条音频 / Lhotse 批量)",
         formatter_class=argparse.RawDescriptionHelpFormatter,
