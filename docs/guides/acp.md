@@ -104,12 +104,13 @@ ACP 直接执行提交命令指定的工作树。检查该工作树的脚本及 
 
 清洗、打标、建数据这类不走 `open-audio-llm train` 的任务，可以先提交一个单节点任务，让它在节点上常驻 `scripts/acp_dev_runner.py`，再往目录里放 shell 脚本让它执行。2026-11-08 西语数据（清洗、标点老师、热词、场景池）用的就是这种方式。
 
-1. 把 runner 复制到 `/workspace` 下的固定位置（任务不应依赖工作树当前切在哪个分支），建好目录：
+1. 在 `/workspace` 下为每个 runner 新建一个私有目录，把脚本复制进去，避免切换工作树时影响节点。节点以 root 运行，能写入收件目录的人都能向节点投递命令。只把写权限交给可信的投递者。
 
    ```bash
-   cp scripts/acp_dev_runner.py /workspace/workspace/<用户>/.local-tools/asr-holder/dev_runner.py
-   D=/workspace/workspace/<用户>/scratch/acp-<名字>
-   mkdir -p $D/{inbox,running,logs,done} && chmod -R 777 $D   # 任务里以 root 运行
+   D=$(mktemp -d "/workspace/workspace/$USER/scratch/acp-XXXXXXXX") || exit 1
+   mkdir -m 700 "$D"/{inbox,running,logs,done}
+   cp scripts/acp_dev_runner.py "$D/dev_runner.py"
+   echo "$D"
    ```
 
 2. 按上面“查看任务”一节设好 `sco` 环境变量，提交（镜像、规格、挂载同训练配置的 `cluster` 段）：
@@ -121,11 +122,16 @@ ACP 直接执行提交命令指定的工作树。检查该工作树的脚本及 
      --training-framework=pytorch --worker-spec=N3lS.Ii.I60.94c944g --worker-nodes=1 \
      --priority=NORMAL --quota-type=reserved \
      --storage-mount=01a0c847-3d8d-7b42-8c75-50cbd189bb56:/workspace \
-     "--command=/workspace/workspace/<用户>/miniconda3/envs/oal-train/bin/python /workspace/workspace/<用户>/.local-tools/asr-holder/dev_runner.py $D"
+     "--command=/workspace/workspace/$USER/miniconda3/envs/oal-train/bin/python $D/dev_runner.py $D"
    ```
 
-3. 用法：把 `<名字>.sh` 放进 `$D/inbox/`，runner 5 秒内移到 `running/` 并开始执行，输出在 `logs/<名字>.log`，结束后写 `done/<名字>.exit`。多个脚本同时运行，各自用 `CUDA_VISIBLE_DEVICES` 分卡。
-   查看节点状态也一样：放一个只跑 `nvidia-smi` 的脚本，读它的日志。
+3. 先在同一目录树写完脚本，再改名投递，避免 runner 读到写了一半的文件。例如，投递一次节点状态查询。
+
+   ```bash
+   printf '%s\n' 'nvidia-smi' > "$D/status.tmp" && mv "$D/status.tmp" "$D/inbox/status.sh"
+   ```
+
+   runner 每 5 秒检查一次 `inbox/`，将脚本移到 `running/` 执行，输出写入 `logs/status.log`，退出码写入 `done/status.exit`。不同名字的脚本可以并行，用 `CUDA_VISIBLE_DEVICES` 分卡。同名脚本会在 `inbox/` 等上一次退出，领取时清除旧退出码并重新写日志。要保留每次的输出或按退出码自动等待，请每次用新名字。
 4. 用完 `sco acp jobs stop --workspace-name=workspace-whai <job>` 释放节点。
 
 注意：
@@ -133,7 +139,7 @@ ACP 直接执行提交命令指定的工作树。检查该工作树的脚本及 
 - **不要修改正在运行的脚本**。bash 边执行边读脚本文件，改动会让它读到错位的内容（实际出现过 `unexpected EOF`）。要改就复制一份新名字放进 inbox。
 - **停止某个脚本**：没有远程 kill，放一个 `pkill -f <进程特征>` 的脚本进 inbox。runner 本身只能通过停掉 ACP 任务来结束。
 - 脚本里在后台常驻服务（如 vLLM）时，**不要用不带参数的 `wait`**，它会连服务一起等，脚本永远不结束。只等具体的进程号，或者给每一轮加 `timeout`。
-- 任务里以 root 运行，产物默认归 root。脚本开头写 `umask 000`，本机账号才能继续改写这些文件。
+- 节点生成的产物默认归 root。需要在本机继续编辑时，可把所需文件复制到自己的新路径。保持队列私有，避免向其他用户开放整个目录。
 - 本机等待节点上的结果时，同时监控“日志多久没更新”，不要只等结束标记；否则脚本卡住时不会有任何提示。
 
 ## 本项目的占用规则
