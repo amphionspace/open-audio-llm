@@ -177,6 +177,11 @@ def test_tsasr_validates_each_requests_enrollment_before_extraction(monkeypatch)
         assert backend.REQUEST_ENROLL_SEC.get() is None
     for options, split in [({}, 48000), ({"enroll_seconds": 0.01}, 160), ({"enroll_seconds": 30}, 480000)]:
         audio = np.zeros(split + extractor.n_samples + 1, dtype=np.float32)
+        for samples in (0, split - 1, split):
+            with pytest.raises(ValueError, match="needs mixture audio"):
+                processor._call_hf_processor({"audio": [audio[:samples]]}, options)
+        batch = processor._call_hf_processor({"audio": [audio[:split + 1]]}, options)
+        assert batch["attention_mask"].sum().item() == split // extractor.hop_length + 1
         with pytest.raises(ValueError, match="mixture exceeds 30 seconds"):
             processor._call_hf_processor({"audio": [audio]}, options)
         batch = processor._call_hf_processor({"audio": [audio[:-1]]}, options)
@@ -207,6 +212,7 @@ def test_tsasr_profile_reserves_enrollment_and_mixture(monkeypatch):
         ("1", {"audio": SimpleNamespace(length=96000)}, 96000, 80),
         ("1", {"audio": SimpleNamespace(length=800000)}, 800000, 652),
         ("1", {"audio": SimpleNamespace(length=1601)}, 1601, 4),
+        ("1", {"audio": SimpleNamespace(length=161)}, 161, 3),
         ("0", {}, 480000, None),
     ]:
         monkeypatch.setenv("AMPHION_TSASR_INSERT_SEP", enabled)
@@ -217,9 +223,12 @@ def test_tsasr_profile_reserves_enrollment_and_mixture(monkeypatch):
             assert inputs.hf_processor_mm_kwargs == {}
             continue
         split = backend.transport_split_samples(inputs.hf_processor_mm_kwargs["enroll_seconds"])
-        assert 0 < split <= extractor.n_samples and 0 <= samples - split <= extractor.n_samples
+        assert 0 < split <= extractor.n_samples and 0 < samples - split <= extractor.n_samples
         frames = (samples + extractor.hop_length - 1) // extractor.hop_length
         assert backend._audio_pad_count(frames, split // extractor.hop_length) == tokens
+    monkeypatch.setenv("AMPHION_TSASR_INSERT_SEP", "1")
+    with pytest.raises(ValueError, match="one enrollment hop"):
+        processor.get_dummy_inputs(8192, {"audio": 1}, {"audio": SimpleNamespace(length=160)})
 
 
 def test_rollout_preserves_whisper_frames_with_bounded_padding():
