@@ -74,7 +74,13 @@ class AudioLLMDummyInputs(BaseDummyInputsBuilder[AudioLLMProcessingInfo]):
 class AudioLLMProcessor(BaseMultiModalProcessor[AudioLLMProcessingInfo]):
     def _call_hf_processor(self, hf_data, hf_kwargs):
         extractor = self.info.extractor
-        return extract_whisper_features(extractor, hf_data["audio"], extractor.sampling_rate)
+        batch = extract_whisper_features(extractor, hf_data["audio"], extractor.sampling_rate)
+        if len(batch["feature_lens"]) > 1:
+            batch["input_features"] = [
+                features[:length].clone()
+                for features, length in zip(batch["input_features"], batch["feature_lens"].tolist(), strict=True)
+            ]
+        return batch
 
     def _get_mm_fields_config(self, hf_inputs, hf_processor_mm_kwargs):
         return {key: MultiModalFieldConfig.batched("audio") for key in ("input_features", "feature_lens")}

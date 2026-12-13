@@ -246,25 +246,11 @@ class AmphionASRMultiModalProcessor(
             feats_list.append(feats_tf)
             lens_list.append(length)
 
-        # Right-pad to T_max and stack -> (N, T_max, F)
-        t_max = max(f.shape[0] for f in feats_list)
-        f_dim = feats_list[0].shape[-1]
-        padded = []
-        for f in feats_list:
-            if f.shape[0] < t_max:
-                pad = f.new_zeros(t_max - f.shape[0], f_dim)
-                padded.append(torch.cat([f, pad], dim=0))
-            else:
-                padded.append(f)
-        input_features = torch.stack(padded, dim=0)  # (N, T_max, F)
-        feature_lens = torch.tensor(lens_list, dtype=torch.long)
-
         return BatchFeature(
             dict(
-                audio_features=input_features,
-                audio_lens=feature_lens,
+                audio_features=feats_list[0].unsqueeze(0) if len(feats_list) == 1 else feats_list,
+                audio_lens=torch.tensor(lens_list, dtype=torch.long),
             ),
-            tensor_type="pt",
         )
 
     def _get_mm_fields_config(

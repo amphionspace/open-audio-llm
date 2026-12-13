@@ -151,6 +151,7 @@ def test_amphion_spec_handles_raw_audio_without_tokenizing_text():
     from vllm.multimodal.parse import MultiModalDataParser
 
     from open_audio_llm.integrations.vllm.plugin.legacy_amphion_asr.amphion_asr import (
+        AmphionASRForVLLM,
         AmphionASRMultiModalProcessor,
     )
 
@@ -162,8 +163,11 @@ def test_amphion_spec_handles_raw_audio_without_tokenizing_text():
     result = processor._apply_hf_processor_main(items, {})
     assert set(result) == {"audio_features", "audio_lens"}
     assert result["audio_lens"].tolist() == [3, 5]
-    assert result["audio_features"].shape == (2, 5, 2)
-    assert not result["audio_features"][0, 3:].any()
+    assert [item.shape for item in result["audio_features"]] == [(3, 2), (5, 2)]
+    model = object.__new__(AmphionASRForVLLM)
+    padded = model._parse_audio_input(**result)["data"]
+    assert padded.shape == (2, 5, 2)
+    assert not padded[0, 3:].any()
     config = SimpleNamespace(default_speech_token_id=23, projector_config={})
     processor.info.ctx = SimpleNamespace(model_config=SimpleNamespace(hf_config=config))
     (update,) = processor._get_prompt_updates(items, {}, SimpleNamespace(get_data=lambda: result))
@@ -268,9 +272,8 @@ def test_zipformer_batch_uses_configured_feature_width(width):
     audio = [generator.standard_normal(size, dtype=np.float32) for size in (3200, 16001)]
     batch = processor._call_hf_processor({"audio": audio}, {})
     assert batch["audio_lens"].tolist() == [20, 100]
-    assert batch["audio_features"].shape == (2, 100, width)
-    torch.testing.assert_close(batch["audio_features"][0, :20], kaldi_fbank_extract(audio[0], num_mel_bins=width))
-    assert not batch["audio_features"][0, 20:].any()
+    assert [item.shape for item in batch["audio_features"]] == [(20, width), (100, width)]
+    torch.testing.assert_close(batch["audio_features"][0], kaldi_fbank_extract(audio[0], num_mel_bins=width))
 
 
 @pytest.mark.parametrize("rate, expected", [(1, [1, 2, 11, 23]), (2, [0, 1, 5, 11])])

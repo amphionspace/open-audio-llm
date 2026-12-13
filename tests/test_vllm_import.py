@@ -137,6 +137,66 @@ def _rollout_context(config, model_path):
     )
 
 
+@pytest.mark.parametrize("legacy", [False, True])
+def test_vllm_audio_cache_keeps_only_each_clips_valid_frames(tmp_path, legacy):
+    pytest.importorskip("vllm")
+    from vllm.multimodal.cache.base import MultiModalProcessorOnlyCache
+    from vllm.multimodal.processing.context import TimingContext
+    from vllm.multimodal.processing.inputs import ProcessorInputs
+
+    from open_audio_llm.integrations.hf.configuration_amphion_asr import (
+        AmphionASRConfig,
+    )
+    from open_audio_llm.integrations.vllm.plugin.legacy_amphion_asr.amphion_asr import (
+        AmphionASRDummyInputsBuilder,
+        AmphionASRMultiModalProcessor,
+        AmphionASRProcessingInfo,
+    )
+    from open_audio_llm.integrations.vllm.plugin.model import (
+        AudioLLMDummyInputs,
+        AudioLLMProcessingInfo,
+        AudioLLMProcessor,
+    )
+
+    config = AmphionASRConfig(default_speech_token_id=13) if legacy else AudioLLMConfig(default_speech_token_id=13)
+    context = _rollout_context(config, tmp_path)
+    context.model_config.hf_config = config
+    context.get_mm_config = lambda: SimpleNamespace(
+        mm_processor_cache_gb=0.05, mm_hasher_algorithm="sha256", enable_mm_embeds=False,
+    )
+    context.model_config.get_multimodal_config = context.get_mm_config
+    if legacy:
+        info = AmphionASRProcessingInfo(context)
+        processor = AmphionASRMultiModalProcessor(info, AmphionASRDummyInputsBuilder(info))
+        key = "audio_features"
+    else:
+        info = AudioLLMProcessingInfo(context)
+        processor = AudioLLMProcessor(info, AudioLLMDummyInputs(info))
+        key = "input_features"
+    cache = MultiModalProcessorOnlyCache(context.model_config)
+
+    def process(clips):
+        inputs = ProcessorInputs(
+            prompt=[13] * len(clips), mm_data_items=info.parse_mm_data({"audio": clips}, validate=False), cache=cache,
+        )
+        return processor.apply(inputs, TimingContext(enabled=False))
+
+    generator = np.random.default_rng(42)
+    short, medium, longest = [generator.standard_normal(size, dtype=np.float32) for size in (3200, 16000, 480000)]
+    original = process([short, longest])
+    hit = process([short])
+    mixed = process([medium, short])
+    assert cache.make_stats().hits == 2
+    assert [item.length for item in mixed["mm_placeholders"]["audio"]] == ([13, 3] if legacy else [100, 20])
+    cached = hit["mm_kwargs"]["audio"][0][key].data
+    assert cached.shape == (20, 128)
+    assert cached.untyped_storage().nbytes() == cached.nbytes
+    reference = processor._call_hf_processor({"audio": [short]}, {})[key][0]
+    torch.testing.assert_close(cached, reference)
+    torch.testing.assert_close(cached, original["mm_kwargs"]["audio"][0][key].data)
+    torch.testing.assert_close(cached, mixed["mm_kwargs"]["audio"][1][key].data)
+
+
 @pytest.mark.parametrize(
     "connector_type, counts", [("mlp_downsample", [50, 10]), ("mean_pool", [1, 1])]
 )
@@ -165,7 +225,7 @@ def test_audio_rollout_matches_placeholder_counts_to_projected_slots(tmp_path, c
     audio = [generator.standard_normal(samples, dtype=np.float32) for samples in (16001, 3200)]
     batch = processor._call_hf_processor({"audio": audio}, {})
     assert batch["feature_lens"].tolist() == [101, 20]
-    assert batch["input_features"].shape == (2, 101, 4)
+    assert [item.shape for item in batch["input_features"]] == [(101, 4), (20, 4)]
     fields = processor._get_mm_fields_config(batch, {})
     inputs = MultiModalKwargsItems.from_hf_inputs(batch, fields)
     (update,) = processor._get_prompt_updates({}, {}, inputs)
