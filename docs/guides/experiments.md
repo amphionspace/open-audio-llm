@@ -81,6 +81,7 @@ PYTHONPATH="$PWD/src" python -m open_audio_llm.run_tracking --attempt "$ATTEMPT"
 - 交付位置：配置了 `--checkpoint_handoff` 的训练结束后，交付 checkpoint 的 `checkpoint_remote`（未上传时为本地路径）写入 `status.json` 的 `checkpoint_handoff`，并显示在执行 README 的状态块中。
 - 执行结束：整个执行记录（配置、状态、日志、评测结果等）以覆盖方式镜像到远端，结果写入 `status.json` 的 `storage`。同步失败不改变执行退出码。
 - `storage.restore` 列出的路径若本地不存在，启动器先下载到目标旁的隐藏临时目录，下载成功后才将完整目录放到配置路径。下载中断时保留临时文件供重试。多个任务可以共用恢复的副本，最后一个使用者退出后清理。原本就在本地的输入会保留。实验评测按 producer 选中的训练 checkpoint 自动加入该列表。
+- ACP 上的任务通过共享目录 `.<checkpoint 名>.restore.active` 登记使用者。等待其他任务发布副本超过 5 分钟时，启动器会报告这个目录。强制终止任务可能留下登记记录，阻止重试或自动清理。先检查所有使用该路径的任务是否已结束，确认没有使用者后再处理残留记录。
 - 需要 AmphionBucket ≥ 0.5.0：从 GitLab 包仓库（项目 34）安装到独立环境，例如 `uv tool install amphionbucket==0.5.0 --index-url <包仓库>`。凭证在运行时读取，放在 `~/.config/amphion-bucket/credentials.ini`（权限 600）或 `AMPHION_BUCKET_<PROFILE>_ACCESS_KEY/SECRET_KEY`，不写进 YAML；`ab credentials` 可查看来源。
 - 启动前检查：任务开始前确认 `ab` 可执行、版本 ≥ 0.5.0、目标桶有凭证、执行目录位于 `local_root` 内，任何一项不满足都在训练前失败，不等到第一次上传。
 - 失败定位：任何上传或拉取失败都会自动按顺序检查：本地路径、`ab` 是否可执行且支持 `--json`、是否配置该桶、该桶是否有凭证、远端冲突或未确认文件、桶能否访问、远端数据是否存在，得出 `cause`、说明和 `ab` 原始输出。原因写入 `storage-uploads.json`、`status.json` 的 `storage`、执行 README 和结束输出，并打印到 stderr。
