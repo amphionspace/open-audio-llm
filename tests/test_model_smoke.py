@@ -76,6 +76,15 @@ def amphion_model(model):
     return amphion.AmphionASRForConditionalGeneration(config).eval()
 
 
+def test_amphion_uses_configured_mel_width_for_80_frame_input(amphion_model):
+    features = torch.randn(1, 80, 128)
+    lengths = torch.tensor([80])
+    with torch.no_grad():
+        expected = amphion_model._encode(features, lengths)
+        actual = amphion_model._encode(features.transpose(1, 2), lengths)
+    torch.testing.assert_close(actual, expected)
+
+
 def test_amphion_labeled_forward_preserves_tuple_output(amphion_model):
     ids = torch.tensor([[6, 9, 7, 1]])
     batch = {

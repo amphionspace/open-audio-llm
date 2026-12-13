@@ -251,6 +251,20 @@ _ENCODER_REGISTRY = {
 }
 
 
+def normalize_audio_features(feature: torch.Tensor, config: AmphionASRConfig) -> torch.Tensor:
+    """Return (batch, time, features) using the checkpoint's Mel width."""
+    if feature.ndim != 3:
+        raise ValueError(f"Expected 3-D feature (B,T,F) or (B,F,T), got {tuple(feature.shape)}")
+    encoder = config.audio_encoder_config
+    key, default = ("feature_dim", 80) if config.encoder_type == "zipformer" else ("num_mel_bins", 128)
+    width = encoder.get(key, default) if isinstance(encoder, dict) else getattr(encoder, key)
+    if feature.shape[-1] == width:
+        return feature.contiguous()
+    if feature.shape[1] == width:
+        return feature.transpose(1, 2).contiguous()
+    raise ValueError(f"Expected {width} audio features per frame, got {tuple(feature.shape)}")
+
+
 def build_audio_encoder(config: AmphionASRConfig) -> AudioEncoderWrapper:
     """Construct the appropriate ``AudioEncoderWrapper`` from model config."""
     enc_cfg = config.audio_encoder_config
@@ -414,29 +428,13 @@ class AmphionASRForConditionalGeneration(AmphionASRPreTrainedModel):
     # Encoder helpers
     # ------------------------------------------------------------------
 
-    @staticmethod
-    def _normalize_to_btf(
-        feature: torch.Tensor,
-        feature_lens: torch.Tensor,
-    ) -> torch.Tensor:
-        """Ensure *feature* has shape ``(B, T, F)``."""
-        if feature.ndim != 3:
-            raise ValueError(
-                f"Expected 3-D feature (B,T,F) or (B,F,T), got {tuple(feature.shape)}"
-            )
-        if feature.shape[-1] in (80, 128):
-            return feature.contiguous()
-        if feature.shape[1] in (80, 128):
-            return feature.transpose(1, 2).contiguous()
-        return feature.contiguous()
-
     def _encode(
         self,
         feature: torch.Tensor,
         feature_lens: torch.Tensor,
     ) -> Tuple[torch.Tensor, torch.Tensor]:
         feature_lens = feature_lens.to(dtype=torch.long)
-        feats_btf = self._normalize_to_btf(feature, feature_lens)
+        feats_btf = normalize_audio_features(feature, self.config)
         max_len = feature_lens.max().item()
         feats_btf = feats_btf[:, :max_len, :].contiguous()
         encoder_dtype = next(self.audio_encoder.parameters()).dtype
