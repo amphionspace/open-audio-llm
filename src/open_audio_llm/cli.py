@@ -37,6 +37,7 @@ from .run_config import (
     child_environment,
     command,
     load_config,
+    load_effective_config,
     load_record_config,
     preview,
     resolve_data_paths,
@@ -173,7 +174,7 @@ def allocate(config_path, resume=None, dry_run=False):
         status = read_status(attempt)
         if status.get("execution") == "completed":
             raise ValueError("A completed attempt cannot be resumed")
-        config = yaml.safe_load((attempt / "effective.yaml").read_text())
+        config = load_effective_config(attempt)
         check_credentials(config)
         if not config["task"].get("resume_supported"):
             raise ValueError(
@@ -196,11 +197,17 @@ def allocate(config_path, resume=None, dry_run=False):
 def sync_attempt(attempt, storage, status, *, checkpoints=()):
     """Mirror the whole execution record; a storage failure never changes the exit code."""
     remote = remote_path(attempt, storage)
+    config = {}
+    if (attempt / "effective.yaml").is_file():
+        config = load_effective_config(attempt, allow_parameters_only=True)
+    if checkpoints:
+        from .scripts.sync_wandb import preserve_trainer_history
+
+        for output in {checkpoint.parent for checkpoint in checkpoints}:
+            preserve_trainer_history(output)
     handoff = status.get("checkpoint_handoff")
     delivery_path = None
     if checkpoints and not (handoff or {}).get("checkpoint_remote"):
-        effective = attempt / "effective.yaml"
-        config = yaml.safe_load(effective.read_text()) if effective.is_file() else {}
         target = config.get("task", {}).get("arguments", {}).get("--checkpoint_handoff")
         if target and Path(target).is_file():
             path = Path(target)
@@ -757,8 +764,6 @@ def experiment(options):
 
 def storage_sync(config_path, attempt):
     """Upload an existing attempt, then drop local checkpoints the upload confirmed."""
-    from .scripts.sync_wandb import preserve_trainer_history
-
     config_path, attempt = config_path.absolute(), attempt.absolute()
     raw = yaml.safe_load(config_path.read_text())
     directory = Path(absolute(raw["recording"]["attempts_dir"]["path"], config_path.parent))
@@ -773,8 +778,6 @@ def storage_sync(config_path, attempt):
             path for path in sorted(attempt.glob("artifacts/**/checkpoint-[0-9]*"))
             if path.is_dir() and not path.is_symlink()
         ]
-        for output in {checkpoint.parent for checkpoint in checkpoints}:
-            preserve_trainer_history(output)
         if not sync_attempt(attempt, storage, status, checkpoints=checkpoints):
             return 1
         for checkpoint in checkpoints:

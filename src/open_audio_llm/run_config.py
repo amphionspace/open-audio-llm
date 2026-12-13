@@ -143,6 +143,22 @@ def check_credentials(config):
         check_argument_credentials(task_arguments(task, task.get("arguments", {})))
 
 
+def load_effective_config(attempt, *, allow_parameters_only=False):
+    """Read the frozen task without re-resolving the current recipe."""
+    path = attempt / "effective.yaml"
+    try:
+        config = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (UnicodeDecodeError, yaml.YAMLError):
+        config = None
+    if isinstance(config, dict):
+        task = config.get("task")
+        if isinstance(task, dict) and task.get("kind"):
+            return config
+        if allow_parameters_only and "task" not in config and isinstance(config.get("parameters"), dict):
+            return config
+    raise ValueError(f"{path} is empty or invalid. Recover the saved task configuration before retrying.")
+
+
 def load_config(path, attempt=None):
     config = load_record_config(path, attempt)
     task = config["task"]

@@ -575,6 +575,24 @@ def test_missing_data_input_is_recorded_as_failed_startup(tmp_path):
     assert "FileNotFoundError" in status["error"]
 
 
+@pytest.mark.parametrize("snapshot", ["", "cluster:\n  a", "version: 1\nparameters: {}\n"])
+def test_invalid_saved_task_stops_resume_and_acp_execution(tmp_path, capsys, snapshot):
+    path, _ = recipe(tmp_path)
+    attempt = tmp_path / "tasks/prepare/attempts/001"
+    attempt.mkdir(parents=True)
+    (attempt / "effective.yaml").write_text(snapshot)
+    status = attempt / "status.json"
+    status.write_text('{"execution": "submitted"}')
+    for args in (
+        ["prepare", "--config", str(path), "--resume", str(attempt), "--dry-run"],
+        ["cluster", "run", "--attempt", str(attempt)],
+    ):
+        assert main(args) == 2
+        assert str(attempt / "effective.yaml") in capsys.readouterr().err
+    assert json.loads(status.read_text()) == {"execution": "submitted"}
+    assert (attempt / "effective.yaml").read_text() == snapshot
+
+
 def test_resume_requires_explicit_failed_attempt_and_keeps_history(tmp_path):
     path, config = recipe(tmp_path, code=37)
     config["task"]["resume_supported"] = True

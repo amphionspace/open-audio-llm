@@ -9,10 +9,8 @@ import math
 import time
 from pathlib import Path
 
-import yaml
-
 from .cli import TRACKING_PENDING, attempt_lock, read_status, write_json
-from .run_config import tracking_run_id
+from .run_config import load_effective_config, tracking_run_id
 
 
 def numeric_tree(value, prefix=""):
@@ -122,7 +120,11 @@ def main():
     attempt = options.attempt
     if options.dry_run:
         status = read_status(attempt)
-        events = collect_metrics(yaml.safe_load((attempt / "effective.yaml").read_text()))
+        try:
+            config = load_effective_config(attempt)
+        except ValueError as exc:
+            parser.error(str(exc))
+        events = collect_metrics(config)
         steps = [values["global_step"] for key, values in events.items()
                  if key.startswith("train:") and "global_step" in values]
         print(json.dumps({
@@ -146,7 +148,7 @@ def main():
 
 
 def record(attempt):
-    config = yaml.safe_load((attempt / "effective.yaml").read_text())
+    config = load_effective_config(attempt)
     tracking = config["tracking"]
     import wandb
 

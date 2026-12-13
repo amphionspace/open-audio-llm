@@ -380,6 +380,40 @@ def test_restore_cleanup_leaves_a_replaced_directory_alone(tmp_path):
     assert (target / "local").exists()
 
 
+@pytest.mark.parametrize("with_checkpoint", [False, True])
+def test_storage_sync_rejects_empty_config_before_overwriting_backup(tmp_path, capsys, with_checkpoint):
+    storage, bucket = fake_storage(tmp_path)
+    path = recipe(tmp_path, storage)
+    attempt = tmp_path / "runs/prepare/attempts/001"
+    attempt.mkdir(parents=True)
+    (attempt / "status.json").write_text('{"execution": "failed"}')
+    (attempt / "effective.yaml").touch()
+    backup = bucket / attempt.relative_to(tmp_path) / "effective.yaml"
+    backup.parent.mkdir(parents=True)
+    backup.write_text(path.read_text())
+    if with_checkpoint:
+        save(attempt / "artifacts/training", 7)
+
+    code = main(["storage", "sync", "--config", str(path), "--attempt", str(attempt)])
+    assert backup.read_text() == path.read_text()
+    assert code == 2 and "effective.yaml" in capsys.readouterr().err
+    assert not (backup.parent / "status.json").exists()
+    if with_checkpoint:
+        assert (attempt / "artifacts/training/checkpoint-7/optimizer.pt").is_file()
+
+
+def test_storage_sync_preserves_historical_parameters_only_record(tmp_path):
+    storage, bucket = fake_storage(tmp_path)
+    path = recipe(tmp_path, storage)
+    attempt = tmp_path / "runs/prepare/attempts/001"
+    attempt.mkdir(parents=True)
+    (attempt / "status.json").write_text('{"execution": "completed"}')
+    saved = "version: 1\nparameters:\n  seed: 7\n"
+    (attempt / "effective.yaml").write_text(saved)
+    assert main(["storage", "sync", "--config", str(path), "--attempt", str(attempt)]) == 0
+    assert (bucket / attempt.relative_to(tmp_path) / "effective.yaml").read_text() == saved
+
+
 @pytest.mark.parametrize("kind", ["prepare", "train"])
 def test_storage_sync_uploads_attempt_then_drops_local_checkpoints(tmp_path, kind):
     storage, bucket = fake_storage(tmp_path)
