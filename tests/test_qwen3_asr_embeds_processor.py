@@ -208,6 +208,42 @@ def test_qwen3_audio_request_options_match_scoped_options(native, qwen3_context)
         assert result["mm_kwargs"].get_data()["audio_feature_lengths"][0].item() == expected
 
 
+@pytest.mark.parametrize("native, frames, tokens", [(False, 20, 3), (True, 50, 7)])
+def test_qwen3_cached_clip_releases_other_clips_storage(qwen3_context, native, frames, tokens):
+    from vllm.multimodal.cache.base import MultiModalProcessorOnlyCache
+    from vllm.multimodal.processing.context import TimingContext
+    from vllm.multimodal.processing.inputs import ProcessorInputs
+
+    from open_audio_llm.integrations.vllm.plugin.qwen3_asr_embeds import (
+        Qwen3ASREmbedDummyInputsBuilder,
+        Qwen3ASREmbedMultiModalProcessor,
+        Qwen3ASREmbedProcessingInfo,
+    )
+
+    context = qwen3_context(native)
+    info = Qwen3ASREmbedProcessingInfo(context)
+    processor = Qwen3ASREmbedMultiModalProcessor(info, Qwen3ASREmbedDummyInputsBuilder(info))
+    cache = MultiModalProcessorOnlyCache(context.model_config)
+
+    def process(clips, cache=None):
+        items = info.parse_mm_data({"audio": clips}, validate=False)
+        inputs = ProcessorInputs(prompt=[2] * len(clips), mm_data_items=items, cache=cache)
+        return processor.apply(inputs, TimingContext(enabled=False))
+
+    short, medium, longest = [np.linspace(-1, 1, size, dtype=np.float32) for size in (3200, 16000, 480000)]
+    process([short, longest], cache)
+    hit = process([short], cache)
+    mixed = process([medium, short], cache)
+    assert cache.make_stats().hits == 2
+    cached = hit["mm_kwargs"]["audio"][0]["input_audio_features"].data
+    assert cached.shape == (128, frames)
+    assert cached.untyped_storage().nbytes() == cached.nbytes
+    assert [slot.length for slot in mixed["mm_placeholders"]["audio"]] == [13, tokens]
+    reference = process([medium, short])["mm_kwargs"].get_data()["input_audio_features"]
+    torch.testing.assert_close(cached, reference[:, -frames:])
+    torch.testing.assert_close(mixed["mm_kwargs"].get_data()["input_audio_features"], reference)
+
+
 def test_tsasr_audio_options_preserve_request_split(qwen3_context, monkeypatch):
     from vllm.multimodal.processing.context import TimingContext
     from vllm.multimodal.processing.inputs import ProcessorInputs
