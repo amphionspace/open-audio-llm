@@ -79,6 +79,15 @@ def test_retry_once_preserves_request_and_returns_only_the_replacement(stream):
     calls, status, body = run_guard(request, [(200, first), (200, fallback)], root_path="/speech")
     assert calls == [request, {**request, "chat_template_kwargs": {"enable_thinking": False, "other": 1}}]
     assert (status, body) == (200, fallback)
+
+
+@pytest.mark.parametrize("stream", [True, False])
+def test_assistant_continuation_has_no_think_prefill_to_retry(stream):
+    messages = REQUEST["messages"] + [{"role": "assistant", "content": "language Chinese<asr_text>那可以"}]
+    request = {**REQUEST, "messages": messages, "stream": stream,
+               "continue_final_message": True, "add_generation_prompt": False}
+    payload = response_body("报个志愿", stream)
+    assert run_guard(request, [(200, payload)]) == ([request], 200, payload)
     valid = response_body(CORRECT, stream)
     assert run_guard(request, [(200, valid)]) == ([request], 200, valid)
 

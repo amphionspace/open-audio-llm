@@ -90,6 +90,7 @@ Qwen3-ASR embedding bypass 在 `serve/vllm.yaml` 中通过 `--enable-mm-embeds` 
 `--chat-template: {path: <仓库>/src/open_audio_llm/integrations/vllm/qwen3_asr_think.jinja}`，请求带 `chat_template_kwargs.enable_thinking: true`。
 - `enable_thinking` 使用 JSON 布尔值。只有布尔值 `true` 会打开思考块，字符串 `"true"`、`"false"` 和数字 `1` 均保持普通转写。普通 ASR 和 TS-ASR 都可以使用此模板。
 - 省略 `enable_thinking` 时，vLLM 0.32 会根据 `reasoning_effort` 推导开关，例如 `high` 开启、`none` 关闭。需要下文的写法校验时，请在请求中显式传入布尔值 `true`。
+- 续写时将 `language Chinese<asr_text>那可以` 这样的前缀放在最后一条 `assistant` 消息里，设置 `continue_final_message: true` 和 `add_generation_prompt: false`。模板会保留前缀，不再添加 `<think>`，写法校验也会跳过这次请求。
 - 请求和输出格式见[评测协议](evaluation.md)。
 
 ### 说字写法校验（可选中间件）

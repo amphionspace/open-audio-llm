@@ -172,3 +172,23 @@ def test_serving_chat_template_opens_a_think_block_only_when_asked():
     for disabled in (False, None, 0, 1, "false", "off", "true"):
         assert template.render(messages=messages, add_generation_prompt=True, enable_thinking=disabled) == plain
     assert template.render(messages=messages, add_generation_prompt=True, enable_thinking=True) == plain + "<think>\n"
+
+
+@pytest.mark.parametrize("content", [
+    "language Chinese<asr_text>那可以 ",
+    [{"type": "text", "text": "language Chinese<asr_text>那可以 "}],
+])
+def test_serving_chat_template_continues_the_assistant_prefix(content):
+    from pathlib import Path
+
+    from transformers.utils.chat_template_utils import render_jinja_template
+
+    import open_audio_llm.integrations.vllm as vllm_integration
+
+    path = Path(vllm_integration.__file__).with_name("qwen3_asr_think.jinja")
+    messages = [{"role": "user", "content": [{"type": "audio"}]}, {"role": "assistant", "content": content}]
+    rendered, _ = render_jinja_template(
+        conversations=[messages], chat_template=path.read_text(), continue_final_message=True,
+        add_generation_prompt=False, enable_thinking=True,
+    )
+    assert rendered[0].endswith("<|audio_end|><|im_end|>\n<|im_start|>assistant\nlanguage Chinese<asr_text>那可以 ")
