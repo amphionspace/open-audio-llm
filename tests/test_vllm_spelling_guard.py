@@ -83,6 +83,24 @@ def test_retry_once_preserves_request_and_returns_only_the_replacement(stream):
     assert run_guard(request, [(200, valid)]) == ([request], 200, valid)
 
 
+@pytest.mark.parametrize("stream", [True, False])
+@pytest.mark.parametrize("answer, retry", [(CORRECT, False), (MISMATCH, True)])
+def test_separate_reasoning_is_matched_against_the_transcript(stream, answer, retry):
+    request = {**REQUEST, "stream": stream}
+    content = answer.split("</think>")[1]
+    if stream:
+        first = sse([{"choices": [{"index": 0, "delta": delta}]} for delta in (
+            {"reasoning": EXPLANATION[:8]}, {"reasoning": EXPLANATION[8:]}, {"content": content},
+        )])
+    else:
+        message = {"reasoning": EXPLANATION, "content": content}
+        first = json.dumps({"choices": [{"index": 0, "message": message}]}).encode()
+    fallback = response_body("language Chinese<asr_text>重试结果", stream)
+    calls, status, body = run_guard(request, [(200, first), (200, fallback)])
+    assert len(calls) == (2 if retry else 1)
+    assert (status, body) == (200, fallback if retry else first)
+
+
 def test_plain_requests_errors_and_confidence_rejections_do_not_retry():
     plain = {**REQUEST, "chat_template_kwargs": {"enable_thinking": False}}
     error = b'{"error":{"message":"unavailable"}}'

@@ -167,6 +167,9 @@ def as_stream(response, report, include_usage, continuous_usage):
     for field in ("prompt_token_ids", "prompt_text"):
         if response.get(field) is not None:
             chunks[0][field] = response[field]
+    reasoning = choice["message"].get("reasoning")
+    if reasoning:
+        chunks.append({**base, "choices": [{"index": 0, "delta": {"reasoning": reasoning}, "finish_reason": None}]})
     content = choice["message"].get("content") or ""
     if content or choice.get("token_ids") or choice.get("logprobs"):
         delta = {"index": 0, "delta": {"content": content}, "logprobs": choice.get("logprobs"), "finish_reason": None}
@@ -291,6 +294,7 @@ class ConfidenceGate:
         choice = response["choices"][0]
         if rejected:
             choice["message"]["content"] = "" if report["prefix"] else NO_SPEECH
+            choice["message"].pop("reasoning", None)
             choice["finish_reason"] = "stop"
             for field in ("token_ids", "stop_reason", "routed_experts"):
                 choice.pop(field, None)

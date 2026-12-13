@@ -41,6 +41,7 @@ def _needs_retry(payload):
     else:
         responses = (json.loads(payload),)
     contents = defaultdict(list)
+    explanations = defaultdict(list)
     for response in responses:
         if "error" in response or response.get("amphion_confidence", {}).get("rejected"):
             return False
@@ -48,8 +49,17 @@ def _needs_retry(payload):
             if choice.get("finish_reason") in {"abort", "error"}:
                 return False
             message = choice.get("message") or choice.get("delta") or {}
-            contents[choice["index"]].append(message.get("content") or "")
-    return any(not matches_transcript("".join(parts)) for parts in contents.values())
+            index = choice["index"]
+            contents[index].append(message.get("content") or "")
+            if message.get("reasoning"):
+                explanations[index].append(message["reasoning"])
+    for index, parts in contents.items():
+        content = "".join(parts)
+        if index in explanations:
+            content = "".join(explanations[index]) + "</think>" + content
+        if not matches_transcript(content):
+            return True
+    return False
 
 
 class SpellingGuard:

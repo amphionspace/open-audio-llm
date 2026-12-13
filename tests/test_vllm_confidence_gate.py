@@ -165,9 +165,18 @@ def test_streaming_client_gets_equivalent_chunks_and_usage(threshold):
     assert chunks[-2]["amphion_confidence"]["rejected"] is True
 
 
+def test_stream_preserves_separate_reasoning_before_transcript(threshold):
+    upstream = completion(HEADER + ["字"], [0, 0, 0, -0.1])
+    upstream["choices"][0]["message"]["reasoning"] = "说明"
+    _, _, body = run(gate.ConfidenceGate(FakeVLLM(upstream)), {"messages": AUDIO, "stream": True})
+    deltas = [chunk["choices"][0]["delta"] for chunk in events(body)]
+    assert deltas[1:] == [{"reasoning": "说明"}, {"content": "language Chinese<asr_text>字"}, {}]
+
+
 @pytest.mark.parametrize("stream", [False, True])
 def test_rejection_discards_original_generation_metadata(threshold, stream):
     upstream = completion(HEADER + ["字"], [0, 0, 0, -2.0])
+    upstream["choices"][0]["message"]["reasoning"] = "discarded explanation"
     upstream["prompt_token_ids"] = [1, 2]
     upstream["choices"][0].update(token_ids=[3, 4, 5, 6], stop_reason=7, routed_experts="AA==")
     request = {"model": "asr", "messages": AUDIO, "return_token_ids": True, "stream": stream}
@@ -180,6 +189,7 @@ def test_rejection_discards_original_generation_metadata(threshold, stream):
         assert choice.get("token_ids") is None
         assert choice.get("stop_reason") is None
         assert choice.get("routed_experts") is None
+        assert "reasoning" not in (choice.get("message") or choice.get("delta") or {})
 
 
 @pytest.mark.parametrize("tokens", [HEADER + ["字"], ["<|im_end|>"]])
