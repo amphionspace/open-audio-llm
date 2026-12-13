@@ -5,6 +5,12 @@ from torch.nn import functional as F
 from torch.nn.utils.rnn import pad_sequence
 
 
+def qwen3_audio_window(config):
+    """Read the encoder window from a thinker checkpoint or native Transformers config."""
+    thinker = getattr(config, "thinker_config", config)
+    return getattr(getattr(thinker, "audio_config", None), "n_window", 50)
+
+
 def qwen3_output_lengths(input_lengths, n_window=50):
     chunk = 2 * n_window
     return (input_lengths // chunk) * ((chunk + 7) // 8) + (input_lengths % chunk + 7) // 8
@@ -38,6 +44,13 @@ def encode_legacy_qwen3_clip(encoder, features, length):
     return encoder.ln_post(torch.cat(windows))
 
 
+def qwen3_cu_seqlens(encoder, sizes, device):
+    chunk = 2 * encoder.n_window
+    window = (encoder.n_window_infer // chunk) * ((chunk + 7) // 8)
+    segments = [min(window, size - start) for size in sizes for start in range(0, size, window)]
+    return torch.tensor([0, *segments], device=device).cumsum(0, dtype=torch.int32)
+
+
 def encode_native_qwen3(encoder, features, lengths):
     width = features.shape[1]
     lengths = lengths.clamp(max=width)
@@ -49,9 +62,7 @@ def encode_native_qwen3(encoder, features, lengths):
     sizes = output_lengths.tolist()
     kwargs = {}
     if encoder.n_window != 50:
-        window = (encoder.n_window_infer // chunk) * ((chunk + 7) // 8)
-        segments = [min(window, size - start) for size in sizes for start in range(0, size, window)]
-        kwargs["cu_seqlens"] = torch.tensor([0, *segments], device=features.device).cumsum(0, dtype=torch.int32)
+        kwargs["cu_seqlens"] = qwen3_cu_seqlens(encoder, sizes, features.device)
     encoded = encoder(
         input_features=padded.masked_fill(~valid[:, None, :], 0), input_features_mask=valid, **kwargs,
     ).last_hidden_state

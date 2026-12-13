@@ -128,6 +128,68 @@ def test_native_qwen3_short_clips_reserve_padded_audio_tokens(audio_template, mo
         template._encode(SimpleNamespace(audios=[np.zeros(0, dtype=np.float32)]))
 
 
+@pytest.mark.parametrize("audio_template", ["qwen3"], indirect=True)
+@pytest.mark.parametrize("window", [48, 52])
+def test_qwen3_template_respects_audio_window(audio_template, monkeypatch, window):
+    from transformers import WhisperFeatureExtractor
+
+    module, template = audio_template
+    template._feature_extractor = WhisperFeatureExtractor(feature_size=128)
+    monkeypatch.setattr(module.Template, "_encode", lambda self, inputs: {"tags": self.replace_tag("audio", 0, inputs)})
+    config = {
+        "n_window": window, "n_window_infer": 4 * window, "d_model": 32, "encoder_layers": 1,
+        "encoder_attention_heads": 4, "encoder_ffn_dim": 64, "downsample_hidden_size": 8, "output_dim": 16,
+    }
+    waveform = np.linspace(-1, 1, 216 * 160, dtype=np.float32)
+    if module.NATIVE_ASR:
+        from transformers.models.qwen3_asr.modeling_qwen3_asr import Qwen3ASREncoder
+
+        tower = Qwen3ASREncoder(Qwen3ASREncoder.config_class(**config)).eval()
+        policy = SimpleNamespace(model=SimpleNamespace(audio_tower=tower))
+        monkeypatch.setattr(module.ModelLoader, "get_model", lambda *args, **kwargs: policy)
+        loader = object.__new__(module.Qwen3ASRLoader)
+        loader.get_model("local")
+        template.config = SimpleNamespace(audio_config=tower.config)
+        encoded = [template._encode(SimpleNamespace(audios=[waveform[:size * 160]])) for size in (216, 101)]
+        batch = template._data_collator(encoded)
+        assert batch["input_features"].shape[-1] == 6 * window
+        assert [item["tags"].count("<|audio_pad|>") for item in encoded] == [27, 13]
+        with torch.no_grad():
+            hidden = tower(**batch).last_hidden_state
+            assert hidden.shape == (40, 32)
+            isolated = tower(**template._data_collator(encoded[1:])).last_hidden_state
+            torch.testing.assert_close(hidden[27:], isolated)
+    else:
+        pytest.importorskip("qwen_asr")
+        from qwen_asr.core.transformers_backend.configuration_qwen3_asr import (
+            Qwen3ASRAudioEncoderConfig,
+        )
+        from qwen_asr.core.transformers_backend.modeling_qwen3_asr import (
+            Qwen3ASRAudioEncoder,
+        )
+
+        from open_audio_llm.tsasr.sep_token import (
+            AudioSepToken,
+            _patch_hf_encoder_forward,
+        )
+
+        tower = Qwen3ASRAudioEncoder(Qwen3ASRAudioEncoderConfig(**config)).eval()
+        tower.sep_token = AudioSepToken(32)
+        _patch_hf_encoder_forward(tower)
+        template.config = SimpleNamespace(thinker_config=SimpleNamespace(audio_config=tower.config))
+        for split, expected in [(0, 27), (101, 29)]:
+            inputs = SimpleNamespace(audios=[waveform], extra_kwargs={})
+            if split:
+                inputs.audios = [waveform[:split * 160]]
+                inputs.extra_kwargs = {"mix_wav": waveform[split * 160:]}
+            encoded = template._encode(inputs)
+            with torch.no_grad():
+                hidden = tower(encoded["input_features"][0], encoded["feature_attention_mask"].sum(-1),
+                               enroll_n_frames=encoded.get("enroll_n_frames", 0)).last_hidden_state
+            assert len(hidden) == expected
+            assert encoded["tags"].count("<|audio_pad|>") == expected
+
+
 def test_unaligned_whisper_window_retains_the_last_partial_frame(audio_template, monkeypatch):
     from transformers import WhisperFeatureExtractor
 

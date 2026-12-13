@@ -61,21 +61,25 @@ def test_grouping_keeps_enrollment_boundaries_and_valid_frames_separate():
 
 
 @pytest.mark.parametrize("native", [False, True])
-def test_rollout_checks_each_audio_boundary_even_when_the_total_matches(native):
+@pytest.mark.parametrize("window, first_tokens", [(50, 28), (48, 27), (52, 27)])
+def test_rollout_checks_each_audio_boundary_even_when_the_total_matches(native, window, first_tokens):
     pytest.importorskip("swift.utils")
     engine = object.__new__(VllmAudioRolloutEngine)
     engine.pad_id = PAD
-    mask = torch.arange(9)[None, :] < torch.tensor([9, 8])[:, None]
-    batch = {"input_features": torch.zeros(2, 128, 9)}
+    config = SimpleNamespace(audio_config=SimpleNamespace(n_window=window))
+    width = 216 if native else 220
+    mask = torch.arange(width)[None, :] < torch.tensor([width, 8])[:, None]
+    batch = {"input_features": torch.zeros(2, 128, width)}
     if native:
         batch["input_features_mask"] = mask
-        counts = [2, 1]
+        counts = [first_tokens, 1]
     else:
         batch.update(feature_attention_mask=mask, enroll_n_frames=torch.tensor([4, 0]))
-        counts = [3, 1]
+        counts = [first_tokens + 2, 1]
+        config = SimpleNamespace(thinker_config=config)
     flat = torch.arange(sum(counts)).view(-1, 1)
     encode = Mock(return_value=SimpleNamespace(pooler_output=flat) if native else flat)
-    model = SimpleNamespace(device="cpu", dtype=torch.float32, get_audio_features=encode)
+    model = SimpleNamespace(device="cpu", dtype=torch.float32, get_audio_features=encode, config=config)
     engine.hf_engine = SimpleNamespace(model=model, template=SimpleNamespace(data_collator=lambda rows: batch))
     items = [{"input_ids": [PAD] * count} for count in counts]
     with pytest.raises(ValueError, match="Per-prompt audio pads"):
