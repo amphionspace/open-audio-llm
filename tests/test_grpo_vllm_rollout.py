@@ -96,7 +96,11 @@ def rollout_engine():
     engine.hf_engine.template.decode_generate_ids.return_value = ""
     engine.llm = Mock()
     engine.llm.model_config.max_model_len = 32
-    with patch.dict("sys.modules", vllm=SimpleNamespace(SamplingParams=SimpleNamespace)):
+    modules = {
+        "vllm": SimpleNamespace(SamplingParams=SimpleNamespace),
+        "vllm.sampling_params": SimpleNamespace(StructuredOutputsParams=SimpleNamespace),
+    }
+    with patch.dict("sys.modules", modules):
         yield engine
 
 
@@ -115,8 +119,34 @@ def test_rollout_defaults_use_the_expanded_prompt_length(rollout_engine):
     engine.infer([{}], RequestConfig(max_tokens=0, repetition_penalty=0.0))
     params = [call.args[1][0] for call in engine.llm.generate.call_args_list]
     assert params[0] == params[1]
+    assert params[0].structured_outputs is None
+    assert params[0].seed is None
     assert [param.max_tokens for param in params] == [28, 28, 7, 0]
     assert params[-1].repetition_penalty == 0.0
+
+
+def test_rollout_keeps_request_sampling_controls_for_each_group(rollout_engine):
+    from swift.infer_engine.protocol import RequestConfig
+
+    engine = rollout_engine
+    items = [{"input_ids": [token, PAD], "template_inputs": None} for token in (1, 2, 1)]
+    engine.hf_engine._batch_encode.return_value = items, None
+    engine._audio_embeddings = Mock(return_value=[torch.zeros(1, 4)] * 2)
+    completion = SimpleNamespace(token_ids=[], logprobs=[], finish_reason="stop")
+    engine.llm.generate.return_value = [
+        SimpleNamespace(prompt_token_ids=[1, PAD], outputs=[completion, completion]),
+        SimpleNamespace(prompt_token_ids=[2, PAD], outputs=[completion]),
+    ]
+    config = RequestConfig(seed=0, frequency_penalty=0.4, presence_penalty=-0.5, structured_outputs_regex="yes|no")
+    engine.infer([{}, {}, {}], config)
+    params = engine.llm.generate.call_args.args[1]
+    assert [param.n for param in params] == [2, 1]
+    for param in params:
+        assert param.structured_outputs.regex == "yes|no"
+        assert param.seed == 0
+        assert param.frequency_penalty == 0.4
+        assert param.presence_penalty == -0.5
+    assert params[0].structured_outputs is not params[1].structured_outputs
 
 
 def test_rollout_metrics_follow_request_order_after_grouping(rollout_engine):
