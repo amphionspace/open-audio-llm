@@ -119,6 +119,7 @@ from open_audio_llm.data.think import THINK_OPEN
 from open_audio_llm.integrations.ms_swift.template import (
     whisper_window_samples,
 )
+from open_audio_llm.tsasr.concat_audio import mono_waveform
 
 # ---------------------------------------------------------------------------
 # Audio token count helpers (mirrors Qwen3ASRProcessor logic)
@@ -421,7 +422,7 @@ class Qwen3ASRTemplate(Template):
         from open_audio_llm.tsasr.concat_audio import load_enroll_wav, load_mix_wav
 
         if isinstance(value, np.ndarray):
-            return np.ascontiguousarray(value, dtype=np.float32).reshape(-1)
+            return mono_waveform(value)
         if isinstance(value, str) and not os.path.exists(value):
             # GRPO rollout requests carry decoded clips as base64 WAV strings.
             import base64
@@ -445,7 +446,7 @@ class Qwen3ASRTemplate(Template):
         import numpy as np
 
         if isinstance(value, np.ndarray):
-            return np.ascontiguousarray(value, dtype=np.float32).reshape(-1)
+            return mono_waveform(value)
         return load_audio(value, sampling_rate=self.sampling_rate)
 
     def _cache_ts_mel(self, inputs, enroll_wav) -> None:

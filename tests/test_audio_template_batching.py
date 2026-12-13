@@ -101,6 +101,19 @@ def test_encode_rejects_empty_audio_alongside_valid_audio(audio_template, monkey
 
 
 @pytest.mark.parametrize("audio_template", ["qwen3"], indirect=True)
+def test_qwen3_downmixes_single_array_clips_for_plain_and_target_speech(audio_template):
+    _, template = audio_template
+    stereo = np.tile([0.25, 0.75], (161, 1))
+    expected = np.full(161, 0.5, dtype=np.float32)
+    for clip in (stereo, stereo.T):
+        np.testing.assert_array_equal(template._plain_audio(clip), expected)
+        np.testing.assert_array_equal(template._waveform(clip, enroll=True), expected)
+        np.testing.assert_array_equal(template._waveform(clip, enroll=False), expected)
+    with pytest.raises(ValueError, match="one audio clip"):
+        template._plain_audio(stereo[None])
+
+
+@pytest.mark.parametrize("audio_template", ["qwen3"], indirect=True)
 def test_native_qwen3_short_clips_reserve_padded_audio_tokens(audio_template, monkeypatch):
     native = pytest.importorskip("transformers.models.qwen3_asr")
     module, template = audio_template
