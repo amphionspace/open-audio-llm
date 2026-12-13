@@ -264,7 +264,7 @@ def run(attempt):
     else:
         config = yaml.safe_load(effective.read_text())
         config["runtime"]["distributed"].update(layout)
-        code = subprocess.run(command(config, effective), env=child_environment(config),
+        code = subprocess.run(command(config, effective), env=child_environment(config, effective),
                               cwd=config["runtime"]["cwd"], check=False).returncode
     # ACP deletes every pod once any worker exits with failure, which would cut off
     # rank 0's W&B verification and storage sync; stay up until rank 0 has finished.

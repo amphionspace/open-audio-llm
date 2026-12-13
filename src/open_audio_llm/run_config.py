@@ -256,7 +256,7 @@ def task_arguments(task, options):
     return tokens
 
 
-def runtime_environment(config):
+def runtime_environment(config, effective_file=None):
     runtime = config["runtime"]
     settings = {}
     for name, value in runtime.get("environment", {}).items():
@@ -283,18 +283,18 @@ def runtime_environment(config):
     if distributed:
         settings["NPROC_PER_NODE"] = str(distributed["processes"])
         settings["MASTER_PORT"] = str(distributed["port"])
-    if config["task"]["kind"] == "train" and config.get("config_file"):
+    if config["task"]["kind"] == "train" and effective_file is not None:
         # Trainers check online streams against the declared ones (data_streams.approve).
         from .data_streams import ENV
 
-        settings[ENV] = str(config["config_file"])
+        settings[ENV] = str(effective_file)
     if config["task"]["kind"] == "train":
         # The CPU recorder owns W&B; DDP workers only write their existing metrics.
         settings.update(WANDB_MODE="disabled", WANDB_DISABLED="true")
     return settings
 
 
-def child_environment(config):
+def child_environment(config, effective_file=None):
     env = {
         k: v
         for k, v in os.environ.items()
@@ -304,7 +304,7 @@ def child_environment(config):
         and not k.startswith("AMPHION_TSASR_")
         and k not in {"COT_AUDIO_CHUNKED_ATTN", "COT_TSASR_ENROLL_RANDOM"}
     }
-    env.update(runtime_environment(config))
+    env.update(runtime_environment(config, effective_file))
     return env
 
 
@@ -405,7 +405,7 @@ def preview(config, effective_file=None):
         ),
         "command": command(config, effective_file),
         "shell_command": shlex.join(command(config, effective_file)),
-        "runtime_settings": runtime_environment(config),
+        "runtime_settings": runtime_environment(config, effective_file),
         "preflight_commands": [
             command({**config, "task": task}, effective_file)
             for task in config.get("preflight", [])

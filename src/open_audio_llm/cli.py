@@ -286,8 +286,8 @@ def tracked_command(config, attempt):
 
 
 def execute(config, attempt):
-    env = child_environment(config)
     effective = attempt / "effective.yaml"
+    env = child_environment(config, effective)
     effective.write_text(yaml.safe_dump(config, allow_unicode=True, sort_keys=False))
     status = {
         "execution": "starting",
