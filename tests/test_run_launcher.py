@@ -746,6 +746,40 @@ def test_wandb_backfill_keeps_latest_metrics_without_relogging_history(tmp_path,
         assert verified["train/loss"] == 1
 
 
+def test_wandb_preview_reads_local_steps_without_contacting_wandb_or_writing(tmp_path, monkeypatch, capsys, wandb_client):
+    from open_audio_llm import run_tracking
+    from open_audio_llm.cli import TRACKING_PENDING
+
+    attempt = tmp_path / "001"
+    training = attempt / "training"
+    training.mkdir(parents=True)
+    config = {"task": {"kind": "train", "arguments": {"--output_dir": str(training)}}, "tracking": {}}
+    (attempt / "effective.yaml").write_text(yaml.safe_dump(config))
+    status = {"execution": "running", "tracking": TRACKING_PENDING + "private-command"}
+    (attempt / "status.json").write_text(json.dumps(status))
+    monkeypatch.setattr(sys, "argv", ["recorder", "--attempt", str(attempt), "--backfill", "--dry-run"])
+    run_tracking.main()
+    assert json.loads(capsys.readouterr().out) == {
+        "execution": "running", "backfill_eligible": False, "metric_events": 0,
+        "training_events": 0, "first_train_step": None, "last_train_step": None,
+    }
+    checkpoint = training / "checkpoint-20"
+    checkpoint.mkdir()
+    (checkpoint / "trainer_state.json").write_text(json.dumps({"log_history": [
+        {"step": 10, "loss": 1}, {"step": 20, "loss": 0.5}, {"step": 20, "eval_loss": 0.6},
+    ]}))
+    (attempt / "tracking-stop.json").write_text('{"exit_code": 0}')
+    (attempt / "status.json").write_text(json.dumps({**status, "execution": "completed"}))
+    before = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
+    run_tracking.main()
+    assert json.loads(capsys.readouterr().out) == {
+        "execution": "completed", "backfill_eligible": True, "metric_events": 3,
+        "training_events": 2, "first_train_step": 10, "last_train_step": 20,
+    }
+    assert {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()} == before
+    assert not wandb_client.mock_calls
+
+
 def test_manual_wandb_backfill_updates_only_verified_tracking(tmp_path, monkeypatch, wandb_client):
     from open_audio_llm import run_tracking
     from open_audio_llm.cli import TRACKING_PENDING

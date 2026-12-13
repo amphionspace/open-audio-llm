@@ -102,18 +102,37 @@ HISTORY_READ_ATTEMPTS = 5
 HISTORY_READ_RETRY_SECONDS = 60
 
 
+def backfill_eligible(attempt, status):
+    return (attempt / "tracking-stop.json").is_file() and str(status.get("tracking")).startswith(TRACKING_PENDING)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--attempt", type=Path, required=True)
     parser.add_argument("--backfill", action="store_true", help="Update a finished attempt after remote verification")
+    parser.add_argument("--dry-run", action="store_true", help="Preview local events without contacting W&B or writing files")
     options = parser.parse_args()
     attempt = options.attempt
+    if options.dry_run:
+        status = read_status(attempt)
+        events = collect_metrics(yaml.safe_load((attempt / "effective.yaml").read_text()))
+        steps = [values["global_step"] for key, values in events.items()
+                 if key.startswith("train:") and "global_step" in values]
+        print(json.dumps({
+            "execution": status.get("execution"),
+            "backfill_eligible": backfill_eligible(attempt, status),
+            "metric_events": len(events),
+            "training_events": len(steps),
+            "first_train_step": min(steps, default=None),
+            "last_train_step": max(steps, default=None),
+        }))
+        return
     if not options.backfill:
         record(attempt)
         return
     with attempt_lock(attempt):
         status = read_status(attempt)
-        if not (attempt / "tracking-stop.json").is_file() or not str(status.get("tracking")).startswith(TRACKING_PENDING):
+        if not backfill_eligible(attempt, status):
             parser.error("Backfill requires a stopped attempt with unverified W&B tracking")
         status["tracking"] = record(attempt)
         write_json(attempt / "status.json", status)

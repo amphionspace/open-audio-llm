@@ -65,6 +65,14 @@ YAML 只使用 PyYAML，无多层继承。`runtime` 指定解释器、工作目�
 
 如果结束时仍未核实，请检查 `logs/wandb.log` 和启动器报错，修复后按 `status.json` 的 `tracking` 字段中的命令补录。带 `--backfill` 的命令读取 `tracking-stop.json` 中的主任务退出码，远端核验通过后更新本地 `status.json` 的 `tracking` 字段。补录失败时保留原命令，方便重试。
 
+旧执行保存的命令可能指向旧工作树。可以在更新后的仓库根目录用记录器环境离线预览，训练中也能运行。
+
+```bash
+PYTHONPATH="$PWD/src" python -m open_audio_llm.run_tracking --attempt "$ATTEMPT" --backfill --dry-run
+```
+
+预览仅读取本地文件。`metric_events` 是可读取的事件总数，`training_events` 和 `first_train_step`、`last_train_step` 显示训练曲线覆盖范围。已保存训练日志或 checkpoint 却显示 0 条训练事件时，先核对代码版本和输出目录。`backfill_eligible` 表示本地已记录退出码且 W&B 尚未核实，远端连通性和已有事件仍需正式补录时确认。需要使用新版记录器补录时，在同一环境加载可信的 W&B 凭据，保留上述 `PYTHONPATH` 并去掉 `--dry-run`。
+
 训练 checkpoint 和执行记录同步到对象存储 `whai:open-audio-llm`（SenseCore AOSS，内网），远端路径与 `storage.local_root` 下的本地路径一致，例如 `whai:open-audio-llm/runs/<实验>/tasks/<任务>/attempts/<编号>/`。在任务 YAML 写 `storage`（`executable` 指向 AmphionBucket 的 `ab`、`remote`、`local_root`）即启用，示例训练、合并和评测配置默认开启：
 
 - 训练：每次保存后由 rank 0 在后台上传权重，中间 checkpoint 不传优化器、调度器、RNG 和 DeepSpeed `global_step*` 状态；训练结束时最后一个 checkpoint 连同这些状态完整上传。`ab` 核验全部文件后才删除本地副本；训练中保留最新和最佳 checkpoint 供中断续训和 `load_best_model_at_end`。本地清理由上传器负责，启用时不能设置 `save_total_limit`。上传记录写在训练输出目录的 `storage-uploads.json`，失败的 checkpoint 保留在本地。
