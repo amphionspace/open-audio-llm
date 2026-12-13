@@ -189,16 +189,24 @@ def test_tsasr_profile_reserves_enrollment_and_mixture(monkeypatch):
         parse_mm_data=lambda data, validate: parser.parse_mm_data(data),
     )
     processor.dummy_inputs = backend.Qwen3ASRDummyInputsBuilder(processor.info)
-    for enabled, options, samples, kwargs in [
-        ("1", {}, 960000, {"enroll_seconds": 30.0}),
-        ("1", {"audio": SimpleNamespace(length=96000)}, 96000, {"enroll_seconds": 3.0}),
-        ("0", {}, 480000, {}),
+    for enabled, options, samples, tokens in [
+        ("1", {}, 960000, 781),
+        ("1", {"audio": SimpleNamespace(length=96000)}, 96000, 80),
+        ("1", {"audio": SimpleNamespace(length=800000)}, 800000, 652),
+        ("1", {"audio": SimpleNamespace(length=1601)}, 1601, 4),
+        ("0", {}, 480000, None),
     ]:
         monkeypatch.setenv("AMPHION_TSASR_INSERT_SEP", enabled)
         inputs = processor.get_dummy_inputs(8192, {"audio": 1}, options)
         waveform = inputs.mm_data_items.get_items("audio", AudioProcessorItems).get(0)
         assert len(waveform) == samples
-        assert inputs.hf_processor_mm_kwargs == kwargs
+        if tokens is None:
+            assert inputs.hf_processor_mm_kwargs == {}
+            continue
+        split = backend.transport_split_samples(inputs.hf_processor_mm_kwargs["enroll_seconds"])
+        assert 0 < split <= extractor.n_samples and 0 <= samples - split <= extractor.n_samples
+        frames = (samples + extractor.hop_length - 1) // extractor.hop_length
+        assert backend._audio_pad_count(frames, split // extractor.hop_length) == tokens
 
 
 def test_rollout_preserves_whisper_frames_with_bounded_padding():

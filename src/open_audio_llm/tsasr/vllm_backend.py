@@ -167,9 +167,12 @@ class Qwen3ASRMultiModalProcessor(NativeQwen3ASRMultiModalProcessor):
         if tsasr_sep_enabled() and mm_counts.get("audio"):
             audio = inputs.mm_data_items.get_items("audio", AudioProcessorItems).get(0)
             extractor = self.info.get_feature_extractor()
-            hops = max(1, len(audio) // (2 * extractor.hop_length))
-            seconds = hops * extractor.hop_length / extractor.sampling_rate
-            inputs.hf_processor_mm_kwargs = {"enroll_seconds": min(seconds, MAX_ENROLL_SECONDS)}
+            hop = extractor.hop_length
+            frames = (len(audio) + hop - 1) // hop
+            min_enroll = max(1, frames - extractor.n_samples // hop)
+            max_enroll = min(frames, int(MAX_ENROLL_SECONDS * extractor.sampling_rate) // hop)
+            enroll = max(range(min_enroll, max_enroll + 1), key=lambda split: _audio_pad_count(frames, split))
+            inputs.hf_processor_mm_kwargs = {"enroll_seconds": enroll * hop / extractor.sampling_rate}
         return inputs
 
     def _call_hf_processor(
