@@ -1054,7 +1054,11 @@ def test_grpo_resume_keeps_prompt_order(world_size, shuffle, accumulation, globa
     assert actual == expected[consumed:]
 
 
-def test_grpo_deepspeed_scheduler_keeps_parameter_groups_aligned():
+@pytest.mark.parametrize("model_type, audio_ids", [
+    ("amphion_asr_1.7b", {"<|audio_start|>": 151669, "<|audio_end|>": 151670, "<|audio_pad|>": 151676}),
+    ("audio_llm", {"<start_speech>": 8, "<end_speech>": 10, "<speech>": 9}),
+])
+def test_grpo_deepspeed_scheduler_keeps_parameter_groups_aligned(model_type, audio_ids):
     from open_audio_llm.integrations.ms_swift.train import CatalogTrainingMixin
 
     parameter = torch.nn.Parameter(torch.ones(1))
@@ -1079,8 +1083,7 @@ def test_grpo_deepspeed_scheduler_keeps_parameter_groups_aligned():
         pass
 
     pipeline = Pipeline()
-    pipeline.args = SimpleNamespace(rlhf_type="grpo", _catalog_config={"train": [{}]})
-    audio_ids = {"<|audio_start|>": 151669, "<|audio_end|>": 151670, "<|audio_pad|>": 151676}
+    pipeline.args = SimpleNamespace(rlhf_type="grpo", model_type=model_type, _catalog_config={"train": [{}]})
     tokenizer = SimpleNamespace(unk_token_id=None, convert_tokens_to_ids=lambda tokens: [audio_ids[t] for t in tokens])
     generation_config = SimpleNamespace(suppress_tokens=None)
     trainer = SimpleNamespace(
