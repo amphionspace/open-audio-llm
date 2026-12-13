@@ -197,6 +197,22 @@ def test_inference_does_not_fall_back_to_transformers(tmp_path, kind):
     assert main([kind, "--config", str(path), "--dry-run"]) == 2
 
 
+def test_sot_examples_use_the_previous_stage_artifacts(tmp_path):
+    examples = Path(__file__).resolve().parents[1] / "examples/configs"
+
+    def first_attempt(stage):
+        path = examples / stage / "sot.yaml"
+        directory = load_config(path, tmp_path)["recording"]["attempts_dir"]
+        return load_config(path, Path(directory) / "001")
+
+    synthesis = first_attempt("synthesize")
+    preparation = first_attempt("prepare")["task"]["arguments"]
+    training = first_attempt("train")
+    assert preparation["--data-root"] == synthesis["task"]["arguments"]["--output"]
+    prepared = str(Path(preparation["--output"]) / "train-data.yaml")
+    assert training["data"]["config"] == training["preflight"][0]["arguments"]["--data_config"] == prepared
+
+
 def test_audio_rollout_selects_multimodal_architecture(tmp_path, monkeypatch):
     root = Path(__file__).resolve().parents[1]
     flag = "OPEN_AUDIO_LLM_ENABLE_EXPERIMENTAL_VLLM_REGISTRY"

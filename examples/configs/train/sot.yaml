@@ -10,7 +10,7 @@ runtime:
   environment:
     TOKENIZERS_PARALLELISM: false
 data:
-  config: {path: ../../../runs/sot-preparation/train-data.yaml}
+  config: &sot_data {path: ../../../runs/sot-preparation/tasks/prepare/attempts/001/artifacts/train-data.yaml}
 task:
   kind: train
   module: open_audio_llm.integrations.ms_swift.train
@@ -70,7 +70,7 @@ preflight:
   - kind: prepare
     module: open_audio_llm.data.catalog_cache
     arguments:
-      --data_config: {path: ../../../runs/sot-preparation/train-data.yaml}
+      --data_config: *sot_data
       --workers: 4
       --batch-size: 8
       --world-size: 4
