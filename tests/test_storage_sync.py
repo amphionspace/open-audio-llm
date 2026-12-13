@@ -160,6 +160,46 @@ def test_failed_upload_keeps_local_checkpoint(tmp_path, monkeypatch):
     assert "Could not connect" in problem["evidence"]
 
 
+@pytest.mark.parametrize("automatic", [True, False])
+def test_checkpoint_cleanup_preserves_native_training_events(tmp_path, automatic):
+    from open_audio_llm.run_tracking import collect_metrics
+
+    storage, _ = fake_storage(tmp_path)
+    attempt = tmp_path / "runs/prepare/attempts/001"
+    output = attempt / "artifacts/training"
+    config = {"task": {"kind": "train", "arguments": {
+        "--output_dir": str(output), "--resume_from_checkpoint": str(tmp_path / "old/checkpoint-8"),
+    }}, "tracking": {}}
+    uploads = CheckpointUploadCallback(storage)
+    args = SimpleNamespace(output_dir=str(output))
+    state = SimpleNamespace(is_world_process_zero=True, best_model_checkpoint=None)
+    rows = [{"step": 8, "loss": 2.0}]
+    for step in (9, 10):
+        checkpoint = save(output, step)
+        rows.append({"step": step, "loss": 1.0, "cosine": 0.7})
+        (checkpoint / "trainer_state.json").write_text(json.dumps({"log_history": rows}))
+        if automatic:
+            state.global_step = step
+            uploads.on_save(args, state, None)
+    expected = collect_metrics(config)
+    assert set(expected) == {"train:9", "train:10"}
+    if automatic:
+        uploads.on_train_end(args, state, None)
+    else:
+        (attempt / "status.json").write_text(json.dumps({"execution": "completed"}))
+        path = recipe(tmp_path, storage)
+        assert main(["storage", "sync", "--config", str(path), "--attempt", str(attempt)]) == 0
+    assert not list(output.glob("checkpoint-*"))
+    assert collect_metrics(config) == expected
+    older = save(output, 9)
+    (older / "trainer_state.json").write_text(json.dumps({"log_history": rows[:-1]}))
+    assert collect_metrics(config) == expected
+    newer = save(output, 11)
+    rows.append({"step": 11, "loss": 0.5})
+    (newer / "trainer_state.json").write_text(json.dumps({"log_history": rows}))
+    assert set(collect_metrics(config)) == {*expected, "train:11"}
+
+
 @pytest.mark.parametrize("case, cause", [
     ("missing-ab", "ab-missing"),
     ("other-bucket", "bucket-not-configured"),

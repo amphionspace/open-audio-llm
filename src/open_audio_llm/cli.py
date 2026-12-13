@@ -746,6 +746,8 @@ def experiment(options):
 
 def storage_sync(config_path, attempt):
     """Upload an existing attempt, then drop local checkpoints the upload confirmed."""
+    from .scripts.sync_wandb import preserve_trainer_history
+
     config_path, attempt = config_path.absolute(), attempt.absolute()
     raw = yaml.safe_load(config_path.read_text())
     directory = Path(absolute(raw["recording"]["attempts_dir"]["path"], config_path.parent))
@@ -760,6 +762,8 @@ def storage_sync(config_path, attempt):
             path for path in sorted(attempt.glob("artifacts/**/checkpoint-[0-9]*"))
             if path.is_dir() and not path.is_symlink()
         ]
+        for output in {checkpoint.parent for checkpoint in checkpoints}:
+            preserve_trainer_history(output)
         if not sync_attempt(attempt, storage, status, checkpoints=checkpoints):
             return 1
         for checkpoint in checkpoints:
