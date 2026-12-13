@@ -636,6 +636,29 @@ def test_preflight_rejects_unrepresentable_quotas_before_indexing(tmp_path, monk
         catalog_cache.main()
 
 
+def test_failed_index_cancels_queued_sources(catalog_config, tmp_path, monkeypatch):
+    from concurrent.futures import Future
+    from unittest.mock import patch
+
+    from open_audio_llm.data import catalog_cache
+
+    path = tmp_path / "recipe.json"
+    path.write_text(json.dumps({**catalog_config, "metadata_cache": "cache"}))
+    report = tmp_path / "report.json"
+    monkeypatch.setattr(sys, "argv", [
+        "catalog_cache", "--data_config", str(path), "--preflight-report", str(report),
+    ])
+    failed = Future()
+    failed.set_exception(FileNotFoundError("missing manifest"))
+    with patch("concurrent.futures.ProcessPoolExecutor") as executor:
+        pool = executor.return_value
+        pool.submit.side_effect = [failed, Future()]
+        with pytest.raises(FileNotFoundError, match="missing manifest"):
+            catalog_cache.main()
+        pool.shutdown.assert_called_once_with(cancel_futures=True)
+    assert not report.exists()
+
+
 def test_preflight_uses_real_quotas_before_decoding(catalog_config, monkeypatch):
     from open_audio_llm.data.catalog_preflight import check_data
 
