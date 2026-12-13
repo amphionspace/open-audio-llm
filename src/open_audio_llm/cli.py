@@ -59,6 +59,13 @@ def write_json(path, value):
     temporary.replace(path)
 
 
+def handoff_summary(delivery):
+    return {
+        key: delivery.get(key)
+        for key in ("checkpoint", "checkpoint_remote", "selection", "global_step")
+    }
+
+
 def handoff_line(status):
     handoff = status.get("checkpoint_handoff")
     if not handoff:
@@ -143,6 +150,23 @@ def allocate(config_path, resume=None, dry_run=False):
 def sync_attempt(attempt, storage, status, *, checkpoints=()):
     """Mirror the whole execution record; a storage failure never changes the exit code."""
     remote = remote_path(attempt, storage)
+    handoff = status.get("checkpoint_handoff")
+    delivery_path = None
+    if checkpoints and not (handoff or {}).get("checkpoint_remote"):
+        effective = attempt / "effective.yaml"
+        config = yaml.safe_load(effective.read_text()) if effective.is_file() else {}
+        target = config.get("task", {}).get("arguments", {}).get("--checkpoint_handoff")
+        if target and Path(target).is_file():
+            path = Path(target)
+            if not path.resolve().is_relative_to(attempt.resolve()) or path.is_symlink():
+                raise ValueError("Checkpoint handoff must be a file within the attempt")
+            delivery = json.loads(path.read_text())
+            if handoff and delivery["checkpoint"] != handoff["checkpoint"]:
+                raise ValueError("Checkpoint handoff does not match the attempt status")
+            handoff = status["checkpoint_handoff"] = handoff_summary(delivery)
+            delivery_path = path
+        elif handoff:
+            raise ValueError("Checkpoint handoff is missing from the attempt")
     previous = status.get("storage", {})
     status["storage"] = {"remote": remote}
     if previous.get("remote") == remote:
@@ -162,22 +186,14 @@ def sync_attempt(attempt, storage, status, *, checkpoints=()):
         # Records (status, logs, README) legitimately change, so the remote mirrors local.
         transfer = push(attempt, remote, storage, overwrite=True)
         failed = [item for item in failed if Path(item["checkpoint"]) not in checkpoints]
-        handoff = status.get("checkpoint_handoff")
-        if handoff and not handoff.get("checkpoint_remote"):
+        if delivery_path and not handoff.get("checkpoint_remote"):
             for checkpoint in checkpoints:
                 if str(checkpoint.resolve()) != handoff["checkpoint"]:
                     continue
-                effective = yaml.safe_load((attempt / "effective.yaml").read_text())
-                path = Path(effective["task"]["arguments"]["--checkpoint_handoff"])
-                if not path.resolve().is_relative_to(attempt.resolve()) or path.is_symlink():
-                    raise ValueError("Checkpoint handoff must be a file within the attempt")
-                delivery = json.loads(path.read_text())
-                if delivery["checkpoint"] != handoff["checkpoint"]:
-                    raise ValueError("Checkpoint handoff does not match the attempt status")
                 delivery["checkpoint_remote"] = remote_path(checkpoint, storage)
-                write_json(path, delivery)
+                write_json(delivery_path, delivery)
                 handoff["checkpoint_remote"] = delivery["checkpoint_remote"]
-                push(path, remote_path(path, storage), storage, overwrite=True)
+                push(delivery_path, remote_path(delivery_path, storage), storage, overwrite=True)
                 break
         status["storage"].update(synced=now(), uploaded=transfer["uploaded"], unchanged=transfer["unchanged"])
     except StorageError as exc:
@@ -507,11 +523,7 @@ def execute(config, attempt):
                 status["quality"] = "通过" if result[quality_field] else "未达标"
         handoff = config["task"].get("arguments", {}).get("--checkpoint_handoff")
         if handoff and Path(handoff).is_file():
-            delivered = json.loads(Path(handoff).read_text())
-            status["checkpoint_handoff"] = {
-                key: delivered.get(key)
-                for key in ("checkpoint", "checkpoint_remote", "selection", "global_step")
-            }
+            status["checkpoint_handoff"] = handoff_summary(json.loads(Path(handoff).read_text()))
         status["execution"] = "completed" if code == 0 else "failed"
     except (
         OSError,
