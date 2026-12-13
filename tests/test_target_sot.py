@@ -301,8 +301,9 @@ def test_vllm_request_uses_same_segment_embeddings(monkeypatch):
     from open_audio_llm.integrations.vllm import target_sot as module
 
     calls = []
+    completion = SimpleNamespace(text="", finish_reason="stop")
     engine = SimpleNamespace(generate=lambda prompts, params, **kwargs: (
-        calls.append(prompts) or [SimpleNamespace(outputs=[SimpleNamespace(text="", finish_reason="stop")])]))
+        calls.append(prompts) or [SimpleNamespace(outputs=[completion])]))
     wavs = {"ref": np.ones(16000, dtype=np.float32), "mixture": np.zeros(32000, dtype=np.float32)}
     monkeypatch.setattr(module, "read_waveform", lambda p: wavs[p])
     runner = object.__new__(module.TargetSOTVLLM)
@@ -324,6 +325,14 @@ def test_vllm_request_uses_same_segment_embeddings(monkeypatch):
     torch.testing.assert_close(request["multi_modal_data"]["audio"]["audio_embeds"], expected.unsqueeze(0), rtol=0, atol=0)
     assert request["prompt"].startswith(target_prompt(1, "targets_only"))
     assert request["prompt"].count("<|audio_pad|>") == 1
+    completion.text = "unfinished transcript"
+    completion.finish_reason = "length"
+    assert runner.transcribe("mixture", ["ref"], "targets_only")["finish_reason"] == "length"
+    for reason in ("abort", "error"):
+        completion.finish_reason = reason
+        with pytest.raises(RuntimeError, match=reason):
+            runner.transcribe("mixture", ["ref"], "targets_only")
+    calls.clear()
     wavs["mixture"] = np.zeros(32001, dtype=np.float32)
     monkeypatch.setattr(module, "extract_segments", lambda *args: pytest.fail("oversized audio reached Mel extraction"))
     with pytest.raises(ValueError, match="no audio was truncated"):
@@ -333,4 +342,4 @@ def test_vllm_request_uses_same_segment_embeddings(monkeypatch):
     runner.max_model_len = 20 - 1 + module.segment_tokens([100, 50]) + 4096 - 1
     with pytest.raises(ValueError, match="no audio was truncated"):
         runner.transcribe("mixture", ["ref"], "targets_only")
-    assert len(calls) == 1
+    assert not calls

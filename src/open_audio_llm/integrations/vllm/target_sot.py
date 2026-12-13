@@ -97,5 +97,7 @@ class TargetSOTVLLM:
             [{"prompt": text, "multi_modal_data": {"audio": {"audio_embeds": embeddings.unsqueeze(0)}}}],
             SamplingParams(temperature=0, max_tokens=max_tokens), use_tqdm=False,
         )[0].outputs[0]
+        if result.finish_reason in {"abort", "error"}:
+            raise RuntimeError(f"vLLM target SOT request ended with {result.finish_reason}")
         return {"prediction": result.text, "finish_reason": result.finish_reason,
                 "backend": self.backend, "duration": len(waves[-1]) / 16000}
