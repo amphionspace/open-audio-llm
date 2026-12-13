@@ -568,15 +568,18 @@ def main():
     sources = [(source, True) for source in config["train"]]
     sources += [(source, False) for source in config.get("validation", [])]
     workers = args.workers or min(os.cpu_count() or 1, len(sources))
-    with ProcessPoolExecutor(
+    pool = ProcessPoolExecutor(
         max_workers=workers, mp_context=multiprocessing.get_context("spawn")
-    ) as pool:
+    )
+    try:
         futures = [
             pool.submit(_prepare_source, config, source, args.message_format, training)
             for source, training in sources
         ]
         for future in as_completed(futures):
             print("Catalog index ready:", *future.result(), flush=True)
+    finally:
+        pool.shutdown(cancel_futures=True)
     if args.preflight_report:
         from .catalog_preflight import check_data
 
