@@ -223,14 +223,20 @@ def test_weight_sync_checks_coverage_before_resetting_prefix_cache():
     engine.synced_step = None
     engine.llm = SimpleNamespace(
         apply_model=lambda load: [load(decoder)],
-        reset_prefix_cache=lambda: events.append("reset"),
+        reset_prefix_cache=lambda: events.append("reset") or True,
     )
     assert engine.sync_weights(policy) == 2
     assert events == ["load", "reset"]
     decoder.load_weights = lambda weights: {"weight"}
-    with pytest.raises(ValueError, match="bias"):
-        engine.sync_weights(policy)
+    for step in (None, 0):
+        engine.synced_step = step
+        with pytest.raises(ValueError, match="bias"):
+            engine.sync_weights(policy)
     assert events == ["load", "reset"]
+    decoder.load_weights = load_weights
+    engine.llm.reset_prefix_cache = lambda: False
+    with pytest.raises(RuntimeError, match="prefix cache reset failed"):
+        engine.sync_weights(policy)
 
 
 @pytest.mark.parametrize("sep, unknown, message", [
