@@ -14,6 +14,8 @@ GRPO 使用普通 Catalog 配方，不支持 SFT 的 samples/reps、动态 batch
 
 独立 server 和训练端使用[统一的 vLLM 0.32 环境](../get-started/installation.md#vllm-serving-环境)和 `ms-swift==4.6.2`。按安装指南从仓库根目录安装项目后，示例配置通过 `OPEN_AUDIO_LLM_ENABLE_EXPERIMENTAL_VLLM_REGISTRY=1` 启用 `AudioLLMForConditionalGeneration`，按 checkpoint 的音频塔和连接层展开每个音频占位符。服务默认仅监听 `127.0.0.1`。
 
+使用项目内置的 GRPO rollout 时，数据配置中的 `rollout.engine` 设为 `vllm`，训练参数 `--use_vllm` 保持 `false`，避免同时启动 ms-swift 自带的 rollout。两种模式都会在启动训练前检查 `runtime.python` 中的 vLLM 版本，即使配方省略了 `task.backend`。
+
 两端使用同一份模型、`--model_type audio_llm` 和 `--truncation_strategy delete`。调大上下文时，同时修改两端的 `--max_length` 和服务端的 `--vllm_max_model_len`，为展开后的音频和生成内容预留空间。
 
 通用 Audio-LLM 的 `qwen3asr` 音频塔在上述环境中使用 Transformers 原生编码器，无需安装 `qwen-asr`。添加独立连接层时，Qwen3-ASR 和 Qwen3-Omni 音频塔都输出原始 `d_model` 维特征，连接层的 `input_dim` 应与它一致。
