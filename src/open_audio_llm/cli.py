@@ -271,8 +271,12 @@ def sync_attempt(attempt, storage, status, *, checkpoints=()):
     return "problem" not in status["storage"] and not failed
 
 
-def grpo_uses_vllm(config):
+def needs_local_vllm(config):
     task = config["task"]
+    if task.get("backend") == "vllm" and (
+        task["kind"] in {"serve", "rollout"} or not task.get("server_url")
+    ):
+        return True
     if (
         task["kind"] != "train"
         or task.get("module") != "open_audio_llm.integrations.ms_swift.train"
@@ -292,10 +296,7 @@ def grpo_uses_vllm(config):
 
 def backend_preflight(config, env):
     task = config["task"]
-    local_vllm = task.get("backend") == "vllm" and (
-        task["kind"] in {"serve", "rollout"} or not task.get("server_url")
-    )
-    if local_vllm or grpo_uses_vllm(config):
+    if needs_local_vllm(config):
         process = subprocess.run(
             [
                 config["runtime"]["python"],
