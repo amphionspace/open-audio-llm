@@ -37,7 +37,9 @@ from vllm.multimodal.parse import (
     MultiModalDataParser,
 )
 from vllm.multimodal.processing import PromptReplacement, PromptUpdate
+from vllm.utils.torch_utils import async_tensor_h2d
 
+from open_audio_llm.integrations.hf.qwen3_audio import qwen3_output_lengths
 from open_audio_llm.integrations.vllm.plugin.audio_parser import (
     MonoQwen3ASRDataParser,
     Qwen3AudioProcessor,
@@ -135,19 +137,22 @@ class Qwen3ASREmbedMultiModalProcessor(Qwen3AudioProcessor):
     ) -> Sequence[PromptUpdate]:
         out_mm_data = out_mm_kwargs.get_data()
         audio_embeds = out_mm_data.get("audio_embeds")
-        if audio_embeds is None:
-            return super()._get_prompt_updates(
-                mm_items,
-                hf_processor_mm_kwargs,
-                out_mm_kwargs,
-            )
+        if audio_embeds is not None:
+            embed_lens = [len(clip) for clip in _split_audio_embeds(audio_embeds)]
+        else:
+            window = self.info.get_hf_config().audio_config.n_window
+            lengths = out_mm_data.get("audio_feature_lengths")
+            if window == 50 or lengths is None:
+                return super()._get_prompt_updates(mm_items, hf_processor_mm_kwargs, out_mm_kwargs)
+            embed_lens = qwen3_output_lengths(lengths, window).tolist()
 
-        embed_lens = [len(clip) for clip in _split_audio_embeds(audio_embeds)]
         processor = self.info.get_hf_processor(**hf_processor_mm_kwargs)
         tokenizer = self.info.get_tokenizer()
         audio_token_id = tokenizer.get_vocab()[processor.audio_token]
 
         def get_replacement(item_idx: int):
+            if embed_lens[item_idx] < 1:
+                raise ValueError("Audio is too short to be represented inside the model")
             return [audio_token_id] * embed_lens[item_idx]
 
         return [
@@ -191,7 +196,18 @@ class Qwen3ASRForVLLMWithEmbeds(Qwen3ASRForConditionalGeneration):
     def _process_audio_input(self, audio_input, *args, **kwargs):
         if audio_input["type"] == "audio_embeds":
             return _split_audio_embeds(audio_input["audio_embeds"])
-        return super()._process_audio_input(audio_input, *args, **kwargs)
+        if self.audio_tower.n_window == 50:
+            return super()._process_audio_input(audio_input, *args, **kwargs)
+
+        features = audio_input["input_features"]
+        lengths = audio_input["audio_feature_lengths"]
+        output_lengths = qwen3_output_lengths(lengths, self.audio_tower.n_window)
+        encoded = self.audio_tower(
+            features.to(self.audio_tower.dtype),
+            feature_lens=async_tensor_h2d(lengths, features.device),
+            aftercnn_lens=async_tensor_h2d(output_lengths, features.device),
+        )
+        return encoded.split(output_lengths.tolist())
 
     def embed_multimodal(self, **kwargs: object) -> MultiModalEmbeddings | None:
         mm_input_by_modality = self._parse_and_validate_multimodal_inputs(**kwargs)
