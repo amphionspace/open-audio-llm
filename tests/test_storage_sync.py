@@ -261,8 +261,10 @@ def test_storage_sync_uploads_attempt_then_drops_local_checkpoints(tmp_path, kin
     assert not (attempt / "artifacts/training/checkpoint-7").exists()
 
 
-@pytest.mark.parametrize("failed_file", [None, "delivery.json", "status.json", "README.md"])
-def test_storage_retry_publishes_handoff_before_cleanup(tmp_path, monkeypatch, failed_file):
+@pytest.mark.parametrize("failed_file, recorded", [
+    (None, False), (None, True), ("delivery.json", True), ("status.json", True), ("README.md", True),
+])
+def test_storage_retry_publishes_handoff_before_cleanup(tmp_path, monkeypatch, failed_file, recorded):
     from open_audio_llm import cli
 
     storage, bucket = fake_storage(tmp_path)
@@ -275,7 +277,10 @@ def test_storage_retry_publishes_handoff_before_cleanup(tmp_path, monkeypatch, f
     delivery = {"checkpoint": str(checkpoint), "checkpoint_remote": None,
                 "selection": "final", "global_step": 7}
     cli.write_json(handoff, {**delivery, "schema_version": 2, "base_model": "base"})
-    cli.write_json(attempt / "status.json", {"execution": "completed", "checkpoint_handoff": delivery})
+    status = {"execution": "completed"}
+    if recorded:
+        status["checkpoint_handoff"] = delivery
+    cli.write_json(attempt / "status.json", status)
     effective = load_config(path, attempt)
     effective["task"]["arguments"] = {"--checkpoint_handoff": str(handoff)}
     (attempt / "effective.yaml").write_text(yaml.safe_dump(effective))
