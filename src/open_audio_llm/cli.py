@@ -452,16 +452,9 @@ def execute(config, attempt):
             backfill = shlex.join(tracked_command(config, attempt))
             tracker, tracker_started = start_tracker()
             deadline = tracker_started + config["tracking"].get("startup_timeout", 180)
-            verification = attempt / "wandb-start-verification.json"
-            while tracker is not None and not verification.exists():
-                if interrupted:
-                    raise KeyboardInterrupt()
-                if tracker.poll() is not None or time.monotonic() > deadline:
-                    status["tracking"] = TRACKING_PENDING + backfill
-                    print("W&B startup not verified (logs/wandb.log); the run goes on", file=sys.stderr)
-                    break
-                time.sleep(0.2)
         for preparation in config.get("preflight", []):
+            if interrupted:
+                raise KeyboardInterrupt()
             prepared = {**config, "task": preparation}
             prepared_env = {**env, "CUDA_VISIBLE_DEVICES": ""}
             with (attempt / "logs/preflight.log").open("a") as log:
@@ -498,13 +491,16 @@ def execute(config, attempt):
                     status["gpu_guard"] = f"stopped: {breach}"
                     dog.terminate()
                     break
-                if (
-                    backfill is not None
-                    and (tracker is None or tracker.poll() is not None)
-                    and not interrupted
-                    and time.monotonic() - tracker_started >= TRACKER_RESTART_SECONDS
-                ):
-                    tracker, tracker_started = start_tracker()
+                if backfill is not None and not interrupted:
+                    stopped = tracker is None or tracker.poll() is not None
+                    if deadline is not None and (stopped or time.monotonic() >= deadline):
+                        deadline = None
+                        if tracker is not None and not (attempt / "wandb-start-verification.json").exists():
+                            status["tracking"] = TRACKING_PENDING + backfill
+                            write_json(attempt / "status.json", status)
+                            print("W&B startup not verified (logs/wandb.log); the run goes on", file=sys.stderr)
+                    if stopped and time.monotonic() - tracker_started >= TRACKER_RESTART_SECONDS:
+                        tracker, tracker_started = start_tracker()
                 time.sleep(0.1)
             code = process.wait()
             status["process_exit_code"] = code
