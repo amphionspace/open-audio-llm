@@ -1,0 +1,13 @@
+# tasks/43 证据记录（open-audio-llm evidence check；用户 12-13 同意按此方向起训）
+hypothesis: >-
+  鼎桥机主串人来自第二阶段的对话 CE 流（拼接朗读、全转）在 TS 模式下的副作用：在 300 段同构造的合成对话上，
+  带对话流的 LLM 在目标说完后明显倾向接着转别人（12.05 比 11.17、同 E31 下 L12.05 比 L0 都复现），去掉对话流回到基线；
+  真实对话全转评测上对话流没有收益（12.05 与 nodlg 后开口句子丢失率相同）。本轮去掉对话流，并让 LLM 贴着混合塔 a07 重训，
+  预期机主混入 ≤ 3/17、TS / 交接保持混合塔水平、空白层出字不再有“换塔不配套”的约 +40。
+profile: /workspace/data/ts-overlap-20261119/task42-rootcause/review/replay/profile-owner/profile.json
+listening:
+- /workspace/data/ts-overlap-20261119/task42-rootcause/review/replay/profile-owner/answers-gpt.json
+calibrations:
+- /workspace/data/ts-overlap-20261119/task42-rootcause/review/replay/calib-dialog-end.json
+effects:
+- /workspace/data/ts-overlap-20261119/task42-rootcause/review/replay/effect-dialog-end-nodlg.json
