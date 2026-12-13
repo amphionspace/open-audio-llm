@@ -157,6 +157,26 @@ def test_waveform_lists_keep_scalar_samples_and_sample_rate_pairs():
         np.testing.assert_array_equal(waveform, samples)
 
 
+def test_stereo_clips_preserve_the_enrollment_boundary(ts_extractor, monkeypatch):
+    from open_audio_llm.tsasr.concat_audio import split_enroll_mix_wav
+    from open_audio_llm.tsasr.sep_token import extract_enroll_mix_mel
+
+    stereo = np.random.default_rng(13).standard_normal((2, 48161), dtype=np.float32)
+    mono = stereo.mean(axis=0)
+    expected = extract(ts_extractor, [mono])
+    for clip in (stereo, stereo.T, torch.from_numpy(stereo), (stereo.T, 16000), stereo.tolist()):
+        actual = extract(ts_extractor, [clip])
+        assert actual["attention_mask"].sum().item() == 302
+        torch.testing.assert_close(actual["input_features"], expected["input_features"])
+    enroll, mix = split_enroll_mix_wav(stereo.T, enroll_sec=3)
+    np.testing.assert_array_equal(enroll, mono[:48000])
+    np.testing.assert_array_equal(mix, mono[48000:])
+    monkeypatch.setenv("AMPHION_TSASR_INSERT_SEP", "0")
+    features, mask, boundary = extract_enroll_mix_mel(ts_extractor, stereo[:, :48000], stereo[:, 48000:].T)
+    assert boundary == 300 and mask.sum().item() == 302
+    torch.testing.assert_close(features, expected["input_features"])
+
+
 def test_extraction_can_omit_masks_and_return_numpy(ts_extractor):
     from open_audio_llm.tsasr.sep_token import REQUEST_ENROLL_SEC
 

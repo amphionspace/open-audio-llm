@@ -87,10 +87,10 @@ def _clip_padding(extractor, samples):
 
 def extract_wav_mel(feature_extractor, wav, sampling_rate: int | None = None, device: str = "cpu"):
     """One clip -> cropped Mel ``(1, n_mels, T)`` plus mask and T (STFT on ``device``)."""
-    import numpy as np
+    from .concat_audio import mono_waveform
 
     sr = int(sampling_rate or getattr(feature_extractor, "sampling_rate", 16000))
-    wav = np.asarray(wav, dtype=np.float32).reshape(-1)
+    wav = mono_waveform(wav)
     if wav.size == 0:
         raise ValueError("Cannot extract TS-ASR features from empty audio")
     out = feature_extractor(
@@ -121,6 +121,8 @@ def extract_enroll_mix_mel(
 def _iter_raw_wavs(raw_speech):
     import numpy as np
 
+    from .concat_audio import mono_waveform
+
     if torch.is_tensor(raw_speech):
         raw_speech = raw_speech.detach().cpu().numpy()
     if isinstance(raw_speech, np.ndarray):
@@ -132,11 +134,11 @@ def _iter_raw_wavs(raw_speech):
         raw_speech = [raw_speech]
     for item in raw_speech:
         wav = item
-        if isinstance(item, (list, tuple)) and len(item) == 2 and not np.isscalar(item[0]):
+        if isinstance(item, (list, tuple)) and len(item) == 2 and not np.isscalar(item[0]) and np.isscalar(item[1]):
             wav = item[0]
         if torch.is_tensor(wav):
             wav = wav.detach().cpu().numpy()
-        yield np.asarray(wav, dtype=np.float32).reshape(-1)
+        yield mono_waveform(wav)
 
 
 def _crop_fe_item(out, index: int = 0):
