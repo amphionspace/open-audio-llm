@@ -152,9 +152,19 @@ def test_waveform_lists_keep_scalar_samples_and_sample_rate_pairs():
     from open_audio_llm.tsasr.sep_token import _iter_raw_wavs
 
     samples = [0.25, -0.25]
-    for audio in (samples, [samples], [(np.asarray(samples), 16000)]):
+    for audio in (samples, [samples], (samples, 16000), [(np.asarray(samples), 16000)]):
         waveform, = _iter_raw_wavs(audio)
         np.testing.assert_array_equal(waveform, samples)
+
+
+def test_native_checks_the_rate_of_each_audio_pair(ts_extractor):
+    wav = np.random.default_rng(26).standard_normal(64000, dtype=np.float32)
+    expected = extract(ts_extractor, [wav])
+    actual = extract(ts_extractor, (wav, 16000))
+    torch.testing.assert_close(actual["input_features"], expected["input_features"])
+    for audio in ((wav, 8000), [(wav, 16000), (wav, 8000)]):
+        with pytest.raises(ValueError, match="audio rate 8000 != 16000"):
+            extract(ts_extractor, audio)
 
 
 def test_stereo_clips_preserve_the_enrollment_boundary(ts_extractor, monkeypatch):
