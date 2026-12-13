@@ -7,7 +7,8 @@ set -u; umask 000
 E=/workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119; D=/workspace/data/ts-overlap-20261119
 L=$D/task42-rootcause/probe; mkdir -p $L
 export PACK=$E/shared/pack-mtp-cap AE_ENV=$D/ae-84a4540-venv NO_REUSE=1 WB_PROXY=${WB_PROXY:-http://10.119.18.112:17922} \
-  TEMPLATES=$E/configs/t42-probe CATALOG=/workspace/data/registry/catalog ONE_GPU=1 TS_ONLY=1
+  TEMPLATES=$E/configs/t42-probe CATALOG=/workspace/data/registry/catalog ONE_GPU=1
+[ "${ASR_ONLY:-0}" = 1 ] && export ASR_ONLY=1 || export TS_ONLY=1  # plain-ASR suites (probe/allspk) need the ASR server
 st() { echo "$2 $(date -u +%FT%TZ)" >> $L/$1-status.txt; }
 # 显存预算（open-audio-llm gpu_guard）：有预算的主机上必须在 `open-audio-llm gpu-guard run --need-mib 实测峰值` 下跑，
 # 每个模型起服务前等上一个放完显存。OAL_SRC 指向含 gpu_guard 的 open-audio-llm 源码（默认共享 main）。

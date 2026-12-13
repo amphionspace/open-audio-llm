@@ -1,0 +1,20 @@
+# tasks/42：真实对话“全转”普通识别（asr/real-dialog-allspk@v1-20261213，数据线 12-13，人工标注），检验 scene-asr 的“丢后面说话人”在真实对话里是否存在。
+suite_id: asr-regression-native@1
+evaluator: ts-asr
+eval_set: asr/real-dialog-allspk@v1-20261213
+model_name: whitebox-merge-v18a-es116inc
+server_url: http://127.0.0.1:18720
+served_model: v18a-es116inc-asr-18720
+worker_timeout: 600
+output_root: /workspace/data/ae-runs/whitebox-merge-v18a-es116inc
+parameters:
+  split_group: evaluation
+  samples_per_source: 0
+  batch_size: 32
+  max_new_tokens: 1024
+  seed: 42
+wandb:
+  entity: 1016097967-amphion
+  project: open-audio-llm
+publish:
+  enabled: false
