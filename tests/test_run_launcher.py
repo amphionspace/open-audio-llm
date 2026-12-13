@@ -277,6 +277,13 @@ def test_asr_settings_come_from_the_recipe_and_api_key_stays_inherited(tmp_path,
     assert settings.items() <= child_environment(config).items()
 
 
+@pytest.mark.parametrize("profile", ["vllm", "tsasr"])
+def test_local_serve_examples_bind_to_loopback(profile, tmp_path):
+    root = Path(__file__).resolve().parents[1]
+    args = command(load_config(root / f"examples/configs/serve/{profile}.yaml", tmp_path))
+    assert args[args.index("--host") + 1] == "127.0.0.1"
+
+
 def test_tsasr_configuration_preserves_sep_and_global_attention_without_ambient_overrides(
     monkeypatch,
 ):
@@ -762,7 +769,7 @@ def test_deployment_renders_paths_readonly_models_and_no_environment_overrides(
     monkeypatch.setenv("VLLM_PORT", "1234")
     _, compose = render(root / "examples/configs/deploy/vllm.yaml")
     service = compose["services"]["vllm-serving"]
-    assert service["ports"] == ["8009:8009"]
+    assert service["ports"] == ["127.0.0.1:8009:8009"]
     assert service["volumes"][0]["source"] == str(root / "models/qwen3-asr-1.7b")
     assert service["volumes"][0]["read_only"]
     assert service["gpus"] == "all"
