@@ -328,4 +328,9 @@ def test_vllm_request_uses_same_segment_embeddings(monkeypatch):
     monkeypatch.setattr(module, "extract_segments", lambda *args: pytest.fail("oversized audio reached Mel extraction"))
     with pytest.raises(ValueError, match="no audio was truncated"):
         runner.transcribe("mixture", ["ref"], "targets_only")
+    wavs["mixture"] = np.zeros(161, dtype=np.float32)
+    runner.processor.feature_extractor = SimpleNamespace(hop_length=160, min_length=8000)
+    runner.max_model_len = 20 - 1 + module.segment_tokens([100, 50]) + 4096 - 1
+    with pytest.raises(ValueError, match="no audio was truncated"):
+        runner.transcribe("mixture", ["ref"], "targets_only")
     assert len(calls) == 1
