@@ -42,7 +42,7 @@ from vllm.multimodal.parse import AudioProcessorItems, MultiModalDataItems
 from vllm.multimodal.processing import PromptReplacement, PromptUpdate
 
 from open_audio_llm.integrations.vllm.plugin.audio_parser import MonoQwen3ASRDataParser
-from open_audio_llm.integrations.vllm.processor import prepare_qwen3_waveforms
+from open_audio_llm.integrations.vllm.processor import process_qwen3_waveforms
 from open_audio_llm.tsasr.concat_audio import (
     MAX_ENROLL_SECONDS,
     configured_enroll_sec,
@@ -192,8 +192,7 @@ class Qwen3ASRMultiModalProcessor(NativeQwen3ASRMultiModalProcessor):
         if not tsasr_sep_enabled():
             if requested_seconds is not None:
                 raise ValueError("enroll_seconds needs the TS-ASR service (AMPHION_TSASR_INSERT_SEP=1)")
-            hf_data, hf_kwargs = prepare_qwen3_waveforms(self.info, hf_data, hf_kwargs)
-            return super()._call_hf_processor(hf_data, hf_kwargs)
+            return process_qwen3_waveforms(self, hf_data, hf_kwargs, super()._call_hf_processor)
         audios = hf_data.get("audio") or []
         if len(audios) > 1:
             # The native processor featurises several clips one by one and keeps only the

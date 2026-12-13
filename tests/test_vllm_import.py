@@ -8,7 +8,7 @@ from open_audio_llm.audio.base import IdentityAudioTower
 from open_audio_llm.configuration_audio_llm import AudioLLMConfig, AudioTowerConfig
 from open_audio_llm.integrations.vllm.processor import (
     estimate_audio_tokens,
-    prepare_qwen3_waveforms,
+    process_qwen3_waveforms,
 )
 from open_audio_llm.integrations.vllm.triton_audio_embed import TritonAudioEmbedding
 
@@ -38,24 +38,37 @@ def test_vllm_token_estimate_uses_tower_and_connector_rate():
     assert out.tolist() == [5, 3]
 
 
-def test_qwen3_waveforms_keep_partial_hops_and_mask_short_clip_padding():
+@pytest.mark.parametrize("truncation", [False, True])
+def test_qwen3_waveforms_keep_partial_hops_and_mask_short_clip_padding(truncation):
     from transformers import WhisperFeatureExtractor
 
     extractor = WhisperFeatureExtractor(feature_size=128)
     info = SimpleNamespace(get_feature_extractor=lambda: extractor)
+    processor = SimpleNamespace(info=info, _get_hf_mm_text=lambda counts: "<audio>")
     sizes = [1, 160, 200, 201, 480, 1281, 16001]
     clips = [np.linspace(-1, 1, size, dtype=np.float32) for size in sizes]
-    data, options = prepare_qwen3_waveforms(info, {"audio": clips}, {"truncation": False})
-    assert list(map(len, clips)) == sizes
-    assert data["audio"][4] is clips[4]
-    for clip, size in zip(data["audio"], sizes, strict=True):
+    options = {"audio_kwargs": {"truncation": truncation, "padding": True, "max_length": 16000}}
+
+    def process(data, kwargs):
+        if len(data["audio"][0]) == 480:
+            assert data["audio"][0] is clips[4]
         batch = extractor(
-            clip, sampling_rate=16000, return_attention_mask=True, return_tensors="pt",
-            truncation=options["truncation"], **options["audio_kwargs"],
+            data["audio"], sampling_rate=16000, return_attention_mask=True, return_tensors="pt",
+            **kwargs["audio_kwargs"],
         )
-        assert batch["attention_mask"].sum().item() == (size + 159) // 160
+        batch["input_features_mask"] = batch.pop("attention_mask")
+        return batch
+
+    mixed = process_qwen3_waveforms(processor, {"audio": clips}, options, process)
+    assert list(map(len, clips)) == sizes
+    assert options["audio_kwargs"]["max_length"] == 16000
+    for index, clip in enumerate(clips):
+        single = process_qwen3_waveforms(processor, {"audio": [clip]}, options, process)
+        size = min(len(clip), 16000) if truncation else len(clip)
+        assert mixed["input_features_mask"][index].sum().item() == (size + 159) // 160
+        torch.testing.assert_close(mixed["input_features"][index], single["input_features"][0])
     with pytest.raises(ValueError, match="empty audio"):
-        prepare_qwen3_waveforms(info, {"audio": [clips[0], clips[0][:0]]}, {})
+        process_qwen3_waveforms(processor, {"audio": [clips[0], clips[0][:0]]}, {}, process)
 
 
 @pytest.mark.parametrize(

@@ -5,24 +5,35 @@ from __future__ import annotations
 import numpy as np
 
 
-def prepare_qwen3_waveforms(info, hf_data, hf_kwargs):
-    """Keep partial Mel hops and mask the extra padding needed by short STFT inputs."""
+def process_qwen3_waveforms(processor, hf_data, hf_kwargs, process):
+    """Keep short STFT padding local to each clip, including on partial cache hits."""
     audios = hf_data.get("audio")
     if not audios:
-        return hf_data, hf_kwargs
-    shortest = min(map(len, audios))
-    if not shortest:
+        return process(hf_data, hf_kwargs)
+    if not all(map(len, audios)):
         raise ValueError("Cannot extract features from empty audio")
-    extractor = info.get_feature_extractor()
+    extractor = processor.info.get_feature_extractor()
     hop = extractor.hop_length
-    if any(len(clip) % hop for clip in audios):
-        aligned = [np.pad(clip, (0, -len(clip) % hop)) if len(clip) % hop else clip for clip in audios]
-        hf_data = dict(hf_data, audio=aligned)
-    if shortest <= extractor.n_fft // 2:
-        minimum = (extractor.n_fft // 2 // hop + 1) * hop
-        options = dict(hf_kwargs.get("audio_kwargs", {}), padding="max_length", max_length=minimum)
-        hf_kwargs = dict(hf_kwargs, audio_kwargs=options)
-    return hf_data, hf_kwargs
+    aligned = [np.pad(clip, (0, -len(clip) % hop)) if len(clip) % hop else clip for clip in audios]
+    if min(map(len, aligned)) > extractor.n_fft // 2:
+        return process(dict(hf_data, audio=aligned), hf_kwargs)
+
+    minimum = (extractor.n_fft // 2 // hop + 1) * hop
+    options = dict(hf_kwargs.get("audio_kwargs", {}), padding="max_length", max_length=minimum)
+    short_kwargs = dict(hf_kwargs, audio_kwargs=options)
+    if len(aligned) == 1:
+        return process(dict(hf_data, audio=aligned), short_kwargs)
+
+    from transformers.feature_extraction_utils import BatchFeature
+
+    text = processor._get_hf_mm_text({"audio": 1})
+    outputs = {"input_features": [], "input_features_mask": []}
+    for clip in aligned:
+        kwargs = short_kwargs if len(clip) <= extractor.n_fft // 2 else hf_kwargs
+        batch = process(dict(hf_data, audio=[clip], text=text), kwargs)
+        for name, values in outputs.items():
+            values.append(batch[name][0])
+    return BatchFeature(outputs)
 
 
 def estimate_audio_tokens(audio_tower, feature_lengths, connector_downsample: int = 1):
