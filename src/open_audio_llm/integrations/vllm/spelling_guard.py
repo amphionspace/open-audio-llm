@@ -8,6 +8,7 @@ from open_audio_llm.constants import NO_EXPLANATION
 
 from .confidence_gate import (
     ASR_TEXT,
+    _boolean,
     _call,
     _read_request,
     _replay,
@@ -75,7 +76,12 @@ class SpellingGuard:
         if body is None:
             return
         options = request.get("chat_template_kwargs") if isinstance(request, dict) else None
-        if not isinstance(options, dict) or options.get("enable_thinking") is not True or not has_audio(request.get("messages")):
+        if (
+            not isinstance(options, dict)
+            or options.get("enable_thinking") is not True
+            or not _boolean(request.get("add_generation_prompt", True))
+            or not has_audio(request.get("messages"))
+        ):
             return await self.app(scope, _replay(body, receive), send)
 
         status, headers, payload = await _call(self.app, scope, _replay(body, receive))
