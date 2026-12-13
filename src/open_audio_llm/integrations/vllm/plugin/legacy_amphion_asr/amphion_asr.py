@@ -459,12 +459,12 @@ class AmphionASRForVLLM(nn.Module, SupportsMultiModal, SupportsPP):
         Returns (projected_features, token_lens) where token_lens
         accounts for the projector's downsample rate.
         """
-        feature_lens = feature_lens.to(dtype=torch.long)
+        from open_audio_llm.integrations.hf.modeling_amphion_asr import (
+            normalize_audio_features,
+        )
 
-        if features.ndim == 3 and features.shape[1] in (80, 128):
-            pass  # already (B, T, F)
-        elif features.ndim == 3 and features.shape[-1] not in (80, 128):
-            features = features.transpose(1, 2).contiguous()
+        feature_lens = feature_lens.to(dtype=torch.long)
+        features = normalize_audio_features(features, self.config)
 
         # Zipformer uses custom ops (positional embeddings, etc.) that
         # produce float32 intermediates internally, so we must run the

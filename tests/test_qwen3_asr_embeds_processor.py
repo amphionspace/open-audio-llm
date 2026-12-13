@@ -320,6 +320,7 @@ def test_amphion_qwen3_tower_matches_projected_placeholder_counts():
     )
     model = AmphionASRForVLLM.__new__(AmphionASRForVLLM)
     torch.nn.Module.__init__(model)
+    model.config = config
     model._build_audio_tower(config)
     model.multi_modal_projector = AmphionASRMultiModalProjector(config)
     model.eval()
@@ -332,6 +333,12 @@ def test_amphion_qwen3_tower_matches_projected_placeholder_counts():
     assert [slot.shape for slot in slots] == [(7, 8), (1, 8)]
     for index, slot in enumerate(slots):
         assert update.replacement(index) == [23] * len(slot)
+    features = data["audio_features"][:1, :80]
+    lengths = torch.tensor([80])
+    with torch.inference_mode():
+        expected = model._encode_audio(features, lengths)
+        actual = model._encode_audio(features.transpose(1, 2), lengths)
+    torch.testing.assert_close(actual, expected)
 
 
 def test_amphion_uses_checkpoint_prompt_embeddings_around_audio(monkeypatch):

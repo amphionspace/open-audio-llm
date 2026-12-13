@@ -43,6 +43,21 @@ def test_omnimoe_output_lengths():
         assert out > 0, f"Expected positive, got {out} for input {input_len}"
 
 
+def test_zipformer_mel_axis_uses_checkpoint_width():
+    from open_audio_llm.integrations.hf.configuration_amphion_asr import (
+        AmphionASRConfig,
+    )
+    from open_audio_llm.integrations.hf.modeling_amphion_asr import (
+        normalize_audio_features,
+    )
+
+    for width in (80, 64):
+        config = AmphionASRConfig(encoder_type="zipformer", audio_encoder_config={"feature_dim": width})
+        features = torch.randn(1, 128, width)
+        torch.testing.assert_close(normalize_audio_features(features, config), features)
+        torch.testing.assert_close(normalize_audio_features(features.transpose(1, 2), config), features)
+
+
 def test_zipformer_output_lengths():
     """Check length estimates against the two subsampling stages of a small encoder."""
     from open_audio_llm.integrations.hf.modeling_amphion_asr import ZipformerAudioEncoderWrapper
