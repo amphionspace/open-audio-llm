@@ -3,7 +3,7 @@ import pickle
 import runpy
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 import torch
@@ -60,6 +60,137 @@ def test_grouping_keeps_enrollment_boundaries_and_valid_frames_separate():
     assert list(group_prompts([item, changed_split, shorter, item]).values()) == [[0, 3], [1], [2]]
 
 
+@pytest.mark.parametrize("native", [False, True])
+@pytest.mark.parametrize("window, first_tokens", [(50, 28), (48, 27), (52, 27)])
+def test_rollout_checks_each_audio_boundary_even_when_the_total_matches(native, window, first_tokens):
+    pytest.importorskip("swift.utils")
+    engine = object.__new__(VllmAudioRolloutEngine)
+    engine.pad_id = PAD
+    config = SimpleNamespace(audio_config=SimpleNamespace(n_window=window))
+    width = 216 if native else 220
+    mask = torch.arange(width)[None, :] < torch.tensor([width, 8])[:, None]
+    batch = {"input_features": torch.zeros(2, 128, width)}
+    if native:
+        batch["input_features_mask"] = mask
+        counts = [first_tokens, 1]
+    else:
+        batch.update(feature_attention_mask=mask, enroll_n_frames=torch.tensor([4, 0]))
+        counts = [first_tokens + 2, 1]
+        config = SimpleNamespace(thinker_config=config)
+    flat = torch.arange(sum(counts)).view(-1, 1)
+    encode = Mock(return_value=SimpleNamespace(pooler_output=flat) if native else flat)
+    model = SimpleNamespace(device="cpu", dtype=torch.float32, get_audio_features=encode, config=config)
+    engine.hf_engine = SimpleNamespace(model=model, template=SimpleNamespace(data_collator=lambda rows: batch))
+    items = [{"input_ids": [PAD] * count} for count in counts]
+    with pytest.raises(ValueError, match="Per-prompt audio pads"):
+        engine._audio_embeddings(items[::-1])
+    encode.assert_not_called()
+    torch.testing.assert_close(engine._audio_embeddings(items), list(flat.split(counts)))
+
+
+@pytest.fixture
+def rollout_engine():
+    swift_engine = pytest.importorskip("swift.infer_engine.infer_engine")
+    engine = object.__new__(VllmAudioRolloutEngine)
+    engine.pad_id = PAD
+    engine.tokenizer = SimpleNamespace(pad_token_id=0)
+    engine.hf_engine = Mock()
+    engine.hf_engine._update_metrics = swift_engine.InferEngine._update_metrics
+    engine.hf_engine.template.use_model = False
+    engine.hf_engine.template.decode_generate_ids.return_value = ""
+    engine.llm = Mock()
+    engine.llm.model_config.max_model_len = 32
+    modules = {
+        "vllm": SimpleNamespace(SamplingParams=SimpleNamespace),
+        "vllm.sampling_params": SimpleNamespace(StructuredOutputsParams=SimpleNamespace),
+    }
+    with patch.dict("sys.modules", modules):
+        yield engine
+
+
+def test_rollout_defaults_use_the_expanded_prompt_length(rollout_engine):
+    from swift.infer_engine.protocol import RequestConfig
+
+    engine = rollout_engine
+    ids = [1, PAD, PAD, 2]
+    engine.hf_engine._batch_encode.side_effect = lambda *args, **kwargs: ([{"input_ids": ids, "template_inputs": None}], None)
+    engine._audio_embeddings = Mock(return_value=[torch.zeros(2, 4)])
+    completion = SimpleNamespace(token_ids=[], logprobs=[], finish_reason="stop")
+    engine.llm.generate.return_value = [SimpleNamespace(prompt_token_ids=ids, outputs=[completion])]
+    engine.infer([{}])
+    engine.infer([{}], RequestConfig())
+    engine.infer([{}], RequestConfig(max_tokens=7))
+    engine.infer([{}], RequestConfig(max_tokens=0, repetition_penalty=0.0))
+    params = [call.args[1][0] for call in engine.llm.generate.call_args_list]
+    assert params[0] == params[1]
+    assert params[0].structured_outputs is None
+    assert params[0].seed is None
+    assert [param.max_tokens for param in params] == [28, 28, 7, 0]
+    assert params[-1].repetition_penalty == 0.0
+
+
+def test_rollout_keeps_request_sampling_controls_for_each_group(rollout_engine):
+    from swift.infer_engine.protocol import RequestConfig
+
+    engine = rollout_engine
+    items = [{"input_ids": [token, PAD], "template_inputs": None} for token in (1, 2, 1)]
+    engine.hf_engine._batch_encode.return_value = items, None
+    engine._audio_embeddings = Mock(return_value=[torch.zeros(1, 4)] * 2)
+    completion = SimpleNamespace(token_ids=[], logprobs=[], finish_reason="stop")
+    engine.llm.generate.return_value = [
+        SimpleNamespace(prompt_token_ids=[1, PAD], outputs=[completion, completion]),
+        SimpleNamespace(prompt_token_ids=[2, PAD], outputs=[completion]),
+    ]
+    config = RequestConfig(seed=0, frequency_penalty=0.4, presence_penalty=-0.5, structured_outputs_regex="yes|no")
+    engine.infer([{}, {}, {}], config)
+    params = engine.llm.generate.call_args.args[1]
+    assert [param.n for param in params] == [2, 1]
+    for param in params:
+        assert param.bad_words == ["<|audio_start|>", "<|audio_end|>", "<|audio_pad|>"]
+        assert param.structured_outputs.regex == "yes|no"
+        assert param.seed == 0
+        assert param.frequency_penalty == 0.4
+        assert param.presence_penalty == -0.5
+    assert params[0].structured_outputs is not params[1].structured_outputs
+
+
+def test_rollout_metrics_follow_request_order_after_grouping(rollout_engine):
+    engine = rollout_engine
+    items = [{"input_ids": [token, PAD], "template_inputs": None} for token in (1, 2, 1)]
+    engine.hf_engine._batch_encode.return_value = items, None
+    engine._audio_embeddings = Mock(return_value=[torch.zeros(1, 4)] * 2)
+    engine.tokenizer.convert_ids_to_tokens = str
+
+    def completion(token):
+        return SimpleNamespace(token_ids=[token], logprobs=[{token: SimpleNamespace(logprob=-0.5)}], finish_reason="stop")
+
+    engine.llm.generate.return_value = [
+        SimpleNamespace(prompt_token_ids=[1, PAD], outputs=[completion(11), completion(13)]),
+        SimpleNamespace(prompt_token_ids=[2, PAD], outputs=[completion(12)]),
+    ]
+    metric = Mock()
+    responses = engine.infer([{}, {}, {}], metrics=[metric])
+    assert [response.choices[0].token_ids for response in responses] == [[11], [12], [13]]
+    assert [call.args[0] for call in metric.update.call_args_list] == responses
+
+
+@pytest.mark.parametrize("failure", ["abort", "error", "missing output", "missing logprob"])
+def test_rollout_does_not_return_partial_training_samples(rollout_engine, failure):
+    engine = rollout_engine
+    ids = [1, PAD]
+    engine.hf_engine._batch_encode.return_value = [{"input_ids": ids, "template_inputs": None}], None
+    engine._audio_embeddings = Mock(return_value=[torch.zeros(1, 4)])
+    reason = failure if failure in {"abort", "error"} else "stop"
+    tokens = [11] if failure == "missing logprob" else []
+    completion = SimpleNamespace(token_ids=tokens, logprobs=[], finish_reason=reason)
+    output = SimpleNamespace(prompt_token_ids=ids, outputs=[completion])
+    engine.llm.generate.return_value = [] if failure == "missing output" else [output]
+    metric = Mock()
+    with pytest.raises(RuntimeError, match=failure.split()[-1]):
+        engine.infer([{}], metrics=[metric])
+    metric.update.assert_not_called()
+
+
 def test_policy_weights_skip_the_audio_tower_and_unwrap_checkpoint_names():
     model = torch.nn.Module()
     model.thinker = torch.nn.Module()
@@ -96,14 +227,67 @@ def test_weight_sync_checks_coverage_before_resetting_prefix_cache():
     engine.synced_step = None
     engine.llm = SimpleNamespace(
         apply_model=lambda load: [load(decoder)],
-        reset_prefix_cache=lambda: events.append("reset"),
+        reset_prefix_cache=lambda: events.append("reset") or True,
     )
     assert engine.sync_weights(policy) == 2
     assert events == ["load", "reset"]
     decoder.load_weights = lambda weights: {"weight"}
-    with pytest.raises(ValueError, match="bias"):
-        engine.sync_weights(policy)
+    for step in (None, 0):
+        engine.synced_step = step
+        with pytest.raises(ValueError, match="bias"):
+            engine.sync_weights(policy)
     assert events == ["load", "reset"]
+    decoder.load_weights = load_weights
+    engine.llm.reset_prefix_cache = lambda: False
+    with pytest.raises(RuntimeError, match="prefix cache reset failed"):
+        engine.sync_weights(policy)
+
+
+@pytest.mark.parametrize("sep, unknown, message", [
+    ("1", None, "AMPHION_TSASR_INSERT_SEP"),
+    ("0", None, "audio special tokens"),
+    ("0", 0, "audio special tokens"),
+])
+def test_rollout_preflight_preserves_environment_on_failure(monkeypatch, sep, unknown, message):
+    monkeypatch.setenv("AMPHION_TSASR_INSERT_SEP", sep)
+    monkeypatch.setenv("OPEN_AUDIO_LLM_TARGET_SOT_VLLM", "0")
+    monkeypatch.setenv("VLLM_ENABLE_V1_MULTIPROCESSING", "1")
+    tokenizer = SimpleNamespace(unk_token_id=unknown, convert_tokens_to_ids=lambda tokens: [1, 2, unknown])
+    engine = SimpleNamespace(template=SimpleNamespace(tokenizer=tokenizer))
+    with (
+        patch("open_audio_llm.integrations.ms_swift.grpo_vllm_rollout.version", return_value="0.32.0"),
+        pytest.raises(ValueError, match=message),
+    ):
+        VllmAudioRolloutEngine(engine, "unused", gpu_memory_utilization=0.1, max_model_len=32, max_num_seqs=1, seed=0)
+    assert os.environ["OPEN_AUDIO_LLM_TARGET_SOT_VLLM"] == "0"
+    assert os.environ["VLLM_ENABLE_V1_MULTIPROCESSING"] == "1"
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_rollout_startup_leaves_the_training_allocator_unchanged(monkeypatch, fail):
+    config = "expandable_segments:False,max_split_size_mb:256"
+    monkeypatch.setenv("PYTORCH_CUDA_ALLOC_CONF", config)
+    monkeypatch.setenv("AMPHION_TSASR_INSERT_SEP", "0")
+    monkeypatch.setenv("OPEN_AUDIO_LLM_TARGET_SOT_VLLM", "0")
+    monkeypatch.setenv("VLLM_ENABLE_V1_MULTIPROCESSING", "1")
+    tokenizer = SimpleNamespace(unk_token_id=None, convert_tokens_to_ids=lambda tokens: [1, 2, 3])
+    engine = SimpleNamespace(template=SimpleNamespace(tokenizer=tokenizer))
+    constructor = Mock(side_effect=RuntimeError("startup") if fail else None)
+    allocator = Mock()
+    modules = {"vllm": SimpleNamespace(LLM=constructor), "swift.rlhf_trainers.utils": allocator}
+    with (
+        patch.dict("sys.modules", modules),
+        patch("open_audio_llm.integrations.ms_swift.grpo_vllm_rollout.version", return_value="0.32.0"),
+        patch("open_audio_llm.integrations.vllm.plugin.register"),
+    ):
+        options = {"gpu_memory_utilization": 0.1, "max_model_len": 32, "max_num_seqs": 1, "seed": 0}
+        if fail:
+            with pytest.raises(RuntimeError, match="startup"):
+                VllmAudioRolloutEngine(engine, "unused", **options)
+        else:
+            VllmAudioRolloutEngine(engine, "unused", **options)
+    allocator.set_expandable_segments.assert_not_called()
+    assert os.environ["PYTORCH_CUDA_ALLOC_CONF"] == config
 
 
 @pytest.mark.parametrize("temperature", [0.0, 0.001, 2.1, float("nan")])

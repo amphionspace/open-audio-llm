@@ -43,19 +43,45 @@ def test_omnimoe_output_lengths():
         assert out > 0, f"Expected positive, got {out} for input {input_len}"
 
 
+def test_zipformer_mel_axis_uses_checkpoint_width():
+    from open_audio_llm.integrations.hf.configuration_amphion_asr import (
+        AmphionASRConfig,
+    )
+    from open_audio_llm.integrations.hf.modeling_amphion_asr import (
+        normalize_audio_features,
+    )
+
+    for width in (80, 64):
+        config = AmphionASRConfig(encoder_type="zipformer", audio_encoder_config={"feature_dim": width})
+        features = torch.randn(1, 128, width)
+        torch.testing.assert_close(normalize_audio_features(features, config), features)
+        torch.testing.assert_close(normalize_audio_features(features.transpose(1, 2), config), features)
+
+
 def test_zipformer_output_lengths():
-    """Verify ZipformerAudioEncoderWrapper.get_output_lengths formula."""
+    """Check length estimates against the two subsampling stages of a small encoder."""
     from open_audio_llm.integrations.hf.modeling_amphion_asr import ZipformerAudioEncoderWrapper
+    from open_audio_llm.integrations.hf.zipformer_inference import get_model_params
 
-    for input_len in [20, 50, 100, 200, 500]:
-        out = ZipformerAudioEncoderWrapper.get_output_lengths(input_len)
-        expected = ((input_len - 7) // 2) // 2
-        assert out == expected, f"input={input_len}: expected {expected}, got {out}"
-
-    t = torch.tensor([20, 50, 100, 200])
-    out_t = ZipformerAudioEncoderWrapper.get_output_lengths(t)
-    expected_t = ((t - 7) // 2) // 2
-    assert (out_t == expected_t).all(), f"Tensor mismatch: {out_t} vs {expected_t}"
+    config = get_model_params("custom_noncausal")
+    config.update(
+        encoder_dim="32", encoder_unmasked_dim="16", num_encoder_layers="1", num_heads="2",
+        downsampling_factor="1", feedforward_dim="64", cnn_module_kernel="7",
+    )
+    encoder = ZipformerAudioEncoderWrapper(config).eval()
+    for frames, padded_width in (
+        ([9, 20], 500),
+        ([3, 8], 8),
+        ([3, 8, 9, 10, 11, 12, 20, 50, 100, 200, 500], 500),
+    ):
+        lengths = torch.tensor(frames)
+        with torch.no_grad():
+            features, actual = encoder(torch.zeros(len(frames), padded_width, 80), lengths)
+        assert lengths.tolist() == frames
+        assert (actual[lengths < 9] == 0).all()
+        assert features.shape == (len(frames), actual.max().item(), 32)
+        torch.testing.assert_close(encoder.get_output_lengths(lengths), actual)
+        assert [encoder.get_output_lengths(size) for size in frames] == actual.tolist()
 
 
 # ---------------------------------------------------------------------------

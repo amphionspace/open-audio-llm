@@ -5,6 +5,8 @@ runtime:
   pythonpath: [{path: ../../../src}]
   gpus: [0]
   threads: {omp: 4, openblas: 1}
+  environment:
+    OPEN_AUDIO_LLM_ENABLE_EXPERIMENTAL_VLLM_REGISTRY: "1"
 task:
   kind: rollout
   backend: vllm
@@ -12,6 +14,8 @@ task:
   arguments:
     --model: {path: '{attempt}/artifacts/model'}
     --model_type: audio_llm
+    --max_length: 1024
+    --truncation_strategy: delete
     --external_plugins:
       - {path: ../../../src/open_audio_llm/integrations/ms_swift/register_audio_llm.py}
     --vllm_tensor_parallel_size: 1
@@ -30,4 +34,4 @@ preflight:
       --source: {path: ../../../models/open-audio-llm}
       --output: {path: '{attempt}/artifacts/model'}
       --code: {path: ../../../src/open_audio_llm}
-      --architecture: TransformersForCausalLM
+      --architecture: AudioLLMForConditionalGeneration

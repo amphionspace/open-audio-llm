@@ -10,7 +10,7 @@ learned SEP embedding joins them before the shared audio transformer (``sep_toke
 Per request, ``mm_processor_kwargs.enroll_seconds`` sets where the enrollment ends.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, NamedTuple
 
 import torch
@@ -23,13 +23,10 @@ from vllm.model_executor.models.qwen2_5_omni_thinker import (
 )
 from vllm.model_executor.models.qwen3 import Qwen3ForCausalLM
 from vllm.model_executor.models.qwen3_asr import (
-    Qwen3ASRDummyInputsBuilder,
+    Qwen3ASRDummyInputsBuilder as NativeQwen3ASRDummyInputsBuilder,
 )
 from vllm.model_executor.models.qwen3_asr import (
     Qwen3ASRForConditionalGeneration as NativeQwen3ASRForConditionalGeneration,
-)
-from vllm.model_executor.models.qwen3_asr import (
-    Qwen3ASRMultiModalProcessor as NativeQwen3ASRMultiModalProcessor,
 )
 from vllm.model_executor.models.qwen3_asr import (
     Qwen3ASRProcessingInfo as NativeQwen3ASRProcessingInfo,
@@ -41,7 +38,16 @@ from vllm.multimodal.inputs import MultiModalFieldConfig, MultiModalKwargsItems
 from vllm.multimodal.parse import AudioProcessorItems, MultiModalDataItems
 from vllm.multimodal.processing import PromptReplacement, PromptUpdate
 
-from open_audio_llm.tsasr.concat_audio import configured_enroll_sec
+from open_audio_llm.integrations.vllm.plugin.audio_parser import (
+    MonoQwen3ASRDataParser,
+    Qwen3AudioProcessor,
+)
+from open_audio_llm.integrations.vllm.processor import process_qwen3_waveforms
+from open_audio_llm.tsasr.concat_audio import (
+    MAX_ENROLL_SECONDS,
+    configured_enroll_sec,
+    transport_split_samples,
+)
 from open_audio_llm.tsasr.sep_token import (
     REQUEST_ENROLL_SEC,
     AudioSepToken,
@@ -59,15 +65,11 @@ from open_audio_llm.tsasr.sep_token import (
 install_independent_mel_fe()
 
 
-# One Whisper window; the enrollment is extracted as its own clip.
-MAX_ENROLL_SECONDS = 30.0
-
-
-def _audio_pad_count(mel_len: int, enroll: int | None = None) -> int:
+def _audio_pad_count(mel_len: int, enroll: int | None = None, n_window: int = 50) -> int:
     if enroll is None:
         enroll = default_enroll_n_frames()
     return audio_token_count(
-        int(mel_len), insert_sep=bool(enroll), enroll_n_frames=int(enroll)
+        int(mel_len), insert_sep=bool(enroll), enroll_n_frames=int(enroll), n_window=n_window
     )
 
 
@@ -77,10 +79,10 @@ def _int_list(values) -> list[int]:
     return [int(x) for x in values]
 
 
-def _audio_pad_counts(mel_lens, enroll_lens=None) -> list[int]:
+def _audio_pad_counts(mel_lens, enroll_lens, n_window: int) -> list[int]:
     vals = _int_list(mel_lens)
     enrolls = [None] * len(vals) if enroll_lens is None else _int_list(enroll_lens)
-    return [_audio_pad_count(v, e) for v, e in zip(vals, enrolls, strict=True)]
+    return [_audio_pad_count(frames, enroll, n_window) for frames, enroll in zip(vals, enrolls, strict=True)]
 
 
 class Qwen3ASRAudioEncoder(Qwen3OmniMoeAudioEncoder):
@@ -88,7 +90,7 @@ class Qwen3ASRAudioEncoder(Qwen3OmniMoeAudioEncoder):
 
     def __init__(self, config, prefix: str = ""):
         super().__init__(config, prefix=prefix)
-        self.sep_token = AudioSepToken(config.d_model)
+        self.sep_token = AudioSepToken(config.d_model) if tsasr_sep_enabled() else None
 
     def forward(
         self,
@@ -126,6 +128,17 @@ class Qwen3ASRAudioEncoder(Qwen3OmniMoeAudioEncoder):
 
 
 class Qwen3ASRProcessingInfo(NativeQwen3ASRProcessingInfo):
+    def get_data_parser(self):
+        return MonoQwen3ASRDataParser(
+            target_sr=self.get_feature_extractor().sampling_rate,
+            expected_hidden_size=self._get_expected_hidden_size(),
+        )
+
+    def get_supported_mm_limits(self) -> Mapping[str, int | None]:
+        if tsasr_sep_enabled():
+            return {"audio": 1}
+        return super().get_supported_mm_limits()
+
     def get_hf_processor(self, **kwargs: object):
         # Per-request split point; consumed by the multimodal processor, not HF.
         kwargs.pop("enroll_seconds", None)
@@ -143,18 +156,47 @@ class Qwen3ASRProcessingInfo(NativeQwen3ASRProcessingInfo):
         return feature_extractor
 
 
-class Qwen3ASRMultiModalProcessor(NativeQwen3ASRMultiModalProcessor):
+class Qwen3ASRDummyInputsBuilder(NativeQwen3ASRDummyInputsBuilder):
+    def get_dummy_mm_data(self, seq_len, mm_counts, mm_options):
+        if not tsasr_sep_enabled():
+            return super().get_dummy_mm_data(seq_len, mm_counts, mm_options)
+        extractor = self.info.get_feature_extractor()
+        enroll_frames = int(MAX_ENROLL_SECONDS * extractor.sampling_rate) // extractor.hop_length
+        return {"audio": self._get_dummy_audios(
+            length=enroll_frames * extractor.hop_length + extractor.n_samples,
+            num_audios=mm_counts.get("audio", 0),
+            overrides=mm_options.get("audio"),
+        )}
+
+
+class Qwen3ASRMultiModalProcessor(Qwen3AudioProcessor):
+    def get_dummy_inputs(self, seq_len, mm_counts, mm_options):
+        inputs = super().get_dummy_inputs(seq_len, mm_counts, mm_options)
+        if tsasr_sep_enabled() and mm_counts.get("audio"):
+            audio = inputs.mm_data_items.get_items("audio", AudioProcessorItems).get(0)
+            extractor = self.info.get_feature_extractor()
+            hop = extractor.hop_length
+            frames = (len(audio) + hop - 1) // hop
+            min_enroll = max(1, (len(audio) - extractor.n_samples + hop - 1) // hop)
+            max_enroll = min(frames - 1, int(MAX_ENROLL_SECONDS * extractor.sampling_rate) // hop)
+            if max_enroll < min_enroll:
+                raise ValueError("TS-ASR profiling needs at least one enrollment hop and one mixture sample")
+            window = self.info.get_hf_config().audio_config.n_window
+            enroll = max(range(min_enroll, max_enroll + 1), key=lambda split: _audio_pad_count(frames, split, window))
+            inputs.hf_processor_mm_kwargs = {"enroll_seconds": enroll * hop / extractor.sampling_rate}
+        return inputs
+
     def _call_hf_processor(
         self,
         hf_data: Mapping[str, object],
         hf_kwargs: Mapping[str, object],
     ) -> BatchFeature:
         hf_kwargs = dict(hf_kwargs)
-        seconds = hf_kwargs.pop("enroll_seconds", None)
+        requested_seconds = hf_kwargs.pop("enroll_seconds", None)
         if not tsasr_sep_enabled():
-            if seconds is not None:
+            if requested_seconds is not None:
                 raise ValueError("enroll_seconds needs the TS-ASR service (AMPHION_TSASR_INSERT_SEP=1)")
-            return super()._call_hf_processor(hf_data, hf_kwargs)
+            return process_qwen3_waveforms(self, hf_data, hf_kwargs, super()._call_hf_processor)
         audios = hf_data.get("audio") or []
         if len(audios) > 1:
             # The native processor featurises several clips one by one and keeps only the
@@ -162,19 +204,17 @@ class Qwen3ASRMultiModalProcessor(NativeQwen3ASRMultiModalProcessor):
             raise ValueError("a TS-ASR prompt takes exactly one [enrollment | mixture] audio")
         # Every TS request carries its own split, so all items in a batch have
         # enroll_feature_lengths; requests without it use the server default.
-        seconds = configured_enroll_sec() if seconds is None else float(seconds)
-        if not 0 < seconds <= MAX_ENROLL_SECONDS:
-            raise ValueError(f"enroll_seconds must be in (0, {MAX_ENROLL_SECONDS}]")
-        # The enrollment must end on a Mel hop: the mixture is extracted from the
-        # next sample, and vLLM pads only the whole clip. Clients zero-pad the
-        # enrollment to a multiple of the hop (at most 10 ms), which leaves its Mel unchanged.
+        seconds = configured_enroll_sec() if requested_seconds is None else requested_seconds
         feature_extractor = self.info.get_feature_extractor()
-        hop_seconds = feature_extractor.hop_length / feature_extractor.sampling_rate
-        hops = seconds / hop_seconds
-        if abs(hops - round(hops)) > 1e-6:
+        split = transport_split_samples(
+            seconds, sr=feature_extractor.sampling_rate, hop_length=feature_extractor.hop_length,
+        )
+        if audios and len(audios[0]) <= split:
+            raise ValueError(f"TS-ASR needs mixture audio after {seconds:g} seconds of enrollment")
+        if audios and len(audios[0]) - split > feature_extractor.n_samples:
             raise ValueError(
-                f"enroll_seconds={seconds} is not a multiple of {hop_seconds} s; "
-                "zero-pad the enrollment to whole hops"
+                f"TS-ASR mixture exceeds {feature_extractor.n_samples / feature_extractor.sampling_rate:g} seconds "
+                f"after {seconds:g} seconds of enrollment"
             )
         token = REQUEST_ENROLL_SEC.set(seconds)
         try:
@@ -207,14 +247,12 @@ class Qwen3ASRMultiModalProcessor(NativeQwen3ASRMultiModalProcessor):
         audio_feature_lengths = out_mm_data.get("audio_feature_lengths")
         feature_attention_mask = out_mm_data.get("feature_attention_mask")
         enroll_feature_lengths = out_mm_data.get("enroll_feature_lengths")
+        if audio_feature_lengths is None and feature_attention_mask is not None:
+            audio_feature_lengths = feature_attention_mask.sum(-1)
+        audio_output_lengths = []
         if audio_feature_lengths is not None:
-            audio_output_lengths = _audio_pad_counts(audio_feature_lengths, enroll_feature_lengths)
-        elif feature_attention_mask is not None:
-            audio_output_lengths = _audio_pad_counts(
-                feature_attention_mask.sum(-1), enroll_feature_lengths
-            )
-        else:
-            audio_output_lengths = []
+            window = self.info.get_hf_config().audio_config.n_window
+            audio_output_lengths = _audio_pad_counts(audio_feature_lengths, enroll_feature_lengths, window)
 
         def get_replacement(item_idx: int):
             num_features = audio_output_lengths[item_idx]
@@ -276,6 +314,18 @@ class Qwen3ASRForConditionalGeneration(NativeQwen3ASRForConditionalGeneration):
             self.language_model.make_empty_intermediate_tensors
         )
 
+    def load_weights(self, weights: Iterable[tuple[str, torch.Tensor]]) -> set[str]:
+        if self.audio_tower.sep_token is None:
+            weights = (
+                (name, value) for name, value in weights
+                if name not in {
+                    "thinker.audio_tower.sep_token.weight",
+                    "model.audio_tower.sep_token.weight",
+                    "audio_tower.sep_token.weight",
+                }
+            )
+        return super().load_weights(weights)
+
     def _parse_and_validate_multimodal_inputs(self, **kwargs: object) -> dict:
         enroll_lens = kwargs.pop("enroll_feature_lengths", None)
         mm_input_by_modality = super()._parse_and_validate_multimodal_inputs(**kwargs)
@@ -298,4 +348,4 @@ class Qwen3ASRForConditionalGeneration(NativeQwen3ASRForConditionalGeneration):
             feature_lens=audio_feature_lengths,
             enroll_n_frames=default_enroll_n_frames() if enroll_lens is None else enroll_lens,
         )
-        return audio_features.split(_audio_pad_counts(audio_feature_lengths, enroll_lens))
+        return audio_features.split(_audio_pad_counts(audio_feature_lengths, enroll_lens, self.audio_tower.n_window))

@@ -104,6 +104,33 @@ def test_config_paths_are_based_on_config_location_and_ids_stay_literal(tmp_path
     assert args[args.index("--list") + 1 : args.index("--list") + 3] == ["a", "b"]
 
 
+@pytest.mark.parametrize("contents", [None, "echo test-private-value >&2\nreturn 7\n"])
+def test_credentials_load_failure_stops_worker_without_logging_contents(tmp_path, contents):
+    path, config = recipe(tmp_path)
+    credentials = tmp_path / "worker credentials.env"
+    if contents:
+        credentials.write_text(contents)
+    config["runtime"]["credentials_file"] = {"path": credentials.name}
+    path.write_text(yaml.safe_dump(config))
+    assert main(["prepare", "--config", str(path)]) == 1
+    attempt = tmp_path / "tasks/prepare/attempts/001"
+    assert not (attempt / "artifacts/observed.json").exists()
+    log = (attempt / "logs/process.log").read_text()
+    assert "Failed to load credentials file" in log and "test-private-value" not in log
+
+
+def test_credentials_load_preserves_worker_arguments_and_exit_code(tmp_path):
+    path, config = recipe(tmp_path, code=37)
+    credentials = tmp_path / "worker credentials.env"
+    credentials.write_text("export MODEL=test-loaded\n")
+    config["runtime"]["credentials_file"] = {"path": credentials.name}
+    path.write_text(yaml.safe_dump(config))
+    assert main(["prepare", "--config", str(path)]) == 37
+    observed = json.loads((tmp_path / "tasks/prepare/attempts/001/artifacts/observed.json").read_text())
+    assert observed["model_env"] == "test-loaded"
+    assert observed["args"] == ["two words", "--literal"]
+
+
 def test_credentials_remain_inherited_but_cannot_be_saved_in_config(
     tmp_path, monkeypatch
 ):
@@ -119,12 +146,118 @@ def test_credentials_remain_inherited_but_cannot_be_saved_in_config(
     assert not (tmp_path / "tasks").exists()
 
 
+@pytest.mark.parametrize("task_options", [
+    {"arguments": {"--api-key": ["test-private-value", "second"]}},
+    {"repeated_arguments": {"--hf_token": ["test-private-value"]}},
+    {"flags": ["--api_key=test-private-value"]},
+    {"positional": ["--hf-token", "test-private-value"]},
+])
+def test_vllm_credentials_never_reach_preview_or_attempt(tmp_path, capsys, task_options):
+    path, config = recipe(tmp_path)
+    config["task"] = {"kind": "serve", "backend": "vllm", "model": "test", **task_options}
+    path.write_text(yaml.safe_dump(config))
+    for extra in (["--dry-run"], []):
+        assert main(["serve", "--config", str(path), *extra]) == 2
+        output = capsys.readouterr()
+        assert "VLLM_API_KEY" in output.err and "test-private-value" not in output.err
+        assert not output.out
+    assert not (tmp_path / "tasks/prepare/attempts/001").exists()
+
+
+def test_resume_rechecks_credentials_in_saved_preflight(tmp_path, capsys):
+    path, config = recipe(tmp_path)
+    config["task"]["resume_supported"] = True
+    config["preflight"] = [{"kind": "prepare", "executable": "test", "flags": ["--api-key=test-private-value"]}]
+    attempt = tmp_path / "tasks/prepare/attempts/001"
+    attempt.mkdir(parents=True)
+    (attempt / "effective.yaml").write_text(yaml.safe_dump(config))
+    assert main(["prepare", "--config", str(path), "--resume", str(attempt), "--dry-run"]) == 2
+    output = capsys.readouterr()
+    assert "VLLM_API_KEY" in output.err and "test-private-value" not in output.err
+    assert not output.out
+
+
+def test_vllm_allows_cached_login_and_token_limits(tmp_path):
+    path, config = recipe(tmp_path)
+    config["task"]["flags"] = ["--hf-token", "--trust-remote-code"]
+    config["runtime"]["environment"] = {"VLLM_USE_FASTOKENS": True, "VLLM_MAX_BAD_WORDS_TOTAL_TOKENS": 256}
+    path.write_text(yaml.safe_dump(config))
+    loaded = load_config(path, tmp_path)
+    assert command(loaded)[-2:] == ["--hf-token", "--trust-remote-code"]
+    env = child_environment(loaded)
+    assert env["VLLM_USE_FASTOKENS"] == "1"
+    assert env["VLLM_MAX_BAD_WORDS_TOTAL_TOKENS"] == "256"
+
+
 @pytest.mark.parametrize("kind", ["eval", "serve", "rollout"])
 def test_inference_does_not_fall_back_to_transformers(tmp_path, kind):
     path, config = recipe(tmp_path)
     config["task"].update(kind=kind, backend="transformers")
     path.write_text(yaml.safe_dump(config))
     assert main([kind, "--config", str(path), "--dry-run"]) == 2
+
+
+def test_audio_rollout_selects_multimodal_architecture(tmp_path, monkeypatch):
+    root = Path(__file__).resolve().parents[1]
+    flag = "OPEN_AUDIO_LLM_ENABLE_EXPERIMENTAL_VLLM_REGISTRY"
+    monkeypatch.delenv(flag, raising=False)
+    config = load_config(root / "examples/configs/rollout/vllm.yaml", tmp_path)
+    assert child_environment(config)[flag] == "1"
+    prepare = command({**config, "task": config["preflight"][0]})
+    assert prepare[prepare.index("--architecture") + 1] == "AudioLLMForConditionalGeneration"
+    train = load_config(root / "examples/configs/train/grpo.yaml", tmp_path)
+    for recipe in (config, train):
+        arguments = recipe["task"]["arguments"]
+        assert arguments["--model_type"] == "audio_llm"
+        assert arguments["--max_length"] == config["task"]["arguments"]["--vllm_max_model_len"]
+        assert arguments["--truncation_strategy"] == "delete"
+
+
+def test_boolean_model_switches_reach_vllm_and_training(tmp_path, monkeypatch):
+    from open_audio_llm.integrations.vllm.plugin import register
+
+    path, config = recipe(tmp_path)
+    config["runtime"]["environment"] = {
+        "OPEN_AUDIO_LLM_ENABLE_QWEN3_ASR_EMBEDS": True,
+        "OPEN_AUDIO_LLM_ENABLE_MTP_DRAFT": True,
+        "OPEN_AUDIO_LLM_TARGET_SOT_VLLM": False,
+        "OPEN_AUDIO_LLM_TARGET_SOT": True,
+        "VLLM_NO_USAGE_STATS": True,
+        "VLLM_CONFIGURE_LOGGING": False,
+        "VLLM_DEBUG_LOG_API_SERVER_RESPONSE": True,
+        "TOKENIZERS_PARALLELISM": False,
+    }
+    path.write_text(yaml.safe_dump(config))
+    env = child_environment(load_config(path, tmp_path))
+    assert env["OPEN_AUDIO_LLM_TARGET_SOT_VLLM"] == "0"
+    assert env["OPEN_AUDIO_LLM_TARGET_SOT"] == "1"
+    assert env["VLLM_NO_USAGE_STATS"] == "1"
+    assert env["VLLM_CONFIGURE_LOGGING"] == "0"
+    assert env["VLLM_DEBUG_LOG_API_SERVER_RESPONSE"] == "true"
+    assert env["TOKENIZERS_PARALLELISM"] == "false"
+    for name in ("OPEN_AUDIO_LLM_ENABLE_QWEN3_ASR_EMBEDS", "OPEN_AUDIO_LLM_ENABLE_MTP_DRAFT"):
+        monkeypatch.setenv(name, env[name])
+    monkeypatch.delenv("AMPHION_TSASR_INSERT_SEP", raising=False)
+    with pytest.raises(ValueError, match="enable one"):
+        register()
+
+
+def test_asr_settings_come_from_the_recipe_and_api_key_stays_inherited(tmp_path, monkeypatch):
+    root = Path(__file__).resolve().parents[1]
+    settings = {
+        "OPEN_AUDIO_LLM_TARGET_SOT": "1",
+        "OPEN_AUDIO_LLM_TARGET_SOT_VLLM": "1",
+        "AMPHION_CONFIDENCE_THRESHOLD": "-0.831",
+    }
+    for name in settings:
+        monkeypatch.setenv(name, "ambient")
+    monkeypatch.setenv("VLLM_API_KEY", "test-only")
+    config = load_config(root / "examples/configs/serve/qwen3-asr.yaml", tmp_path)
+    env = child_environment(config)
+    assert settings.keys().isdisjoint(env)
+    assert env["VLLM_API_KEY"] == "test-only"
+    config["runtime"]["environment"].update(settings)
+    assert settings.items() <= child_environment(config).items()
 
 
 def test_tsasr_configuration_preserves_sep_and_global_attention_without_ambient_overrides(
@@ -144,6 +277,7 @@ def test_tsasr_configuration_preserves_sep_and_global_attention_without_ambient_
     assert env["AMPHION_TSASR_INSERT_SEP"] == "1"
     assert env["COT_AUDIO_CHUNKED_ATTN"] == "0"
     args = command(ts)
+    assert "--trust-request-mm-kwargs" not in args
     overrides = json.loads(args[args.index("--hf-overrides") + 1])
     assert (
         overrides["thinker_config"]["audio_config"]["n_window_infer"]
@@ -194,11 +328,17 @@ def test_preflight_failure_prevents_main_process(tmp_path):
     ).exists()
 
 
-def test_local_vllm_preflight_checks_target_interpreter(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "kind, server_url",
+    [("serve", None), ("serve", "http://localhost:8000"), ("rollout", "http://localhost:8000")],
+)
+def test_local_vllm_preflight_checks_target_interpreter(tmp_path, monkeypatch, kind, server_url):
+    import urllib.request
+
     from open_audio_llm.cli import backend_preflight
 
     config = {
-        "task": {"kind": "serve", "backend": "vllm"},
+        "task": {"kind": kind, "backend": "vllm", "server_url": server_url},
         "runtime": {"python": sys.executable, "cwd": tmp_path},
     }
     versions = iter(["0.32.0+cu129", "0.18.0"])
@@ -208,6 +348,7 @@ def test_local_vllm_preflight_checks_target_interpreter(tmp_path, monkeypatch):
         return subprocess.CompletedProcess(command, 0, stdout=next(versions) + "\n")
 
     monkeypatch.setattr(subprocess, "run", probe)
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *args, **kwargs: pytest.fail("remote probe"))
     assert backend_preflight(config, {}) == {"backend": "vllm", "version": "0.32.0+cu129"}
     with pytest.raises(ValueError, match="0.18.0"):
         backend_preflight(config, {})
@@ -231,10 +372,56 @@ def test_http_evaluation_checks_server_without_importing_local_model_runtime(
     monkeypatch.setattr(
         subprocess, "run", lambda *a, **k: pytest.fail("local model runtime imported")
     )
-    monkeypatch.setattr(
-        urllib.request, "urlopen", lambda *a, **k: io.BytesIO(b'{"version":"0.18.0"}')
-    )
-    assert backend_preflight(loaded, {})["version"] == "0.18.0"
+    versions = iter(["0.32.0+cu129", "0.18.0", None])
+
+    def probe(url, timeout):
+        assert url == "http://localhost:8000/version"
+        return io.BytesIO(json.dumps({"version": next(versions)}).encode())
+
+    monkeypatch.setattr(urllib.request, "urlopen", probe)
+    assert backend_preflight(loaded, {}) == {
+        "backend": "vllm", "server": "http://localhost:8000", "version": "0.32.0+cu129"
+    }
+    with pytest.raises(ValueError, match="0.18.0"):
+        backend_preflight(loaded, {})
+    with pytest.raises(ValueError, match="runtime version"):
+        backend_preflight(loaded, {})
+
+
+def test_preflight_and_worker_keep_paths_from_the_source_data_recipe(tmp_path):
+    path, config = recipe(tmp_path)
+    source = tmp_path / "inputs/data.yaml"
+    source.parent.mkdir()
+    selected = source.parent / "selected.txt"
+    selected.write_text("sample-1\n")
+    data = {
+        "catalog": "catalog",
+        "roots": "roots.json",
+        "holdouts": {"catalog": "registry", "roots": "registry.json"},
+        "think": {"files": ["thoughts.gz"]},
+        "train": [{"dataset_id": "sample", "include_records": selected.name}],
+        "validation": [{"exclude_records": "excluded.txt"}],
+        "noise_sources": [{"exclude_media": "noise.txt"}],
+        "interference_sources": [{"lookalike_table": "matches.json"}],
+    }
+    source.write_text(yaml.safe_dump(data))
+    config["data"] = {"config": {"path": "inputs/data.yaml"}}
+    config["preflight"] = [dict(config["task"], positional=[{"path": "preflight.json"}])]
+    path.write_text(yaml.safe_dump(config))
+    assert main(["prepare", "--config", str(path)]) == 0
+    attempt = tmp_path / "tasks/prepare/attempts/001"
+    snapshot = attempt / "data-effective.yaml"
+    for record in (tmp_path / "preflight.json", attempt / "artifacts/observed.json"):
+        args = json.loads(record.read_text())["args"]
+        assert args[args.index("--data_config") + 1] == str(snapshot)
+    frozen = yaml.safe_load(snapshot.read_text())
+    assert Path(frozen["train"][0]["include_records"]).read_text() == "sample-1\n"
+    assert frozen["train"][0]["dataset_id"] == "sample"
+    assert frozen["holdouts"] == {key: str(source.parent / value) for key, value in data["holdouts"].items()}
+    assert frozen["think"]["files"] == [str(source.parent / "thoughts.gz")]
+    assert frozen["validation"][0]["exclude_records"] == str(source.parent / "excluded.txt")
+    assert frozen["noise_sources"][0]["exclude_media"] == str(source.parent / "noise.txt")
+    assert frozen["interference_sources"][0]["lookalike_table"] == str(source.parent / "matches.json")
 
 
 def test_missing_data_input_is_recorded_as_failed_startup(tmp_path):
@@ -499,6 +686,63 @@ def cluster_recipe(tmp_path):
     return path, config
 
 
+@pytest.mark.parametrize("section", ["runtime", "cluster"])
+def test_cluster_rejects_credentials_before_preview_or_submission(tmp_path, capsys, section):
+    path, config = cluster_recipe(tmp_path)
+    config[section]["environment"] = {"SCO_ACCESS_KEY_SECRET": "test-private-value"}
+    path.write_text(yaml.safe_dump(config))
+    for extra in (["--dry-run"], []):
+        assert main(["train", "--config", str(path), *extra]) == 2
+        output = capsys.readouterr()
+        assert "Credentials" in output.err and "test-private-value" not in output.err
+        assert not output.out
+    assert not (tmp_path / "sco/args").exists()
+    assert not (tmp_path / "tasks/prepare/attempts/001").exists()
+
+
+@pytest.mark.parametrize(
+    "state, expected_code", [("submitted", 0), ("running", 0), ("failed", 7)]
+)
+def test_experiment_waits_for_cluster_completion(
+    tmp_path, monkeypatch, capsys, state, expected_code
+):
+    from open_audio_llm import cluster
+
+    upstream, _ = cluster_recipe(tmp_path)
+    followup = tmp_path / "followup"
+    followup.mkdir()
+    downstream, _ = recipe(followup)
+    manifest = tmp_path / "experiment.yaml"
+    tasks = [
+        {"id": "train", "config": upstream.name},
+        {"id": "consume", "config": str(downstream), "depends_on": ["train"]},
+    ]
+    manifest.write_text(yaml.safe_dump({"tasks": tasks}))
+
+    def submit(config, attempt):
+        status = {"execution": state}
+        if state == "failed":
+            status["exit_code"] = 7
+        (attempt / "status.json").write_text(json.dumps(status))
+        return 0
+
+    monkeypatch.setattr(cluster, "submit", submit)
+    args = ["experiment", "run", "--config", str(manifest)]
+    assert main(args) == expected_code
+    assert not (followup / "tasks").exists()
+    assert main(args) == 2
+    error = capsys.readouterr().err
+    if state == "failed":
+        assert "--task" in error
+        return
+    assert state in error and "--task" not in error
+    attempts = tmp_path / "tasks/prepare/attempts"
+    assert not (attempts / "002").exists()
+    (attempts / "001/status.json").write_text(json.dumps({"execution": "completed"}))
+    assert main(args) == 0
+    assert (followup / "tasks/prepare/attempts/001/artifacts/observed.json").is_file()
+
+
 def test_cluster_train_submits_job_and_records_it(tmp_path):
     path, _ = cluster_recipe(tmp_path)
     assert main(["train", "--config", str(path)]) == 0
@@ -583,6 +827,20 @@ def test_cluster_submission_failure_is_recorded(tmp_path):
     )
     assert status["execution"] == "failed"
     assert "quota denied" in status["error"]
+
+
+def test_missing_tracker_interpreter_preserves_worker_exit_and_backfill(tmp_path, monkeypatch):
+    path, config = recipe(tmp_path, code=37)
+    missing = str(tmp_path / "missing-tracker-python")
+    config["tracking"] = {"enabled": True, "python": missing}
+    path.write_text(yaml.safe_dump(config))
+    monkeypatch.setattr("open_audio_llm.cli.TRACKER_RESTART_SECONDS", 0)
+    assert main(["prepare", "--config", str(path)]) == 37
+    attempt = tmp_path / "tasks/prepare/attempts/001"
+    status = json.loads((attempt / "status.json").read_text())
+    assert status["process_exit_code"] == status["exit_code"] == 37
+    assert missing in status["tracking"] and "open_audio_llm.run_tracking" in status["tracking"]
+    assert json.loads((attempt / "tracking-stop.json").read_text()) == {"exit_code": 37}
 
 
 def test_wandb_failure_never_stops_the_run(tmp_path, monkeypatch):

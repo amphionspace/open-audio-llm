@@ -29,7 +29,12 @@
 {%- if add_generation_prompt -%}
 {{- '<|im_start|>assistant\n' -}}
 {#- open-audio-llm: enable_thinking opens a think block (data/think.py); unset, the prompt is unchanged. -#}
-{%- if enable_thinking is defined and enable_thinking -%}
+{%- if enable_thinking is true -%}
 {{- '<think>\n' -}}
 {%- endif -%}
+{%- elif messages and messages[-1].role == 'assistant' -%}
+{{- '<|im_start|>assistant\n' -}}
+{%- set content = messages[-1].content -%}
+{{- content if content is string else content | selectattr('type', 'equalto', 'text') | map(attribute='text') | join('\n') -}}
+{{- '<|im_end|>\n' -}}
 {%- endif -%}

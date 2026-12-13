@@ -8,6 +8,7 @@ from typing import Optional, Union
 import torch
 from torch import nn
 from transformers import AutoConfig, AutoModelForCausalLM, PreTrainedModel
+from transformers.cache_utils import Cache
 from transformers.modeling_outputs import CausalLMOutputWithPast
 
 from open_audio_llm.configuration_audio_llm import AudioLLMConfig
@@ -122,7 +123,8 @@ class AudioLLMForConditionalGeneration(AudioLLMPreTrainedModel):
         features = features[:, :max_len, :]
         tower_dtype = next(self.audio_tower.parameters(), features).dtype
         hidden, hidden_lengths = self.audio_tower(features.to(tower_dtype), lengths)
-        return self.connector(hidden, hidden_lengths)
+        connector_dtype = next(self.connector.parameters(), hidden).dtype
+        return self.connector(hidden.to(connector_dtype), hidden_lengths)
 
     @staticmethod
     def _as_list(value):
@@ -202,7 +204,12 @@ class AudioLLMForConditionalGeneration(AudioLLMPreTrainedModel):
         **kwargs,
     ):
         return_dict = return_dict if return_dict is not None else self.config.use_return_dict
-        if past_key_values is not None or inputs_embeds is not None:
+        audio_prefill = (
+            input_features is not None
+            and isinstance(past_key_values, Cache)
+            and past_key_values.get_seq_length() == 0
+        )
+        if inputs_embeds is not None or (past_key_values is not None and not audio_prefill):
             self._use_eager_attention_for_text_fallback()
             if self._is_vllm_transformers_call(kwargs):
                 hidden_outputs = self._language_model_hidden_forward(
@@ -272,6 +279,7 @@ class AudioLLMForConditionalGeneration(AudioLLMPreTrainedModel):
         outputs = self.language_model(
             inputs_embeds=merged_embeds,
             attention_mask=merged_mask,
+            past_key_values=past_key_values,
             labels=merged_labels,
             use_cache=use_cache,
             output_attentions=output_attentions,

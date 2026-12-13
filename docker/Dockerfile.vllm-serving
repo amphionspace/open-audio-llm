@@ -139,6 +139,17 @@ if getattr(cfg, "model_type", None) != "qwen3_asr":
 PY
 BASH
 
+ARG RUN_SERVING_TESTS=0
+RUN --mount=type=cache,target=/root/.cache/pip --mount=type=tmpfs,target=/tmp <<'BASH'
+set -eu
+if [ "$RUN_SERVING_TESTS" = 0 ]; then exit 0; fi
+python -m venv --system-site-packages /tmp/serving-tests
+/tmp/serving-tests/bin/python -m pip install ${PIP_FLAGS} "$(sed -n '/^pytest==/p' requirements-ci.txt)"
+CUDA_VISIBLE_DEVICES='' HF_HUB_OFFLINE=1 VLLM_NO_USAGE_STATS=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 \
+    /tmp/serving-tests/bin/python -B -m pytest -q -rs -p no:cacheprovider \
+    tests/test_qwen3_asr_embeds_processor.py tests/test_vllm_import.py tests/test_vllm_plugin_registration.py
+BASH
+
 EXPOSE 8009
 ENTRYPOINT ["open-audio-llm", "serve"]
 CMD ["--config", "examples/configs/serve/container.yaml"]

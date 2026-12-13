@@ -30,7 +30,7 @@ Output
 ------
 A HuggingFace model directory with:
   config.json, model.safetensors (or model-*.safetensors shards),
-  configuration_amphion_asr.py, modeling_amphion_asr.py,
+  configuration_amphion_asr.py, modeling_amphion_asr.py, qwen3_audio.py,
   processing_amphion_asr.py, tokenizer files, preprocessor_config.json,
   and generation_config.json.
 """
@@ -56,6 +56,7 @@ if str(_SRC_ROOT) not in sys.path:
 
 if __package__:
     from .constants import (
+        CHAT_CONTENT_MACRO,
         DEFAULT_SPEECH_TOKEN,
         END_SPEECH_TOKEN,
         END_TEXT_TOKEN,
@@ -64,6 +65,7 @@ if __package__:
     )
 else:
     from constants import (
+        CHAT_CONTENT_MACRO,
         DEFAULT_SPEECH_TOKEN,
         END_SPEECH_TOKEN,
         END_TEXT_TOKEN,
@@ -80,11 +82,11 @@ logger = logging.getLogger(__name__)
 # {"type": "audio"} in the content list, it renders the special tokens
 # automatically — users never have to write them manually.
 
-CHAT_TEMPLATE_JINJA = """\
+CHAT_TEMPLATE_JINJA = CHAT_CONTENT_MACRO + """\
 {%- if tools %}
     {{- '<|im_start|>system\\n' }}
     {%- if messages[0].role == 'system' %}
-        {{- messages[0].content + '\\n\\n' }}
+        {{- render_content(messages[0].content) + '\\n\\n' }}
     {%- endif %}
     {{- "# Tools\\n\\nYou may call one or more functions to assist with the user query.\\n\\nYou are provided with function signatures within <tools></tools> XML tags:\\n<tools>" }}
     {%- for tool in tools %}
@@ -94,23 +96,11 @@ CHAT_TEMPLATE_JINJA = """\
     {{- "\\n</tools>\\n\\nFor each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:\\n<tool_call>\\n{\\"name\\": <function-name>, \\"arguments\\": <args-json-object>}\\n</tool_call><|im_end|>\\n" }}
 {%- else %}
     {%- if messages[0].role == 'system' %}
-        {{- '<|im_start|>system\\n' + messages[0].content + '<|im_end|>\\n' }}
+        {{- '<|im_start|>system\\n' + render_content(messages[0].content) + '<|im_end|>\\n' }}
     {%- endif %}
 {%- endif %}
 {%- for message in messages %}
-    {%- if message.content is string %}
-        {%- set content = message.content %}
-    {%- else %}
-        {%- set ns = namespace(content='') %}
-        {%- for part in message.content %}
-            {%- if part.type == 'text' %}
-                {%- set ns.content = ns.content + part.text %}
-            {%- elif part.type == 'audio' %}
-                {%- set ns.content = ns.content + '<start_speech><speech><end_speech>' %}
-            {%- endif %}
-        {%- endfor %}
-        {%- set content = ns.content %}
-    {%- endif %}
+    {%- set content = render_content(message.content, message.role == 'user') %}
     {%- if (message.role == "user") or (message.role == "system" and not loop.first) %}
         {{- '<|im_start|>' + message.role + '\\n' + content + '<|im_end|>' + '\\n' }}
     {%- elif message.role == "assistant" %}
@@ -314,6 +304,7 @@ def main():
             AmphionASRProjectorConfig,
             ZipformerAudioEncoderConfig,
         )
+        from .vocabulary import align_vocabulary
     else:
         from configuration_amphion_asr import (
             AmphionASRAudioEncoderConfig,
@@ -321,6 +312,7 @@ def main():
             AmphionASRProjectorConfig,
             ZipformerAudioEncoderConfig,
         )
+        from vocabulary import align_vocabulary
 
     import torch
     from safetensors.torch import save_file
@@ -380,7 +372,6 @@ def main():
             START_SPEECH_TOKEN, END_SPEECH_TOKEN,
         ]
     })
-    llm.resize_token_embeddings(len(tokenizer))
 
     # ------------------------------------------------------------------
     # 3. Load encoder config
@@ -502,35 +493,7 @@ def main():
     # ------------------------------------------------------------------
     # 6b. Reconcile embedding / lm_head vocab sizes
     # ------------------------------------------------------------------
-    embed_key = "language_model.model.embed_tokens.weight"
-    lm_head_key = "language_model.lm_head.weight"
-
-    if embed_key in combined and lm_head_key in combined:
-        embed_vocab = combined[embed_key].shape[0]
-        head_vocab = combined[lm_head_key].shape[0]
-        if embed_vocab != head_vocab:
-            target_vocab = max(embed_vocab, head_vocab)
-            hidden = combined[embed_key].shape[1]
-            logger.info(
-                "Reconciling vocab mismatch: embed_tokens=%d, lm_head=%d → %d",
-                embed_vocab, head_vocab, target_vocab,
-            )
-            if embed_vocab < target_vocab:
-                padded = torch.zeros(target_vocab, hidden, dtype=combined[embed_key].dtype)
-                padded[:embed_vocab] = combined[embed_key]
-                combined[embed_key] = padded
-            if head_vocab < target_vocab:
-                padded = torch.zeros(target_vocab, hidden, dtype=combined[lm_head_key].dtype)
-                padded[:head_vocab] = combined[lm_head_key]
-                combined[lm_head_key] = padded
-    elif embed_key in combined:
-        target_vocab = combined[embed_key].shape[0]
-    elif lm_head_key in combined:
-        target_vocab = combined[lm_head_key].shape[0]
-    else:
-        target_vocab = len(tokenizer)
-
-    actual_vocab_size = target_vocab
+    actual_vocab_size = align_vocabulary(llm, combined, len(tokenizer))
 
     # ------------------------------------------------------------------
     # 7. Build AmphionASRConfig
@@ -618,8 +581,7 @@ def main():
     # at inference time; the feature_extractor_type field in config.json
     # tells the processor which backend to use.
     if args.encoder_type != "zipformer":
-        mel_bins = 128
-        fe = WhisperFeatureExtractor(feature_size=mel_bins, sampling_rate=16000)
+        fe = WhisperFeatureExtractor(feature_size=audio_enc_config.num_mel_bins, sampling_rate=16000)
         fe.save_pretrained(output_dir)
     else:
         logger.info(
@@ -643,6 +605,7 @@ def main():
         "configuration_amphion_asr.py",
         "modeling_amphion_asr.py",
         "processing_amphion_asr.py",
+        "qwen3_audio.py",
         "constants.py",
         "zipformer_inference.py",
     ]

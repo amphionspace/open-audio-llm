@@ -55,7 +55,9 @@ YAML 只使用 PyYAML，无多层继承。`runtime` 指定解释器、工作目�
 
 记录器保存开始、结束、实际退出码、配置及结果，转发 SIGINT/SIGTERM 到整个子进程组。生效数据 YAML 会冻结在执行记录中，CPU 预检查与训练使用同一份快照。只有主启动器更新状态和 README，DDP rank 不重复写。
 
-训练与评测必须启用 W&B；CPU 记录器加载配置指定的凭据文件，核验远端 run URL 和实际上传的启动指标后才允许任务启动，结束后核验实际指标与远端状态。凭据不写 YAML、Git 或预览输出。默认 entity/project 为 `1016097967-amphion/open-audio-llm`。启动与结束核验分别保存为 `wandb-start-verification.json`、`wandb-verification.json`。记录进程故障会停止实验，防止实验脱离记录继续运行。
+训练与评测必须启用 W&B。CPU 记录器加载配置指定的凭据文件，核验远端 run URL、启动指标、结束指标和远端状态。凭据不写入 YAML、Git 或预览输出。默认 entity/project 为 `1016097967-amphion/open-audio-llm`。启动与结束核验结果分别保存在 `wandb-start-verification.json` 和 `wandb-verification.json`。
+
+记录器无法启动、提前退出或启动核验超时时，主任务继续执行，保留自己的退出码。主任务运行期间，启动器每隔 10 分钟尝试重启已退出或未能启动的记录器。如果结束时仍未核实，请检查 `logs/wandb.log` 和启动器报错，修复后按 `status.json` 的 `tracking` 字段中的命令补录。补录进程读取 `tracking-stop.json` 中的主任务退出码后结束。
 
 训练 checkpoint 和执行记录同步到对象存储 `whai:open-audio-llm`（SenseCore AOSS，内网），远端路径与 `storage.local_root` 下的本地路径一致，例如 `whai:open-audio-llm/runs/<实验>/tasks/<任务>/attempts/<编号>/`。在任务 YAML 写 `storage`（`executable` 指向 AmphionBucket 的 `ab`、`remote`、`local_root`）即启用，示例训练、合并和评测配置默认开启：
 
@@ -66,7 +68,7 @@ YAML 只使用 PyYAML，无多层继承。`runtime` 指定解释器、工作目�
 - 需要 AmphionBucket ≥ 0.5.0：从 GitLab 包仓库（项目 34）安装到独立环境，例如 `uv tool install amphionbucket==0.5.0 --index-url <包仓库>`。凭证在运行时读取，放在 `~/.config/amphion-bucket/credentials.ini`（权限 600）或 `AMPHION_BUCKET_<PROFILE>_ACCESS_KEY/SECRET_KEY`，不写进 YAML；`ab credentials` 可查看来源。
 - 启动前检查：任务开始前确认 `ab` 可执行、版本 ≥ 0.5.0、目标桶有凭证、执行目录位于 `local_root` 内，任何一项不满足都在训练前失败，不等到第一次上传。
 - 失败定位：任何上传或拉取失败都会自动按顺序检查：本地路径、`ab` 是否可执行且支持 `--json`、是否配置该桶、该桶是否有凭证、远端冲突或未确认文件、桶能否访问、远端数据是否存在，得出 `cause`、说明和 `ab` 原始输出。原因写入 `storage-uploads.json`、`status.json` 的 `storage`、执行 README 和结束输出，并打印到 stderr。
-- 补传：`open-audio-llm storage sync --config <任务 YAML> --attempt <执行目录>` 重新上传指定执行，并在核验后删除其中的本地 checkpoint；执行仍持有锁时拒绝。
+- 补传用 `open-audio-llm storage sync --config <任务 YAML> --attempt <执行目录>`。如果交付的 checkpoint 此前只保存在本地，补传会根据 `effective.yaml` 找到执行目录内的交付文件，写入已核验的远端地址，并同步更新 `status.json` 和执行 README。全部同步成功后才删除本地 checkpoint。补传失败时保留本地副本，可重跑同一命令。执行仍持有锁时拒绝补传。
 
 本项目要部署的 checkpoint 用 vLLM 推理、评测和比较，启动前检查配置后端与目标解释器中的 vLLM；HTTP 评测检查服务 `/version`，客户端无需安装模型运行时。示例实验核验实际引擎 `backend` 和类来源并保存 runtime 证据。第三方基线（含 AntSpeaker）使用官方推荐推理方式并固定版本，在独立进程中运行，后端记入快照；存疑项隔离，不恢复人工听审。
 

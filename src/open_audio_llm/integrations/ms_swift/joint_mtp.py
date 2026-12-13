@@ -6,8 +6,8 @@ module's cross entropy on the token after next (DeepSeek-V3, section 2.2). The b
 token embedding and its ``lm_head`` all receive the MTP gradient; the embedding and ``lm_head``
 are shared with the module, as in DeepSeek-V3.
 
-The module has the layout vLLM 0.18 serves for ``method: "mtp"`` with Qwen3-Next
-(``vllm/model_executor/models/qwen3_next_mtp.py``), with a dense Qwen3 decoder layer:
+The module follows the Qwen3-Next MTP layout with a dense Qwen3 decoder layer.
+On vLLM 0.32, ``tsasr/vllm_mtp.py`` serves it via ``method: "eagle"``.
 
     x = fc(cat(pre_fc_norm_embedding(embed(t[i + 1])), pre_fc_norm_hidden(h[i])))
     h' = norm(Qwen3DecoderLayer(x))          # predicts t[i + 2] through the shared lm_head

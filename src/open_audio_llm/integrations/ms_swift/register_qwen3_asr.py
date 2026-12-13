@@ -116,31 +116,26 @@ from swift.utils import get_env_args, get_logger
 
 from open_audio_llm.data.augment import augment_features
 from open_audio_llm.data.think import THINK_OPEN
+from open_audio_llm.integrations.hf.qwen3_audio import (
+    qwen3_audio_window,
+    qwen3_cu_seqlens,
+    qwen3_output_lengths as _get_feat_extract_output_lengths,
+)
+from open_audio_llm.integrations.ms_swift.template import (
+    whisper_window_samples,
+)
+from open_audio_llm.tsasr.concat_audio import mono_waveform
 
 # ---------------------------------------------------------------------------
 # Audio token count helpers (mirrors Qwen3ASRProcessor logic)
 # ---------------------------------------------------------------------------
 
-def _get_feat_extract_output_lengths(n_frames: int) -> int:
-    """Map WhisperFeatureExtractor frame count → audio encoder output token count.
-
-    This is a direct port of ``_get_feat_extract_output_lengths`` from
-    ``qwen_asr/core/transformers_backend/processing_qwen3_asr.py``.
-    It accounts for the three Conv2D layers (stride 2 each) and the
-    chunked attention inside ``Qwen3ASRAudioEncoder.forward()``.
-    """
-    input_lengths_leave = n_frames % 100
-    feat_lengths = (input_lengths_leave - 1) // 2 + 1
-    output_lengths = ((feat_lengths - 1) // 2 + 1 - 1) // 2 + 1 + (n_frames // 100) * 13
-    return int(output_lengths)
-
-
-def _get_n_audio_tokens(wav, hop_length: int) -> int:
+def _get_n_audio_tokens(wav, hop_length: int, min_length: int, n_window: int) -> int:
     """Count placeholders from the same decoded waveform used for features."""
     # Fixed-window padding keeps the final partial hop in the attention mask.
     # Speed perturbation frequently produces these non-aligned lengths.
-    n_frames = (len(wav) + hop_length - 1) // hop_length
-    return max(1, _get_feat_extract_output_lengths(n_frames))
+    n_frames = (max(len(wav), min_length) + hop_length - 1) // hop_length
+    return max(1, _get_feat_extract_output_lengths(n_frames, n_window))
 
 
 logger = get_logger()
@@ -166,6 +161,14 @@ register_model_arch(
 # -----------------------------------------------------------------------
 # 2. Model loader
 # -----------------------------------------------------------------------
+
+def _set_audio_boundaries(encoder, args, kwargs):
+    """Supply per-clip boundaries where Transformers assumes 13 outputs per full chunk."""
+    if kwargs.get('cu_seqlens') is None:
+        mask = kwargs['input_features_mask'] if 'input_features_mask' in kwargs else args[1]
+        sizes = _get_feat_extract_output_lengths(mask.sum(-1), encoder.n_window)
+        kwargs['cu_seqlens'] = qwen3_cu_seqlens(encoder, sizes.tolist(), mask.device)
+
 
 class Qwen3ASRLoader(ModelLoader):
     """Load a Qwen3-ASR HuggingFace checkpoint.
@@ -280,7 +283,11 @@ class Qwen3ASRLoader(ModelLoader):
             from transformers import Qwen3ASRForConditionalGeneration
 
             self.auto_model_cls = Qwen3ASRForConditionalGeneration
-            return super().get_model(model_dir, *args, **kwargs)
+            model = super().get_model(model_dir, *args, **kwargs)
+            encoder = model.model.audio_tower
+            if encoder.n_window != 50:
+                encoder.register_forward_pre_hook(_set_audio_boundaries, with_kwargs=True)
+            return model
 
         from pathlib import Path
         from transformers import AutoModel
@@ -418,7 +425,7 @@ class Qwen3ASRTemplate(Template):
         from open_audio_llm.tsasr.concat_audio import load_enroll_wav, load_mix_wav
 
         if isinstance(value, np.ndarray):
-            return np.ascontiguousarray(value, dtype=np.float32).reshape(-1)
+            return mono_waveform(value)
         if isinstance(value, str) and not os.path.exists(value):
             # GRPO rollout requests carry decoded clips as base64 WAV strings.
             import base64
@@ -442,7 +449,7 @@ class Qwen3ASRTemplate(Template):
         import numpy as np
 
         if isinstance(value, np.ndarray):
-            return np.ascontiguousarray(value, dtype=np.float32).reshape(-1)
+            return mono_waveform(value)
         return load_audio(value, sampling_rate=self.sampling_rate)
 
     def _cache_ts_mel(self, inputs, enroll_wav) -> None:
@@ -453,49 +460,31 @@ class Qwen3ASRTemplate(Template):
         mix_wav = self._mix_source(inputs)
         if not hasattr(mix_wav, 'shape'):
             mix_wav = self._waveform(mix_wav, enroll=False)
-        feat, mask, enroll_n = extract_enroll_mix_mel(
+        inputs._ts_sep_mel = extract_enroll_mix_mel(
             self.feature_extractor, enroll_wav, mix_wav, self.sampling_rate,
             device=self._feature_device)
-        policy = (getattr(inputs, 'extra_kwargs', None) or {}).get('audio_augmentation')
-        if policy:
-            mix_n = int(feat.shape[-1]) - int(enroll_n)
-            enroll_feat = augment_features(
-                feat[..., :enroll_n], torch.tensor([enroll_n]), policy)
-            mix_feat = augment_features(
-                feat[..., enroll_n:], torch.tensor([mix_n]), policy)
-            feat = torch.cat([enroll_feat, mix_feat], dim=-1)
-        inputs._ts_sep_mel = (feat, mask, int(enroll_n))
 
-    def _twin_enroll_mel(self, inputs, twin, mix_wav, enroll_n) -> torch.Tensor:
+    def _twin_enroll_mel(self, twin, enroll_n, policy) -> torch.Tensor:
         """Enrollment Mel frames of the twin, extracted and augmented exactly like the real enrollment's."""
-        from open_audio_llm.tsasr.sep_token import extract_enroll_mix_mel
+        from open_audio_llm.tsasr.sep_token import extract_wav_mel
 
-        feat, _mask, twin_n = extract_enroll_mix_mel(
-            self.feature_extractor, self._waveform(twin, enroll=True), mix_wav, self.sampling_rate,
+        feat, _mask, twin_n = extract_wav_mel(
+            self.feature_extractor, self._waveform(twin, enroll=True), self.sampling_rate,
             device=self._feature_device)
         if int(twin_n) != enroll_n:
             raise ValueError(f'twin enrollment has {int(twin_n)} Mel frames, the enrollment {enroll_n}')
-        policy = (getattr(inputs, 'extra_kwargs', None) or {}).get('audio_augmentation')
-        feat = feat[..., :enroll_n]
-        if policy:
-            feat = augment_features(feat, torch.tensor([enroll_n]), policy)
-        return feat.contiguous()
+        return augment_features(feat, torch.tensor([enroll_n]), policy).contiguous()
 
-    def _clean_mel(self, enroll, clean, feat, enroll_n) -> torch.Tensor:
-        """Mel frames of the enrollment followed by the clean target, extracted together like the student's input.
+    def _clean_mel(self, clean, feat, enroll_n) -> torch.Tensor:
+        """Pair the unaugmented enrollment with the clean target for the teacher."""
+        from open_audio_llm.tsasr.sep_token import extract_wav_mel
 
-        No SpecAugment: the teacher sees the clean target as it is. Both must give the same frames, so the teacher
-        shares the student's audio tokens and input ids.
-        """
-        from open_audio_llm.tsasr.sep_token import extract_enroll_mix_mel
-
-        clean_feat, _mask, clean_n = extract_enroll_mix_mel(
-            self.feature_extractor, enroll, self._waveform(clean, enroll=False), self.sampling_rate,
+        clean_feat, _mask, clean_n = extract_wav_mel(
+            self.feature_extractor, self._waveform(clean, enroll=False), self.sampling_rate,
             device=self._feature_device)
-        if tuple(clean_feat.shape) != tuple(feat.shape) or int(clean_n) != enroll_n:
-            raise ValueError(f'clean target Mel {tuple(clean_feat.shape)} (enrollment {int(clean_n)}) != '
-                             f'mixture Mel {tuple(feat.shape)} (enrollment {enroll_n})')
-        return clean_feat.contiguous()
+        if clean_n != feat.shape[-1] - enroll_n:
+            raise ValueError(f'clean target Mel has {clean_n} frames, the mixture {feat.shape[-1] - enroll_n}')
+        return torch.cat([feat[..., :enroll_n], clean_feat], dim=-1)
 
     def replace_tag(
         self,
@@ -516,16 +505,19 @@ class Qwen3ASRTemplate(Template):
         # will produce, so that masked_scatter in forward() can replace every
         # placeholder position with a real audio frame embedding.
         # (One placeholder → only 1 frame used → audio ignored → loss stuck at ~3.)
+        window = qwen3_audio_window(getattr(self, 'config', None))
         if self._mix_source(inputs) is not None and index == 0:
             from open_audio_llm.tsasr.sep_token import audio_token_count
 
             self._cache_ts_mel(inputs, wav)
             feat, _mask, enroll_n = inputs._ts_sep_mel
-            n_tokens = audio_token_count(int(feat.shape[-1]), True, enroll_n)
+            n_tokens = audio_token_count(int(feat.shape[-1]), True, enroll_n, window)
         else:
             n_tokens = _get_n_audio_tokens(
                 wav,
                 hop_length=self._hop_length,
+                min_length=getattr(self.feature_extractor, 'min_length', 0),
+                n_window=window,
             )
         return ['<|audio_start|>'] + ['<|audio_pad|>'] * n_tokens + ['<|audio_end|>']
 
@@ -565,23 +557,29 @@ class Qwen3ASRTemplate(Template):
             # The target alone on the mixture's timeline, for the clean-teacher KL.
             clean = (getattr(inputs, 'extra_kwargs', None) or {}).get('clean_mix_wav')
             inputs._ts_mix_wav = self._waveform(self._mix_source(inputs), enroll=False)
-            mix_wav = inputs._ts_mix_wav
             inputs._audio_llm_waveforms = [enroll]
             self._drop_mix_source(inputs)
             try:
                 encoded = super()._encode(inputs)
+                feat, mask, enroll_n = inputs._ts_sep_mel
             finally:
                 del inputs._audio_llm_waveforms
                 del inputs._ts_mix_wav
-            feat, mask, enroll_n = inputs._ts_sep_mel
-            del inputs._ts_sep_mel
+                if hasattr(inputs, '_ts_sep_mel'):
+                    del inputs._ts_sep_mel
+            if clean is not None:
+                encoded['clean_input_features'] = self._clean_mel(clean, feat, enroll_n)
+            policy = (getattr(inputs, 'extra_kwargs', None) or {}).get('audio_augmentation')
+            if policy:
+                mix_n = feat.shape[-1] - enroll_n
+                enroll_feat = augment_features(feat[..., :enroll_n], torch.tensor([enroll_n]), policy)
+                mix_feat = augment_features(feat[..., enroll_n:], torch.tensor([mix_n]), policy)
+                feat = torch.cat([enroll_feat, mix_feat], dim=-1)
             encoded['input_features'] = feat.contiguous()
             encoded['feature_attention_mask'] = mask.contiguous()
             encoded['enroll_n_frames'] = int(enroll_n)
             if twin is not None:
-                encoded['twin_enroll_features'] = self._twin_enroll_mel(inputs, twin, mix_wav, int(enroll_n))
-            if clean is not None:
-                encoded['clean_input_features'] = self._clean_mel(enroll, clean, feat, int(enroll_n))
+                encoded['twin_enroll_features'] = self._twin_enroll_mel(twin, enroll_n, policy)
             if activity is not None:
                 # One code per mixture Mel frame (same 10 ms hop); -1 where the mixture has none.
                 mix_frames = int(feat.shape[-1]) - int(enroll_n)
@@ -615,6 +613,8 @@ class Qwen3ASRTemplate(Template):
             raise ValueError(
                 f'Qwen3ASRTemplate: load_audio failed for '
                 f'{inputs.audios!r}: {e}') from e
+        if any(len(wav) == 0 for wav in audios):
+            raise ValueError('Qwen3ASRTemplate: zero-length audio before feature extraction')
 
         # replace_tag and feature extraction share this decode. Keep the
         # waveforms off extra_kwargs so they cannot leak into training rows.
@@ -624,20 +624,13 @@ class Qwen3ASRTemplate(Template):
         finally:
             del inputs._audio_llm_waveforms
 
-        # Preserve the old short-audio window while retaining complete long audio.
-        # A whole final hop keeps feature frames and attention masks aligned.
-        padded_samples = max(
-            self.feature_extractor.n_samples,
-            max((len(wav) + self._hop_length - 1) // self._hop_length
-                for wav in audios) * self._hop_length,
-        )
         audio_inputs = self.feature_extractor(
             audios,
             sampling_rate=self.sampling_rate,
             return_attention_mask=True,
             return_tensors='pt',
             padding='max_length',
-            max_length=padded_samples,
+            max_length=whisper_window_samples(self.feature_extractor, audios, truncate=False),
             truncation=False,
             device=self._feature_device,
         )
@@ -696,7 +689,8 @@ class Qwen3ASRTemplate(Template):
             if NATIVE_ASR:
                 if 'enroll_n_frames' in res or any('enrollment_lengths' in item for item in batch):
                     raise ValueError('SEP audio requires the qwen-asr training environment')
-                max_frames = (max_frames + 99) // 100 * 100
+                chunk = 2 * qwen3_audio_window(self.config)
+                max_frames += -max_frames % chunk
             input_features = [
                 F.pad(features, (0, max_frames - features.shape[-1]))
                 for features in input_features
