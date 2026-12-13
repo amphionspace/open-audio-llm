@@ -628,7 +628,16 @@ def run_recipe(path, resume=None, dry_run=False):
         with attempt_lock(attempt):
             if "cluster" in config:
                 from .cluster import submit
+                from .data_streams import data_risk_problems
 
+                # The node runs the launcher of runtime.pythonpath, which may predate the data gates: check the data
+                # risks here, where the catalogs are readable, before anything is submitted.
+                problems = data_risk_problems(config)
+                if problems:
+                    error = "Data stream gate: " + "; ".join(problems)
+                    write_json(attempt / "status.json", {"execution": "failed", "error": error, "ended": now()})
+                    print(error, file=sys.stderr)
+                    return 2
                 return submit(config, attempt)
             return execute(config, attempt)
 
@@ -770,6 +779,8 @@ def evidence_command(options):
 
     def load(spec):
         name, run = spec.split("=", 1)
+        if run.startswith("scores:"):  # per-item scores of a white-box or custom analysis
+            return name, evidence.load_scores(run[len("scores:"):])
         return name, evidence.load_run(run, options.select, options.cluster_key)
 
     if options.operation == "profile":
@@ -800,8 +811,7 @@ def evidence_command(options):
         for spec in options.contrast:
             name, rest = spec.split("=", 1)
             base_run, cand_run, expect = rest.split(",")
-            contrasts.append((name, evidence.load_run(base_run, options.select, options.cluster_key),
-                              evidence.load_run(cand_run, options.select, options.cluster_key), expect))
+            contrasts.append((name, load(f"b={base_run}")[1], load(f"c={cand_run}")[1], expect))
         result = evidence.calibrate(contrasts, options.metric)
     else:
         (bname, base) = load(options.base)
@@ -874,14 +884,14 @@ def main(argv=None):
     prof.add_argument("--out", type=Path, required=True)
     calib = evidence.add_parser("calibrate", help="does a proxy set reproduce the problem's known contrasts?")
     calib.add_argument("--contrast", action="append", required=True,
-                       metavar="NAME=BASE_RUN,CAND_RUN,increase|decrease")
+                       metavar="NAME=BASE_RUN,CAND_RUN,increase|decrease (a run may be scores:FILE.jsonl)")
     calib.add_argument("--out", type=Path, required=True)
     eff = evidence.add_parser("effect", help="differences vs a base run with recording-clustered intervals")
     eff.add_argument("--base", required=True, metavar="NAME=RUN_DIR")
     runs_option(eff, "--run", required=True)
     eff.add_argument("--out", type=Path, required=True)
     for p in (prof, calib, eff):
-        p.add_argument("--metric", default="error_rate", choices=["error_rate", "inserted_rate", "inserted", "nonempty"])
+        p.add_argument("--metric", default="error_rate", choices=["error_rate", "inserted_rate", "inserted", "nonempty", "value"])
         p.add_argument("--select", help="keep samples whose id or source contains this")
         p.add_argument("--cluster-key", help="record field naming the source recording, e.g. labels.scenario")
         p.add_argument("--roots", default="/workspace/data/registry/roots.json", help="roots.json for audio paths")

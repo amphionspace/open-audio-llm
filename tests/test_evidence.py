@@ -107,3 +107,13 @@ def test_training_launch_needs_a_passing_record_or_a_stated_waiver(tmp_path):
                                       "listening": ["answers.json"]}))
     assert evidence.check_record(record) == []
     assert main(["evidence", "check", str(record)]) == 0
+
+
+def test_per_item_scores_go_through_the_same_effect(tmp_path):
+    for name, shift in (("a", 0.0), ("b", 1.0)):
+        with (tmp_path / f"{name}.jsonl").open("w") as f:
+            for i in range(60):
+                f.write(json.dumps({"id": f"d{i}", "value": shift + (i % 7) * 0.1}) + "\n")
+    runs = {n: evidence.load_scores(tmp_path / f"{n}.jsonl") for n in ("a", "b")}
+    d = evidence.effect(runs, "value", "a")["differences"]["b"]
+    assert d["verdict"] == "supported" and abs(d["difference"] - 1.0) < 1e-9 and d["n_eff"] == 60

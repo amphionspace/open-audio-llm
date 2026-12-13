@@ -111,6 +111,8 @@ def stream_problems(stream):
                             f"(open-audio-llm evidence effect on a non-synthetic set; {problem})")
         elif not any(d.get("verdict") == "supported" for d in effect.get("differences", {}).values()):
             problems.append(f"data stream {name}: its real-data effect is not supported")
+        elif not effect.get("sources"):
+            problems.append(f"data stream {name}: the real-data evidence names no evaluation sets")
         elif effect.get("synthetic_sources") is None:
             problems.append(f"data stream {name}: the real-data evidence has no provenance check of its sets")
         elif effect["synthetic_sources"]:

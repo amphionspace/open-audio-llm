@@ -1061,6 +1061,17 @@ def test_cluster_train_submits_job_and_records_it(tmp_path):
     assert "sk-test" not in "".join(args)
 
 
+def test_cluster_train_checks_data_risks_before_submitting(tmp_path, monkeypatch):
+    path, _ = cluster_recipe(tmp_path)
+    import open_audio_llm.data_streams as ds
+
+    monkeypatch.setattr(ds, "data_risk_problems", lambda config: ["data.config: data risk machine_text not accepted"])
+    assert main(["train", "--config", str(path)]) == 2
+    status = json.loads((tmp_path / "tasks/prepare/attempts/001/status.json").read_text())
+    assert status["execution"] == "failed" and "machine_text" in status["error"]
+    assert not (tmp_path / "sco/args").exists()
+
+
 def test_cluster_rejects_paths_the_container_cannot_see(tmp_path):
     path, config = cluster_recipe(tmp_path)
     mounts = config["cluster"]["mounts"]
