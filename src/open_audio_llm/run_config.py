@@ -204,6 +204,12 @@ def load_config(path, attempt=None):
         problems = launch_problems(config)
         if problems:
             raise ValueError("Evidence gate: " + "; ".join(problems))
+        # Data stream gate (src/open_audio_llm/data_streams.py): declared, audited streams and accepted data risks.
+        from .data_streams import launch_problems as stream_problems
+
+        problems = stream_problems(config)
+        if problems:
+            raise ValueError("Data stream gate: " + "; ".join(problems))
     if "storage" in config:
         from .storage import check
 
@@ -274,6 +280,11 @@ def runtime_environment(config):
     if distributed:
         settings["NPROC_PER_NODE"] = str(distributed["processes"])
         settings["MASTER_PORT"] = str(distributed["port"])
+    if config["task"]["kind"] == "train" and config.get("config_file"):
+        # Trainers check online streams against the declared ones (data_streams.approve).
+        from .data_streams import ENV
+
+        settings[ENV] = str(config["config_file"])
     if config["task"]["kind"] == "train":
         # The CPU recorder owns W&B; DDP workers only write their existing metrics.
         settings.update(WANDB_MODE="disabled", WANDB_DISABLED="true")

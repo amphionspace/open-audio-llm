@@ -34,6 +34,7 @@ from pathlib import Path
 import yaml
 
 MIN_CLUSTERS = 30
+CATALOG = "/workspace/data/registry/catalog"
 RESAMPLES = 2000
 # Only a person's transcript of the audio counts as ground truth; anything else (model output, machine text read by a
 # person, TTS scripts, unknown) has to be heard before a regression on it is attributed.
@@ -250,6 +251,7 @@ def effect(runs, metric, base_name):
     """Per-run values and differences vs base_name, each with a recording-clustered interval and a verdict."""
     num, den = METRICS[metric]
     out = {"kind": "effect", "metric": metric, "base": base_name, "runs": {}, "differences": {}}
+    out["sources"], out["synthetic_sources"] = synthetic_sources({r["source"] for rows in runs.values() for r in rows.values()})
     for name, rows in runs.items():
         key = unit_key(list(rows.values()))
         value, interval = _clustered([(r[key], num(r), den(r)) for r in rows.values()])
@@ -263,6 +265,21 @@ def effect(runs, metric, base_name):
                         else "inconclusive" if low <= 0 <= high else "supported")
         out["differences"][name] = d
     return out
+
+
+def synthetic_sources(sources):
+    """(dataset@version list, the synthetic ones) of AmphionEval sources 'dataset@version:split/task/lang'; the second
+    is None when audio-data-contract cannot tell (no provenance_of, or no catalog)."""
+    keys = sorted({str(s).split(":", 1)[0] for s in sources if s and "@" in str(s)})
+    try:
+        import audio_data_contract as adc
+
+        catalog = adc.load_catalog(Path(CATALOG))
+        bad = [k for k in keys if set(adc.provenance_of(catalog, *k.split("@", 1)).audio_construction)
+               - {"real_recording", "real_conversation"}]
+    except (ImportError, AttributeError, OSError, KeyError, ValueError):
+        return keys, None
+    return keys, bad
 
 
 def calibrate(contrasts, metric):
