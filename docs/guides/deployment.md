@@ -71,6 +71,10 @@ docker compose -f compose.asr-models.yaml up
 - Qwen3-ASR：`http://127.0.0.1:8011`
 - AmphionSPEC：`http://127.0.0.1:9001`
 
+容器服务配置使用 `recording.process_log: stderr`，vLLM 的启动信息和错误由容器日志收集。
+用 `docker compose -f compose.asr-models.yaml logs -f` 或 `kubectl -n audiollm logs deployment/qwen3-asr` 查看。
+启动器的 JSON 状态仍写到 stdout。本机服务配置默认将日志保存在执行目录的 `logs/process.log`。
+
 Compose 端口仅绑定本机回环地址，服务未配置 API 鉴权。需要远程访问时，先配置
 带鉴权的代理或受控网络入口，再显式调整端口发布；Kubernetes Service 默认为集群内访问。
 

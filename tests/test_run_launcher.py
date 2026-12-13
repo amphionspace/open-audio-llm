@@ -198,6 +198,34 @@ def test_inference_does_not_fall_back_to_transformers(tmp_path, kind):
     assert main([kind, "--config", str(path), "--dry-run"]) == 2
 
 
+@pytest.mark.parametrize("profile", ["container", "qwen3-asr", "amphion-spec", "amphion-spec-compose", "vllm", "tsasr"])
+def test_serve_logs_reach_container_stderr_or_local_file(tmp_path, monkeypatch, capfd, profile):
+    source = Path(__file__).resolve().parents[1] / f"examples/configs/serve/{profile}.yaml"
+    config = yaml.safe_load(source.read_text())
+    config["runtime"].update(cwd={"path": "."}, gpus=[])
+    config["recording"]["attempts_dir"] = {"path": "attempts"}
+    path = tmp_path / "serve.yaml"
+    path.write_text(yaml.safe_dump(config))
+    worker = [sys.executable, "-c", "import sys; print('starting'); sys.exit('invalid port')"]
+    monkeypatch.setattr("open_audio_llm.cli.command", lambda *args: worker)
+    monkeypatch.setattr("open_audio_llm.cli.backend_preflight", lambda *args: {})
+
+    assert main(["serve", "--config", str(path)]) == 1
+    output = capfd.readouterr()
+    start, end = map(json.loads, output.out.splitlines())
+    assert end["exit_code"] == 1
+    log = tmp_path / "attempts/001/logs/process.log"
+    if profile in {"vllm", "tsasr"}:
+        assert start["log"] == str(log)
+        assert not output.err
+        messages = log.read_text()
+    else:
+        assert start["log"] == "stderr"
+        assert not log.exists()
+        messages = output.err
+    assert "starting" in messages and "invalid port" in messages
+
+
 def test_sot_examples_use_the_previous_stage_artifacts(tmp_path):
     examples = Path(__file__).resolve().parents[1] / "examples/configs"
 

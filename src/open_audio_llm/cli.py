@@ -13,7 +13,7 @@ import signal
 import subprocess
 import sys
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -316,6 +316,11 @@ def tracked_command(config, attempt):
 def execute(config, attempt):
     effective = attempt / "effective.yaml"
     env = child_environment(config, effective)
+    log_to_stderr = (
+        config["task"]["kind"] == "serve"
+        and config["recording"].get("process_log") == "stderr"
+    )
+    process_log = attempt / "logs/process.log"
     effective.write_text(yaml.safe_dump(config, allow_unicode=True, sort_keys=False))
     status = {
         "execution": "starting",
@@ -339,7 +344,7 @@ def execute(config, attempt):
             {
                 "attempt": str(attempt),
                 "execution": "starting",
-                "log": str(attempt / "logs/process.log"),
+                "log": "stderr" if log_to_stderr else str(process_log),
             },
             ensure_ascii=False,
         ),
@@ -487,7 +492,7 @@ def execute(config, attempt):
                 raise subprocess.CalledProcessError(code, process.args)
         if interrupted:
             raise KeyboardInterrupt()
-        with (attempt / "logs/process.log").open("a") as log:
+        with (nullcontext(sys.stderr) if log_to_stderr else process_log.open("a")) as log:
             process = subprocess.Popen(
                 command(config, effective),
                 env=env,
