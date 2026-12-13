@@ -619,6 +619,23 @@ def test_verified_legacy_cache_reuse_survives_new_roots_and_order(catalog_config
     assert current.records[0].record == old.records[0].record
 
 
+def test_preflight_rejects_unrepresentable_quotas_before_indexing(tmp_path, monkeypatch):
+    from open_audio_llm.data import catalog_cache
+
+    path = tmp_path / "recipe.json"
+    path.write_text(json.dumps({
+        "catalog": "catalog", "roots": "roots.json", "metadata_cache": "cache",
+        "train": [{"weight": 99.99}, {"weight": .01}],
+        "replay": {"epoch_samples": 10000, "window_samples": 5000},
+    }))
+    monkeypatch.setattr(sys, "argv", [
+        "catalog_cache", "--data_config", str(path), "--preflight-report", str(tmp_path / "report.json"),
+    ])
+    monkeypatch.setattr("concurrent.futures.ProcessPoolExecutor", lambda **kwargs: pytest.fail("started indexing"))
+    with pytest.raises(ValueError, match="every source"):
+        catalog_cache.main()
+
+
 def test_preflight_uses_real_quotas_before_decoding(catalog_config, monkeypatch):
     from open_audio_llm.data.catalog_preflight import check_data
 

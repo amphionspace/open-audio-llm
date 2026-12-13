@@ -555,6 +555,10 @@ def main():
         parser.error("batch-size and world-size must be positive")
     if args.level_samples is not None and args.level_samples < 0:
         parser.error("level-samples must be non-negative")
+    if args.preflight_report and config.get("replay") is not None:
+        from .catalog_sampler import replay_quotas
+
+        replay_quotas(config["replay"], config["train"], drop_last=config.get("batching", {}).get("drop_last", False))
     reused = []
     if args.reuse_config:
         previous = read_data_config(args.reuse_config)
