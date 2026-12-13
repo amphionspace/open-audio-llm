@@ -147,5 +147,7 @@ def test_trainer_data_configs_must_be_declared_and_carried_streams_skip_only_the
     config["data_streams"] = [stream]
     problems = ds.launch_problems(config)
     assert problems and all("listening audit" in p for p in problems)  # audit still needed, no real-gain proof
+    stream["carried_from"] = str(previous / "effective.yaml")  # as run_config resolves {path: ...}
+    assert all("listening audit" in p for p in ds.launch_problems(config))
     del stream["carried_from"]
     assert any("gain on real data" in p for p in ds.launch_problems(config))
