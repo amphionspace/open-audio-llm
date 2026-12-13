@@ -46,6 +46,34 @@ def test_qwen_tower_returns_unprojected_features_and_ignores_padding(tower_class
     assert features.grad[1, 23:].count_nonzero() == 0
 
 
+@pytest.mark.parametrize("window", [48, 52])
+def test_qwen3_custom_windows_keep_clip_boundaries(window):
+    if not importlib.util.find_spec("transformers.models.qwen3_asr"):
+        pytest.importorskip("qwen_asr")
+    from open_audio_llm.integrations.hf.modeling_amphion_asr import (
+        Qwen3AudioEncoderWrapper,
+    )
+
+    config = {
+        "n_window": window, "n_window_infer": 4 * window,
+        "d_model": 32, "encoder_layers": 1, "encoder_attention_heads": 4,
+        "encoder_ffn_dim": 64, "downsample_hidden_size": 8, "output_dim": 16,
+    }
+    features = torch.randn(3, 219, 128)
+    lengths = torch.tensor([216, 101, 23])
+    for tower_class in (Qwen3ASRAudioTower, Qwen3AudioEncoderWrapper):
+        tower = tower_class(config.copy()).eval()
+        with torch.no_grad():
+            hidden, encoded_lengths = tower(features, lengths)
+            assert encoded_lengths.tolist() == [27, 13, 3]
+            torch.testing.assert_close(tower.get_output_lengths(lengths), encoded_lengths)
+            prefix, _ = tower(features[:1, :4 * window], torch.tensor([4 * window]))
+            torch.testing.assert_close(hidden[0, :prefix.shape[1]], prefix[0])
+            for index, frames in enumerate(lengths.tolist()):
+                isolated, _ = tower(features[index:index + 1, :frames], lengths[index:index + 1])
+                torch.testing.assert_close(hidden[index, :encoded_lengths[index]], isolated[0])
+
+
 @pytest.mark.parametrize("tower_type", ["qwen3asr", "qwen3omni", "qwen3omni_captioner"])
 def test_converted_qwen_connector_uses_encoder_width(tmp_path, tower_type):
     from open_audio_llm.integrations.hf.convert_legacy_checkpoint import (

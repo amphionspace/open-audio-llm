@@ -30,7 +30,7 @@ Output
 ------
 A HuggingFace model directory with:
   config.json, model.safetensors (or model-*.safetensors shards),
-  configuration_amphion_asr.py, modeling_amphion_asr.py,
+  configuration_amphion_asr.py, modeling_amphion_asr.py, qwen3_audio.py,
   processing_amphion_asr.py, tokenizer files, preprocessor_config.json,
   and generation_config.json.
 """
@@ -605,6 +605,7 @@ def main():
         "configuration_amphion_asr.py",
         "modeling_amphion_asr.py",
         "processing_amphion_asr.py",
+        "qwen3_audio.py",
         "constants.py",
         "zipformer_inference.py",
     ]

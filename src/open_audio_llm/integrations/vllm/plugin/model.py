@@ -52,6 +52,9 @@ class AudioLLMProcessingInfo(BaseProcessingInfo):
         if config.connector_config.type == "mean_pool":
             return int(frames > 0)
         tower = audio_tower_registry.resolve(config.audio_tower_config.type)
+        if config.audio_tower_config.type == "qwen3asr":
+            window = getattr(config.audio_tower_config, "n_window", 50)
+            return tower.get_output_lengths(frames, window) // config.connector_config.downsample_rate
         return estimate_audio_tokens(tower, frames, config.connector_config.downsample_rate)
 
 

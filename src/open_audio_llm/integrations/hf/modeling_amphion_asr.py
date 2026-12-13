@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from functools import partial
 from typing import List, Optional, Tuple, Union
 
 import torch
@@ -37,8 +38,18 @@ from transformers.trainer_pt_utils import LabelSmoother
 
 try:
     from .configuration_amphion_asr import AmphionASRConfig
+    from .qwen3_audio import (
+        encode_legacy_qwen3_clip,
+        encode_native_qwen3,
+        qwen3_output_lengths,
+    )
 except ImportError:
     from configuration_amphion_asr import AmphionASRConfig
+    from qwen3_audio import (
+        encode_legacy_qwen3_clip,
+        encode_native_qwen3,
+        qwen3_output_lengths,
+    )
 
 logger = logging.getLogger(__name__)
 
@@ -114,6 +125,8 @@ class Qwen3AudioEncoderWrapper(AudioEncoderWrapper):
             self._native = False
         config_dict.setdefault("n_window", 50)
         self.encoder = Encoder(Encoder.config_class(**config_dict))
+        if self.encoder.n_window != 50:
+            self.get_output_lengths = partial(qwen3_output_lengths, n_window=self.encoder.n_window)
         if not self._native:
             self._strip_proj()
 
@@ -126,17 +139,7 @@ class Qwen3AudioEncoderWrapper(AudioEncoderWrapper):
         self, features_btf: torch.Tensor, feature_lens: torch.Tensor,
     ) -> Tuple[torch.Tensor, torch.Tensor]:
         if self._native:
-            width = features_btf.shape[1]
-            feature_lens = feature_lens.clamp(max=width)
-            padding = -width % (2 * self.encoder.n_window)
-            valid = torch.arange(width + padding, device=features_btf.device) < feature_lens[:, None]
-            padded = nn.functional.pad(features_btf.transpose(1, 2), (0, padding))
-            encoded = self.encoder(
-                input_features=padded.masked_fill(~valid[:, None, :], 0),
-                input_features_mask=valid,
-            ).last_hidden_state
-            lengths = self.get_output_lengths(feature_lens)
-            return pad_sequence(encoded.split(lengths.tolist()), batch_first=True), lengths
+            return encode_native_qwen3(self.encoder, features_btf, feature_lens)
 
         seqs: List[torch.Tensor] = []
         lens: List[int] = []
@@ -146,19 +149,14 @@ class Qwen3AudioEncoderWrapper(AudioEncoderWrapper):
                 feat_tf = features_btf[b, :t, :]
                 t_len = feature_lens[b : b + 1].clamp(max=t)
                 feat_ft = feat_tf.transpose(0, 1).contiguous()
-                out = self.encoder(feat_ft, feature_lens=t_len)
-                s = out.last_hidden_state
-                seqs.append(s)
-                lens.append(s.shape[0])
+                hidden = encode_legacy_qwen3_clip(self.encoder, feat_ft, t_len)
+                seqs.append(hidden)
+                lens.append(hidden.shape[0])
         encoder_lens = torch.tensor(lens, device=seqs[0].device, dtype=torch.long)
         encoder_outs = pad_sequence(seqs, batch_first=True, padding_value=0.0)
         return encoder_outs, encoder_lens
 
-    @staticmethod
-    def get_output_lengths(input_lengths):
-        leave = input_lengths % 100
-        feat = (leave - 1) // 2 + 1
-        return ((feat - 1) // 2 + 1 - 1) // 2 + 1 + (input_lengths // 100) * 13
+    get_output_lengths = staticmethod(qwen3_output_lengths)
 
 
 class OmniMoeAudioEncoderWrapper(AudioEncoderWrapper):
