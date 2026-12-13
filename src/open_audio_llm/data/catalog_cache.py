@@ -555,6 +555,10 @@ def main():
         parser.error("batch-size and world-size must be positive")
     if args.level_samples is not None and args.level_samples < 0:
         parser.error("level-samples must be non-negative")
+    if args.preflight_report and config.get("replay") is not None:
+        from .catalog_sampler import replay_quotas
+
+        replay_quotas(config["replay"], config["train"], drop_last=config.get("batching", {}).get("drop_last", False))
     reused = []
     if args.reuse_config:
         previous = read_data_config(args.reuse_config)
@@ -564,15 +568,18 @@ def main():
     sources = [(source, True) for source in config["train"]]
     sources += [(source, False) for source in config.get("validation", [])]
     workers = args.workers or min(os.cpu_count() or 1, len(sources))
-    with ProcessPoolExecutor(
+    pool = ProcessPoolExecutor(
         max_workers=workers, mp_context=multiprocessing.get_context("spawn")
-    ) as pool:
+    )
+    try:
         futures = [
             pool.submit(_prepare_source, config, source, args.message_format, training)
             for source, training in sources
         ]
         for future in as_completed(futures):
             print("Catalog index ready:", *future.result(), flush=True)
+    finally:
+        pool.shutdown(cancel_futures=True)
     if args.preflight_report:
         from .catalog_preflight import check_data
 
