@@ -43,8 +43,8 @@ docker build \
 docker compose -f compose.asr-models.yaml build
 ```
 
-公共 runtime 使用 Dockerfile 专属 `.dockerignore` 排除 `models/`，不会把两份权重
-重复打入基础层；两个 bundle 镜像各自只复制自己需要的模型。
+公共 runtime 只复制依赖约束、安装元数据、源码和服务配置。构建上下文排除 `.venv` 和
+`third_party/amphionkeys`。模型权重由两个 bundle 镜像分别复制，测试文件只在构建时挂载。
 
 常规 CI 使用训练环境，会跳过依赖 vLLM 的用例。上面的 `RUN_SERVING_TESTS=1` 在构建时
 用镜像中的 vLLM 0.32 检查音频处理、缓存和插件注册。测试在 CPU 上运行，使用临时环境
