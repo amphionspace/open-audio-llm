@@ -139,6 +139,23 @@ def test_rollout_metrics_follow_request_order_after_grouping(rollout_engine):
     assert [call.args[0] for call in metric.update.call_args_list] == responses
 
 
+@pytest.mark.parametrize("failure", ["abort", "error", "missing output", "missing logprob"])
+def test_rollout_does_not_return_partial_training_samples(rollout_engine, failure):
+    engine = rollout_engine
+    ids = [1, PAD]
+    engine.hf_engine._batch_encode.return_value = [{"input_ids": ids, "template_inputs": None}], None
+    engine._audio_embeddings = Mock(return_value=[torch.zeros(1, 4)])
+    reason = failure if failure in {"abort", "error"} else "stop"
+    tokens = [11] if failure == "missing logprob" else []
+    completion = SimpleNamespace(token_ids=tokens, logprobs=[], finish_reason=reason)
+    output = SimpleNamespace(prompt_token_ids=ids, outputs=[completion])
+    engine.llm.generate.return_value = [] if failure == "missing output" else [output]
+    metric = Mock()
+    with pytest.raises(RuntimeError, match=failure.split()[-1]):
+        engine.infer([{}], metrics=[metric])
+    metric.update.assert_not_called()
+
+
 def test_policy_weights_skip_the_audio_tower_and_unwrap_checkpoint_names():
     model = torch.nn.Module()
     model.thinker = torch.nn.Module()
