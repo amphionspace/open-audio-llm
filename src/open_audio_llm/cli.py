@@ -128,7 +128,7 @@ def allocate(config_path, resume=None, dry_run=False):
     return config, attempt
 
 
-def sync_attempt(attempt, storage, status):
+def sync_attempt(attempt, storage, status, *, checkpoints=()):
     """Mirror the whole execution record; a storage failure never changes the exit code."""
     remote = remote_path(attempt, storage)
     status["storage"] = {"remote": remote}
@@ -139,14 +139,32 @@ def sync_attempt(attempt, storage, status):
         for record in json.loads(log.read_text())
         if "problem" in record
     ]
-    if failed:
-        status["storage"]["checkpoint_problems"] = failed
     try:
         # Records (status, logs, README) legitimately change, so the remote mirrors local.
         transfer = push(attempt, remote, storage, overwrite=True)
+        failed = [item for item in failed if Path(item["checkpoint"]) not in checkpoints]
+        handoff = status.get("checkpoint_handoff")
+        if handoff and not handoff.get("checkpoint_remote"):
+            for checkpoint in checkpoints:
+                if str(checkpoint.resolve()) != handoff["checkpoint"]:
+                    continue
+                effective = yaml.safe_load((attempt / "effective.yaml").read_text())
+                path = Path(effective["task"]["arguments"]["--checkpoint_handoff"])
+                if not path.resolve().is_relative_to(attempt.resolve()) or path.is_symlink():
+                    raise ValueError("Checkpoint handoff must be a file within the attempt")
+                delivery = json.loads(path.read_text())
+                if delivery["checkpoint"] != handoff["checkpoint"]:
+                    raise ValueError("Checkpoint handoff does not match the attempt status")
+                delivery["checkpoint_remote"] = remote_path(checkpoint, storage)
+                write_json(path, delivery)
+                handoff["checkpoint_remote"] = delivery["checkpoint_remote"]
+                push(path, remote_path(path, storage), storage, overwrite=True)
+                break
         status["storage"].update(synced=now(), uploaded=transfer["uploaded"], unchanged=transfer["unchanged"])
     except StorageError as exc:
         status["storage"]["problem"] = exc.problem
+    if failed:
+        status["storage"]["checkpoint_problems"] = failed
     line = storage_line(status).strip()
     if "problem" in status["storage"] or failed:
         print(line, file=sys.stderr)
@@ -158,6 +176,10 @@ def sync_attempt(attempt, storage, status):
                 push(attempt / name, remote + "/", storage, overwrite=True)
             except StorageError as exc:
                 print(f"对象存储：{name} 同步失败：{exc}", file=sys.stderr)
+                status["storage"].pop("synced", None)
+                status["storage"]["problem"] = exc.problem
+                write_json(attempt / "status.json", status)
+                update_readme(attempt / "README.md", status)
     return "problem" not in status["storage"]
 
 
@@ -628,11 +650,14 @@ def storage_sync(config_path, attempt):
         # run_recipe holds this lock for the whole execution.
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         status = read_status(attempt)
-        if not sync_attempt(attempt, storage, status):
+        checkpoints = [
+            path for path in sorted(attempt.glob("artifacts/**/checkpoint-[0-9]*"))
+            if path.is_dir() and not path.is_symlink()
+        ]
+        if not sync_attempt(attempt, storage, status, checkpoints=checkpoints):
             return 1
-        for checkpoint in sorted(attempt.glob("artifacts/**/checkpoint-[0-9]*")):
-            if checkpoint.is_dir() and not checkpoint.is_symlink():
-                shutil.rmtree(checkpoint)
+        for checkpoint in checkpoints:
+            shutil.rmtree(checkpoint)
     print(json.dumps({"attempt": str(attempt), "storage": status["storage"]}, ensure_ascii=False))
     return 0
 
