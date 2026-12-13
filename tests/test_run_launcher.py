@@ -906,6 +906,37 @@ def test_missing_tracker_interpreter_preserves_worker_exit_and_backfill(tmp_path
     assert json.loads((attempt / "tracking-stop.json").read_text()) == {"exit_code": 37}
 
 
+def test_launcher_starts_work_before_waiting_for_wandb(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    path, config = recipe(tmp_path, code=37)
+    config["tracking"] = {"enabled": True, "python": sys.executable}
+    path.write_text(yaml.safe_dump(config))
+    attempt = tmp_path / "tasks/prepare/attempts/001"
+    popen = subprocess.Popen
+    worker_started = False
+
+    def recorder_status():
+        assert worker_started
+        if (attempt / "tracking-stop.json").exists():
+            (attempt / "wandb-verification.json").write_text('{"state": "failed"}')
+            return 0
+        return None
+
+    def launch(cmd, **kwargs):
+        nonlocal worker_started
+        if "open_audio_llm.run_tracking" in cmd:
+            return Mock(poll=recorder_status)
+        worker_started = True
+        return popen(cmd, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", launch)
+    assert main(["prepare", "--config", str(path)]) == 37
+    status = json.loads((attempt / "status.json").read_text())
+    assert status["tracking"] == {"state": "failed"}
+    assert status["exit_code"] == 37
+
+
 def test_wandb_failure_never_stops_the_run(tmp_path, monkeypatch):
     """W&B is only a record: a recorder that cannot start or dies leaves the run, its exit code and status alone."""
     path, config = recipe(tmp_path)

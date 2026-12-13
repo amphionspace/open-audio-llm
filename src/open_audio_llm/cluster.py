@@ -254,7 +254,6 @@ def run(attempt):
         finally:
             done.write_text(json.dumps({"exit_code": code}) + "\n")
         return code
-    # Rank 0 freezes data and verifies W&B before torchrun; join only once it runs.
     while (state := read_status(attempt).get("execution")) != "running":
         if state in FINISHED:
             print(f"Main launcher ended as {state} before training started", file=sys.stderr)
