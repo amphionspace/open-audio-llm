@@ -38,6 +38,23 @@ def test_vllm_token_estimate_uses_tower_and_connector_rate():
     assert out.tolist() == [5, 3]
 
 
+def test_qwen3_native_minimum_is_preserved_with_truncation():
+    native = pytest.importorskip("transformers.models.qwen3_asr")
+    extractor = native.Qwen3ASRFeatureExtractor()
+    processor = SimpleNamespace(info=SimpleNamespace(get_feature_extractor=lambda: extractor))
+    options = {"audio_kwargs": {"truncation": True, "padding": True, "max_length": 16000}}
+
+    def process(data, kwargs):
+        return extractor(data["audio"], sampling_rate=16000, return_attention_mask=True,
+                         return_tensors="pt", **kwargs["audio_kwargs"])
+
+    data = {"audio": [np.ones(160, dtype=np.float32)]}
+    expected = process(data, options)
+    actual = process_qwen3_waveforms(processor, data, options, process)
+    torch.testing.assert_close(actual["attention_mask"], expected["attention_mask"])
+    torch.testing.assert_close(actual["input_features"], expected["input_features"])
+
+
 @pytest.mark.parametrize("truncation", [False, True])
 def test_qwen3_waveforms_keep_partial_hops_and_mask_short_clip_padding(truncation):
     from transformers import WhisperFeatureExtractor

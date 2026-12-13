@@ -15,7 +15,8 @@ def process_qwen3_waveforms(processor, hf_data, hf_kwargs, process):
     extractor = processor.info.get_feature_extractor()
     hop = extractor.hop_length
     aligned = [np.pad(clip, (0, -len(clip) % hop)) if len(clip) % hop else clip for clip in audios]
-    if min(map(len, aligned)) > extractor.n_fft // 2:
+    shortest = max(min(map(len, aligned)), getattr(extractor, "min_length", 0))
+    if shortest > extractor.n_fft // 2:
         return process(dict(hf_data, audio=aligned), hf_kwargs)
 
     minimum = (extractor.n_fft // 2 // hop + 1) * hop
