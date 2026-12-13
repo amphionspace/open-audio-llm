@@ -1305,6 +1305,19 @@ def test_cluster_checks_catalog_cache_inputs_before_submitting(tmp_path):
     assert not (tmp_path / "cache").exists()
 
 
+@pytest.mark.parametrize("extra", [["--dry-run"], []])
+def test_cluster_rejects_inconsistent_torchrun_gpu_count_before_submission(tmp_path, capsys, extra):
+    path, config = cluster_recipe(tmp_path)
+    config["runtime"]["gpus"] = list(range(8))
+    config["runtime"]["distributed"]["processes"] = 1
+    path.write_text(yaml.safe_dump(config))
+    assert main(["train", "--config", str(path), *extra]) == 2
+    error = capsys.readouterr().err
+    assert "runtime.gpus" in error and "8" in error and "runtime.distributed.processes" in error
+    assert not (tmp_path / "sco/args").exists()
+    assert not (tmp_path / "tasks/prepare/attempts/001").exists()
+
+
 def test_cluster_rejects_paths_the_container_cannot_see(tmp_path):
     path, config = cluster_recipe(tmp_path)
     mounts = config["cluster"]["mounts"]

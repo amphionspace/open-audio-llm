@@ -49,7 +49,7 @@
 | `mounts` | `卷ID[/子目录]:挂载路径`；挂载路径须与本机路径一致 |
 | `environment` | 传给任务的非敏感环境变量（如 NCCL IB 参数），凭据不能写在这里 |
 
-`runtime.distributed.processes` 必须等于单节点 GPU 数。节点数、rank、master 地址和端口在任务启动时取自平台注入的 `SENSECORE_PYTORCH_NNODES`、`SENSECORE_PYTORCH_NODE_RANK`、`MASTER_ADDR`、`MASTER_PORT`，和配置不一致时直接失败。
+`runtime.distributed.processes` 必须等于单节点 GPU 数。用 `task.module` 启动 torchrun 时，预览和提交都会核对进程数与 `runtime.gpus` 列出的卡数。节点启动后还会核对平台实际分配的 GPU 数。节点数、rank、master 地址和端口取自平台注入的 `SENSECORE_PYTORCH_NNODES`、`SENSECORE_PYTORCH_NODE_RANK`、`MASTER_ADDR`、`MASTER_PORT`，和配置不一致时直接失败。
 
 ## 运行与查看
 
