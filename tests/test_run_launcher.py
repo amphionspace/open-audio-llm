@@ -314,6 +314,24 @@ def test_training_worker_uses_recorder_run_id(tmp_path, monkeypatch, run_id, exp
     assert env["WANDB_MODE"] == "disabled" and env["WANDB_DISABLED"] == "true"
 
 
+@pytest.mark.parametrize("name", ["sft", "grpo", "sft-acp"])
+def test_swift_examples_write_logs_directly_to_the_recorded_output(tmp_path, name):
+    relative = Path(f"examples/configs/train/{name}.yaml")
+    recipe_path = Path(__file__).resolve().parents[1] / relative
+    if name == "sft-acp":
+        recipe = yaml.safe_load(recipe_path.read_text())
+        recipe["cluster"]["mounts"].append(f"test-volume:{tmp_path}")
+        recipe_path = tmp_path / relative
+        recipe_path.parent.mkdir(parents=True)
+        recipe_path.write_text(yaml.safe_dump(recipe))
+    config = load_config(recipe_path, tmp_path)
+    options = config["task"]["arguments"]
+    assert options["--output_dir"] == str(tmp_path / "artifacts/training")
+    assert options["--add_version"] is False
+    cmd = command(config, tmp_path / "effective.yaml")
+    assert cmd[cmd.index("--add_version") + 1] == "false"
+
+
 def test_train_requires_tracking_and_generates_distributed_command(tmp_path):
     path, config = recipe(tmp_path)
     config["task"] = {
