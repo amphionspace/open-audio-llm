@@ -74,6 +74,16 @@ sco acp jobs stop --workspace-name=workspace-whai <job>
 
 注意：任务如果在 rank 0 启动器运行之前就失败（拉镜像失败、挂载失败等），`status.json` 会停留在 `submitted`，需要用 `sco acp jobs describe` 查看原因。
 
+### TS-ASR 的 ACP 服务环境
+
+`runs/ts-overlap-20261119/scripts/eval_lanes.sh` 默认使用 `vllm-serving-032` 和 AFS 上的
+`/workspace/data/packages/amphionasr-1.7b-v3-ar-r7-confgate-vllm032`。`PACK` 选择服务代码，
+权重仍来自指定的缓存模型或 `MODEL_DIR`。0.32 运行关闭预测复用，避免沿用旧服务的输出。
+
+ACP 直接执行提交命令指定的工作树。检查该工作树的脚本及 `logs/serve-*.log` 中的引擎版本。
+显式选择带 `runtime/vllm018_compat.py` 的历史包时，脚本使用原来的 0.18 解释器。
+自定义服务包可同时指定 `PACK` 和 `SERVE_PY`。复现旧实验时保留当时的包和解释器。
+
 ## 单节点开发任务（dev runner）
 
 清洗、打标、建数据这类不走 `open-audio-llm train` 的任务，可以先提交一个单节点任务，让它在节点上常驻 `scripts/acp_dev_runner.py`，再往目录里放 shell 脚本让它执行。2026-11-08 西语数据（清洗、标点老师、热词、场景池）用的就是这种方式。
