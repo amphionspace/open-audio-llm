@@ -18,7 +18,15 @@ from pathlib import Path
 
 import yaml
 
-from .gpu_guard import EXIT_BREACH, ROOT_ENV, Watchdog, guarded_gpus, policy, register, unregister
+from .gpu_guard import (
+    EXIT_BREACH,
+    ROOT_ENV,
+    Watchdog,
+    guarded_gpus,
+    policy,
+    register,
+    unregister,
+)
 from .gpu_guard import preflight as gpu_preflight
 from .handoff import HANDOFF_SCHEMA_VERSION
 from .integrations.vllm import require_vllm_version
@@ -366,6 +374,12 @@ def execute(config, attempt):
                 yaml.safe_dump(config, allow_unicode=True, sort_keys=False)
             )
             status["command"] = command(config, effective)
+        if config["task"]["kind"] == "train":
+            from .data_streams import data_risk_problems
+
+            problems = data_risk_problems(config)
+            if problems:
+                raise ValueError("Data stream gate: " + "; ".join(problems))
         write_json(attempt / "backend.json", backend_preflight(config, env))
         if config.get("evaluation"):
             amphion_eval_check(config, attempt)
@@ -727,11 +741,11 @@ def evidence_command(options):
         if spec["items"]:
             write_json(options.out / "listening-spec.json", spec)
         lines = [f"# {cname} vs {bname}", "",
-                 f"样本 {result['samples']}，独立录音（n_eff）{result['n_eff']}，参考类型 {result['reference_kinds']}，"
-                 f"变差 {result['worse']}、变好 {result['better']}", ""]
+                 (f"样本 {result['samples']}，独立录音（n_eff）{result['n_eff']}，参考类型 {result['reference_kinds']}，"
+                  f"变差 {result['worse']}、变好 {result['better']}"), ""]
         if result["needs_listening"]:
             lines += ["**需要人或音频模型听**：" + "；".join(result["needs_listening"])
-                      + (f"（听审题：listening-spec.json，`amphion-data review build`）" if spec["items"] else ""), ""]
+                      + ("（听审题：listening-spec.json，`amphion-data review build`）" if spec["items"] else ""), ""]
         for c in result["cases"]:
             lines += [f"- `{c['id']}`（{c['cluster']}，错字 +{c['delta_errors']}）多出：{' / '.join(c['inserted_by_cand']) or '无'}",
                       f"  - 参考：{c['reference']}", f"  - {bname}：{c['base']}", f"  - {cname}：{c['cand']}"]
@@ -832,6 +846,18 @@ def main(argv=None):
         p.add_argument("--roots", default="/workspace/data/registry/roots.json", help="roots.json for audio paths")
     check = evidence.add_parser("check", help="would a training launch with this evidence record pass?")
     check.add_argument("record", type=Path)
+    audit = sub.add_parser("data-audit", help="listening audit of a training data stream's rendered samples").add_subparsers(
+        dest="operation", required=True
+    )
+    render = audit.add_parser("render", help="render a fixed-seed sample as an amphion-data review spec")
+    render.add_argument("--generator", required=True, metavar="FILE:FUNCTION")
+    render.add_argument("--files", required=True, help="generator files whose hash the audit binds, comma-separated")
+    render.add_argument("--n", type=int, default=40)
+    render.add_argument("--seed", type=int, default=0)
+    render.add_argument("--out", type=Path, required=True)
+    audit_check = audit.add_parser("check", help="audit.json from the answers of a person and/or an audio model")
+    audit_check.add_argument("--dir", type=Path, required=True)
+    audit_check.add_argument("--answers", action="append", required=True)
     options = parser.parse_args(argv)
     try:
         if options.action == "cluster":
@@ -844,6 +870,16 @@ def main(argv=None):
             return gpu_guard_command(options)
         if options.action == "evidence":
             return evidence_command(options)
+        if options.action == "data-audit":
+            from . import data_streams
+
+            if options.operation == "render":
+                print(data_streams.render_audit(options.generator, options.files.split(","), options.n,
+                                                options.seed, options.out))
+                return 0
+            result = data_streams.check_audit(options.dir, options.answers)
+            print(json.dumps(result, ensure_ascii=False))
+            return 0 if result["pass"] else 1
         if options.action == "experiment":
             return experiment(options)
         if options.action == "deploy":

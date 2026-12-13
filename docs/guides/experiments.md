@@ -117,3 +117,22 @@ evidence: {record: {path: evidence.yaml}}   # 或 {waiver: "为什么这一轮�
 - 在受控卡上跑 `open-audio-llm` 任务要写 `runtime.gpu_memory_mib`（**实测**的每卡峰值）；启动前与同卡其他受控作业的申报合计不得超过停止线，卡上还得真有空间；运行中按作业的整棵进程树（含 `setsid` 出去的子进程和未回收的退出进程）采样，超线整棵树停掉，退出码 97，峰值记进 `status.json`。
 - 不走 `open-audio-llm` 的脚本用 `open-audio-llm gpu-guard run --gpus 2,4 --need-mib 实测峰值 -- 命令…` 包住；作业里起下一个服务前调 `open-audio-llm gpu-guard wait-free --gpus 2`，等上一个服务放完显存。`gpu-guard status` 查看各卡占用和申报。
 - 峰值先用一个模型、最长的输入单独测，再铺开；汇报显存只报实测峰值。
+
+## 训练数据流门：产生 loss 的每条流都要声明、听审、核对
+
+2026-12 交付线复盘（任务 42）：第二阶段训练器里在线生成的“对话 CE 流”把互不相干的朗读句拼成“对话”、标成全转，去修一个同样拼接出来的模拟评测；它没进数据预检，没人听过样本，在真实对话上没有收益，却让模型在 TS 模式下把别人的话也转了。`src/open_audio_llm/data_streams.py` 把这些检查放进代码：
+
+- **声明**：训练配置的 `data_streams` 列出 `data.config` 以外每条产生 loss 的流（训练器自己读的 CE / 回放配置、在线生成流），写 `online`、`construction`（`real_recording` / `real_conversation` / `concatenated` / `tts` / `simulated_mix` / `unknown`，与 audio-data-contract 来源字段同词）、`text_source`、`answer`（`asr_all` / `ts_target` / …）；在线流写 `generator.files` 和它们的 `sha256`。训练器读的数据配置写在流的 `data_config`。
+- **启动检查**（流的声明在 `run_config.load_config` 查；数据来源风险在训练器启动前对冻结的数据配置查）：
+  - 在线流、拼接 / TTS / 模拟构造、非人工文本的流，必须带通过的抽样听审 `audit`，而且听审绑定的生成器哈希就是当前代码；
+  - 拼接 / TTS / 模拟构造的流，还必须带 `real_benefit`：在**非模拟**集上 `open-audio-llm evidence effect` 判为 supported 的收益；集子的来源由 audio-data-contract 判定，未声明的不算真实；
+  - `data.config` 和各流 `data_config` 的来源风险（未声明、合成音频、机器文本等，`provenance_of(...).training_risks()`）要在 `data_risks_accepted` / `risks_accepted` 里逐项写理由。
+- **训练器**：开启在线流前调 `data_streams.approve(name, files)`，配置里没声明、或生成代码和声明的不一致，就直接报错；生成每条样本时用 `check_answer` 按片段重建应有答案（普通识别取全部听得清的保留片段，TS 只取注册人，缺席为空），对不上就报错。
+- **抽样听审**：
+  1. `open-audio-llm data-audit render --generator 文件:函数 --files 生成器文件 --n 40 --out 目录`：按固定种子渲染样本，生成 amphion-data 听审页，答案和音频并排；
+  2. 人和音频模型（GPT-6.3）分别作答；
+  3. `data-audit check --dir 目录 --answers 人的答案 --answers 模型的答案`：至少 30 条、每条都有答案、不一致不超过 5% 才通过，结果写成 `audit.json`。
+- 用任务 42 的真实情况回放：
+  - 不声明直接开对话流，训练器报错；
+  - 照实声明后，因为没有听审、真实对话上的效果是 inconclusive 而被拒；
+  - 拿 scene-asr（模拟集）当收益证据，同样被拒。
