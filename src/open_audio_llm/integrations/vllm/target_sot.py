@@ -85,12 +85,14 @@ class TargetSOTVLLM:
         messages = [{"role": "system", "content": prompt},
                     {"role": "user", "content": "<|audio_start|><|audio_pad|><|audio_end|>"}]
         text = self.processor.tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
-        hop = self.processor.feature_extractor.hop_length
-        frames = [(len(wave) + hop - 1) // hop for wave in waves]
+        extractor = self.processor.feature_extractor
+        hop = extractor.hop_length
+        minimum = getattr(extractor, "min_length", 0)
+        frames = [(max(len(wave), minimum) + hop - 1) // hop for wave in waves]
         prompt_tokens = len(self.processor.tokenizer.encode(text)) - 1 + segment_tokens(frames)
         if prompt_tokens + max_tokens > self.max_model_len:
             raise ValueError("Mixture, enrollments and output exceed max_model_len; no audio was truncated")
-        features, lengths = extract_segments(self.processor.feature_extractor, waves)
+        features, lengths = extract_segments(extractor, waves)
         with torch.inference_mode():
             embeddings = encode_segments(self.tower, features[0].to(next(self.tower.parameters())), lengths).cpu()
         result = self.engine.generate(
