@@ -9,7 +9,7 @@ import soundfile as sf
 import torch
 from transformers import WhisperFeatureExtractor
 
-from open_audio_llm.tsasr.concat_audio import pack_ts_transport_b64
+from open_audio_llm.tsasr.concat_audio import concat_enroll_mix, pack_ts_transport_b64
 from open_audio_llm.tsasr.sep_token import install_independent_mel_fe
 
 
@@ -47,6 +47,33 @@ def test_transport_rejects_empty_audio_before_padding(lengths):
         clips.append(base64.b64encode(buffer.getvalue()).decode())
     with pytest.raises(ValueError, match="non-empty enrollment and mixture"):
         pack_ts_transport_b64(*clips)
+
+
+def test_file_transport_preserves_both_clips(tmp_path, monkeypatch):
+    monkeypatch.setenv("AMPHION_TSASR_ENROLL_NOPAD", "0")
+    enrollment = tmp_path / "enroll.wav"
+    mixture = tmp_path / "mix.wav"
+    sf.write(enrollment, np.zeros(0), 16000)
+    sf.write(mixture, np.full(320, 0.5), 16000)
+    with pytest.raises(ValueError, match="empty enrollment"):
+        concat_enroll_mix(enrollment, mixture, enroll_sec=0.02)
+    with pytest.raises(ValueError, match="empty mixture"):
+        concat_enroll_mix(mixture, enrollment, enroll_sec=0.02)
+
+    sf.write(enrollment, np.zeros(160), 16000)
+    for cap in (320, 480):
+        with pytest.raises(ValueError, match="max_samples"):
+            concat_enroll_mix(enrollment, mixture, enroll_sec=0.02, silence_sec=0.01, max_samples=cap)
+    with pytest.warns(UserWarning, match="truncated"):
+        packed = concat_enroll_mix(enrollment, mixture, enroll_sec=0.02, silence_sec=0.01, max_samples=481)
+    np.testing.assert_array_equal(packed[:-1], np.zeros(480))
+    assert packed[-1] == 0.5
+
+    monkeypatch.setenv("AMPHION_TSASR_ENROLL_NOPAD", "1")
+    with pytest.raises(ValueError, match="enrollment length"):
+        concat_enroll_mix(enrollment, mixture, enroll_sec=0.02)
+    packed = concat_enroll_mix(enrollment, mixture, enroll_sec=0.01)
+    np.testing.assert_array_equal(packed[160:], np.full(320, 0.5))
 
 
 def test_triton_bypass_example_uses_the_served_ts_prompt():
