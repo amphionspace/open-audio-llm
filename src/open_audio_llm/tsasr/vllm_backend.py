@@ -65,11 +65,11 @@ from open_audio_llm.tsasr.sep_token import (
 install_independent_mel_fe()
 
 
-def _audio_pad_count(mel_len: int, enroll: int | None = None) -> int:
+def _audio_pad_count(mel_len: int, enroll: int | None = None, n_window: int = 50) -> int:
     if enroll is None:
         enroll = default_enroll_n_frames()
     return audio_token_count(
-        int(mel_len), insert_sep=bool(enroll), enroll_n_frames=int(enroll)
+        int(mel_len), insert_sep=bool(enroll), enroll_n_frames=int(enroll), n_window=n_window
     )
 
 
@@ -79,10 +79,10 @@ def _int_list(values) -> list[int]:
     return [int(x) for x in values]
 
 
-def _audio_pad_counts(mel_lens, enroll_lens=None) -> list[int]:
+def _audio_pad_counts(mel_lens, enroll_lens, n_window: int) -> list[int]:
     vals = _int_list(mel_lens)
     enrolls = [None] * len(vals) if enroll_lens is None else _int_list(enroll_lens)
-    return [_audio_pad_count(v, e) for v, e in zip(vals, enrolls, strict=True)]
+    return [_audio_pad_count(frames, enroll, n_window) for frames, enroll in zip(vals, enrolls, strict=True)]
 
 
 class Qwen3ASRAudioEncoder(Qwen3OmniMoeAudioEncoder):
@@ -180,7 +180,8 @@ class Qwen3ASRMultiModalProcessor(Qwen3AudioProcessor):
             max_enroll = min(frames - 1, int(MAX_ENROLL_SECONDS * extractor.sampling_rate) // hop)
             if max_enroll < min_enroll:
                 raise ValueError("TS-ASR profiling needs at least one enrollment hop and one mixture sample")
-            enroll = max(range(min_enroll, max_enroll + 1), key=lambda split: _audio_pad_count(frames, split))
+            window = self.info.get_hf_config().audio_config.n_window
+            enroll = max(range(min_enroll, max_enroll + 1), key=lambda split: _audio_pad_count(frames, split, window))
             inputs.hf_processor_mm_kwargs = {"enroll_seconds": enroll * hop / extractor.sampling_rate}
         return inputs
 
@@ -245,14 +246,12 @@ class Qwen3ASRMultiModalProcessor(Qwen3AudioProcessor):
         audio_feature_lengths = out_mm_data.get("audio_feature_lengths")
         feature_attention_mask = out_mm_data.get("feature_attention_mask")
         enroll_feature_lengths = out_mm_data.get("enroll_feature_lengths")
+        if audio_feature_lengths is None and feature_attention_mask is not None:
+            audio_feature_lengths = feature_attention_mask.sum(-1)
+        audio_output_lengths = []
         if audio_feature_lengths is not None:
-            audio_output_lengths = _audio_pad_counts(audio_feature_lengths, enroll_feature_lengths)
-        elif feature_attention_mask is not None:
-            audio_output_lengths = _audio_pad_counts(
-                feature_attention_mask.sum(-1), enroll_feature_lengths
-            )
-        else:
-            audio_output_lengths = []
+            window = self.info.get_hf_config().audio_config.n_window
+            audio_output_lengths = _audio_pad_counts(audio_feature_lengths, enroll_feature_lengths, window)
 
         def get_replacement(item_idx: int):
             num_features = audio_output_lengths[item_idx]
@@ -348,4 +347,4 @@ class Qwen3ASRForConditionalGeneration(NativeQwen3ASRForConditionalGeneration):
             feature_lens=audio_feature_lengths,
             enroll_n_frames=default_enroll_n_frames() if enroll_lens is None else enroll_lens,
         )
-        return audio_features.split(_audio_pad_counts(audio_feature_lengths, enroll_lens))
+        return audio_features.split(_audio_pad_counts(audio_feature_lengths, enroll_lens, self.audio_tower.n_window))

@@ -244,23 +244,48 @@ def test_qwen3_cached_clip_releases_other_clips_storage(qwen3_context, native, f
     torch.testing.assert_close(mixed["mm_kwargs"].get_data()["input_audio_features"], reference)
 
 
-def test_tsasr_audio_options_preserve_request_split(qwen3_context, monkeypatch):
+@pytest.mark.parametrize("window, samples, enroll, frames, tokens", [
+    (50, 17000, 10, 107, 16), (48, 34560, 101, 216, 29), (52, 34560, 101, 216, 29),
+])
+def test_tsasr_audio_options_preserve_request_split(qwen3_context, monkeypatch, window, samples, enroll, frames, tokens):
+    from vllm.model_executor.models import qwen3_omni_moe_thinker
+    from vllm.model_executor.models.qwen3_asr import Qwen3ASRConfig
     from vllm.multimodal.processing.context import TimingContext
     from vllm.multimodal.processing.inputs import ProcessorInputs
 
     from open_audio_llm.tsasr import vllm_backend as backend
 
     monkeypatch.setenv("AMPHION_TSASR_INSERT_SEP", "1")
-    info = backend.Qwen3ASRProcessingInfo(qwen3_context())
+    context = qwen3_context()
+    context.model_config.hf_config = Qwen3ASRConfig()
+    info = backend.Qwen3ASRProcessingInfo(context)
+    config = info.get_hf_config().audio_config
+    config.n_window = window
+    config.n_window_infer = 4 * window
     processor = backend.Qwen3ASRMultiModalProcessor(info, backend.Qwen3ASRDummyInputsBuilder(info))
-    audio = np.linspace(-1, 1, 17000, dtype=np.float32)
+    audio = np.linspace(-1, 1, samples, dtype=np.float32)
     items = info.parse_mm_data({"audio": [audio]}, validate=False)
-    inputs = ProcessorInputs(prompt=[2], mm_data_items=items, hf_processor_mm_kwargs={"enroll_seconds": 0.1})
+    inputs = ProcessorInputs(prompt=[2], mm_data_items=items, hf_processor_mm_kwargs={"enroll_seconds": enroll / 100})
     result = processor.apply(inputs, TimingContext(enabled=False))
     data = result["mm_kwargs"].get_data()
-    assert data["enroll_feature_lengths"].tolist() == [10]
-    assert data["audio_feature_lengths"].tolist() == [107]
-    assert result["mm_placeholders"]["audio"][0].length == 16
+    assert data["enroll_feature_lengths"].tolist() == [enroll]
+    assert data["audio_feature_lengths"].tolist() == [frames]
+    assert result["mm_placeholders"]["audio"][0].length == tokens
+
+    def local_linear(input_size, output_size, bias, **kwargs):
+        return torch.nn.Linear(input_size, output_size, bias=bias)
+
+    monkeypatch.setattr(qwen3_omni_moe_thinker, "ReplicatedLinear", local_linear)
+    monkeypatch.setattr(qwen3_omni_moe_thinker, "get_vit_attn_backend", lambda **kwargs: None)
+    monkeypatch.setattr(qwen3_omni_moe_thinker, "_ACTIVATION_REGISTRY", {"gelu": torch.nn.GELU()})
+    config.d_model, config.encoder_layers, config.downsample_hidden_size, config.output_dim = 32, 0, 8, 16
+    model = object.__new__(backend.Qwen3ASRForConditionalGeneration)
+    torch.nn.Module.__init__(model)
+    model.audio_tower = backend.Qwen3ASRAudioEncoder(config)
+    assert backend.transformer_window_aftercnn(model.audio_tower) == 2 * ((2 * window + 7) // 8)
+    with torch.no_grad():
+        (slot,) = model.embed_multimodal(**data)
+    assert slot.shape == (tokens, 16)
 
 
 def test_amphion_spec_handles_raw_audio_without_tokenizing_text():
