@@ -31,13 +31,14 @@ def numeric_tree(value, prefix=""):
 def collect_metrics(config):
     events = {}
     task = config["task"]
-    output = task.get("arguments", {}).get("--output_dir")
+    arguments = task.get("arguments", {})
+    output = arguments.get("--output_dir")
     if task["kind"] == "train" and output:
         from .scripts.sync_wandb import collect_events
 
         if Path(output).name != "training":
             raise ValueError("Tracked training output must end in /training")
-        events.update(collect_events(Path(output).parent))
+        events.update(collect_events(Path(output).parent, resume_from_checkpoint=arguments.get("--resume_from_checkpoint")))
     for source in config["tracking"].get("metrics", []):
         path = Path(source["file"])
         if not path.exists():
