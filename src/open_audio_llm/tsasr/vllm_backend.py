@@ -161,8 +161,9 @@ class Qwen3ASRDummyInputsBuilder(NativeQwen3ASRDummyInputsBuilder):
         if not tsasr_sep_enabled():
             return super().get_dummy_mm_data(seq_len, mm_counts, mm_options)
         extractor = self.info.get_feature_extractor()
+        enroll_frames = int(MAX_ENROLL_SECONDS * extractor.sampling_rate) // extractor.hop_length
         return {"audio": self._get_dummy_audios(
-            length=int(MAX_ENROLL_SECONDS * extractor.sampling_rate) + extractor.n_samples,
+            length=enroll_frames * extractor.hop_length + extractor.n_samples,
             num_audios=mm_counts.get("audio", 0),
             overrides=mm_options.get("audio"),
         )}
@@ -176,7 +177,7 @@ class Qwen3ASRMultiModalProcessor(Qwen3AudioProcessor):
             extractor = self.info.get_feature_extractor()
             hop = extractor.hop_length
             frames = (len(audio) + hop - 1) // hop
-            min_enroll = max(1, frames - extractor.n_samples // hop)
+            min_enroll = max(1, (len(audio) - extractor.n_samples + hop - 1) // hop)
             max_enroll = min(frames - 1, int(MAX_ENROLL_SECONDS * extractor.sampling_rate) // hop)
             if max_enroll < min_enroll:
                 raise ValueError("TS-ASR profiling needs at least one enrollment hop and one mixture sample")
