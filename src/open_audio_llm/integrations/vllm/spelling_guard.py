@@ -36,6 +36,8 @@ def matches_transcript(content):
 
 def _needs_retry(payload):
     if payload.lstrip().startswith(b"data:"):
+        if not payload.rstrip().endswith(b"[DONE]"):
+            return False
         events = (line[5:].strip() for line in payload.splitlines() if line.startswith(b"data:"))
         responses = (json.loads(event) for event in events if event != b"[DONE]")
     else:

@@ -113,6 +113,13 @@ def test_plain_requests_errors_and_confidence_rejections_do_not_retry():
     assert len(calls) == 2 and (status, body) == (503, error)
 
 
+@pytest.mark.parametrize("tail", [b"", b'data: {"choices":'])
+def test_incomplete_stream_is_forwarded_without_another_decode(tail):
+    request = {**REQUEST, "stream": True}
+    partial = response_body(MISMATCH, True).split(b"data: [DONE]")[0] + tail
+    assert run_guard(request, [(200, partial)]) == ([request], 200, partial)
+
+
 def test_interleaved_stream_checks_each_candidate_and_preserves_upstream_errors():
     request = {**REQUEST, "n": 2, "stream": True}
     chunks = [{"choices": [{"index": index, "delta": {"content": text}}]}

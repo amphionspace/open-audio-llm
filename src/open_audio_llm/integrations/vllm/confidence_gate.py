@@ -126,6 +126,8 @@ def decide(request, response, threshold):
     choice = response["choices"][0]
     content = choice["message"].get("content") or ""
     prefix = transcript_prefix(request)
+    if choice.get("finish_reason") in {"abort", "error"}:
+        return False, {"threshold": threshold, "head_tokens": 0, "prefix": prefix is not None, "score": None, "rule": None}
     tokens = (choice.get("logprobs") or {}).get("content") or []
     if prefix is None:
         marker = next((index for index, entry in enumerate(tokens) if _token_text(entry) == ASR_TEXT), None)
