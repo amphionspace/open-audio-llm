@@ -41,6 +41,7 @@ from vllm.multimodal.inputs import MultiModalFieldConfig, MultiModalKwargsItems
 from vllm.multimodal.parse import AudioProcessorItems, MultiModalDataItems
 from vllm.multimodal.processing import PromptReplacement, PromptUpdate
 
+from open_audio_llm.integrations.vllm.plugin.audio_parser import MonoQwen3ASRDataParser
 from open_audio_llm.integrations.vllm.processor import prepare_qwen3_waveforms
 from open_audio_llm.tsasr.concat_audio import (
     MAX_ENROLL_SECONDS,
@@ -127,6 +128,12 @@ class Qwen3ASRAudioEncoder(Qwen3OmniMoeAudioEncoder):
 
 
 class Qwen3ASRProcessingInfo(NativeQwen3ASRProcessingInfo):
+    def get_data_parser(self):
+        return MonoQwen3ASRDataParser(
+            target_sr=self.get_feature_extractor().sampling_rate,
+            expected_hidden_size=self._get_expected_hidden_size(),
+        )
+
     def get_supported_mm_limits(self) -> Mapping[str, int | None]:
         if tsasr_sep_enabled():
             return {"audio": 1}

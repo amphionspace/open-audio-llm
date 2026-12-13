@@ -7,6 +7,35 @@ import torch
 pytest.importorskip("vllm")
 
 
+@pytest.mark.parametrize("rate", [8000, 16000])
+def test_stereo_clips_are_downmixed_before_resampling(rate):
+    from vllm.multimodal.parse import AudioProcessorItems
+
+    from open_audio_llm.integrations.vllm.plugin.legacy_amphion_asr.amphion_asr import (
+        AmphionASRProcessingInfo,
+    )
+    from open_audio_llm.integrations.vllm.plugin.model import AudioLLMProcessingInfo
+    from open_audio_llm.integrations.vllm.plugin.qwen3_asr_embeds import (
+        Qwen3ASREmbedProcessingInfo,
+    )
+    from open_audio_llm.tsasr.vllm_backend import Qwen3ASRProcessingInfo
+
+    extractor = SimpleNamespace(sampling_rate=16000)
+    info = SimpleNamespace(extractor=extractor, get_feature_extractor=lambda: extractor,
+                           _get_expected_hidden_size=lambda: 16)
+    stereo = np.random.default_rng(17).standard_normal((2, rate), dtype=np.float32)
+    for processing in (AmphionASRProcessingInfo, AudioLLMProcessingInfo,
+                       Qwen3ASREmbedProcessingInfo, Qwen3ASRProcessingInfo):
+        parser = processing.get_data_parser(info)
+        clips = [(waveform, rate) for waveform in (stereo, stereo.T, stereo.mean(axis=0))]
+        parsed = parser.parse_mm_data({"audio": clips}).get_items("audio", AudioProcessorItems)
+        assert parsed.get(2).shape == (16000,)
+        for index in (0, 1):
+            np.testing.assert_allclose(parsed.get(index), parsed.get(2))
+        with pytest.raises(ValueError, match="audio shape"):
+            parser.parse_mm_data({"audio": (stereo[None], rate)})
+
+
 @pytest.mark.parametrize("hidden_size, shape", [(16, (3200,)), (16, (2, 3200)), (None, (2, 3200))])
 def test_qwen3_tensor_waveform_uses_audio_processor(hidden_size, shape):
     from vllm.multimodal.parse import AudioProcessorItems

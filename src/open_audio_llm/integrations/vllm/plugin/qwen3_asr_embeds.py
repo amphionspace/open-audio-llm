@@ -20,7 +20,6 @@ from vllm.model_executor.models.interfaces import MultiModalEmbeddings
 from vllm.model_executor.models.qwen3_asr import (
     Qwen3ASRDummyInputsBuilder,
     Qwen3ASRForConditionalGeneration,
-    Qwen3ASRMultiModalDataParser,
     Qwen3ASRMultiModalProcessor,
     Qwen3ASRProcessingInfo,
     _qwen3asr_field_config,
@@ -40,6 +39,7 @@ from vllm.multimodal.parse import (
 )
 from vllm.multimodal.processing import PromptReplacement, PromptUpdate
 
+from open_audio_llm.integrations.vllm.plugin.audio_parser import MonoQwen3ASRDataParser
 from open_audio_llm.integrations.vllm.processor import prepare_qwen3_waveforms
 
 
@@ -67,7 +67,7 @@ def _split_audio_embeds(audio_embeds) -> list[torch.Tensor]:
     return out
 
 
-class Qwen3ASREmbedMultiModalDataParser(Qwen3ASRMultiModalDataParser):
+class Qwen3ASREmbedMultiModalDataParser(MonoQwen3ASRDataParser):
     def _parse_audio_data(
         self,
         data: dict[str, torch.Tensor] | ModalityData[AudioItem],

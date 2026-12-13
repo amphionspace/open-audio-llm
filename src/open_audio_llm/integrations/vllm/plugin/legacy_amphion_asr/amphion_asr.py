@@ -31,7 +31,7 @@ from vllm.multimodal.inputs import (
     MultiModalKwargsItems,
     NestedTensors,
 )
-from vllm.multimodal.parse import MultiModalDataDict, MultiModalDataItems, MultiModalDataParser
+from vllm.multimodal.parse import MultiModalDataDict, MultiModalDataItems
 from vllm.multimodal.processing import (
     BaseDummyInputsBuilder,
     BaseMultiModalProcessor,
@@ -56,6 +56,7 @@ from vllm.model_executor.models.utils import (
 
 from open_audio_llm.audio.qwen3_asr import Qwen3ASRAudioTower
 from open_audio_llm.integrations.hf.processing_amphion_asr import extract_whisper_features
+from open_audio_llm.integrations.vllm.plugin.audio_parser import MonoAudioDataParser
 from open_audio_llm.merge import SlotMerger
 
 _AUDIO_PLACEHOLDER_TOKEN = "<speech>"
@@ -151,9 +152,8 @@ class AmphionASRProcessingInfo(BaseProcessingInfo):
         return self._whisper_extractor
 
     def get_data_parser(self):
-        return MultiModalDataParser(
+        return MonoAudioDataParser(
             target_sr=_SAMPLING_RATE,
-            target_channels=1,
             expected_hidden_size=self._get_expected_hidden_size(),
         )
 
