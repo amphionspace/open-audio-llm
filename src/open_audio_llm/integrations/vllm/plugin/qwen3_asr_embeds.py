@@ -20,7 +20,6 @@ from vllm.model_executor.models.interfaces import MultiModalEmbeddings
 from vllm.model_executor.models.qwen3_asr import (
     Qwen3ASRDummyInputsBuilder,
     Qwen3ASRForConditionalGeneration,
-    Qwen3ASRMultiModalProcessor,
     Qwen3ASRProcessingInfo,
     _qwen3asr_field_config,
 )
@@ -39,7 +38,10 @@ from vllm.multimodal.parse import (
 )
 from vllm.multimodal.processing import PromptReplacement, PromptUpdate
 
-from open_audio_llm.integrations.vllm.plugin.audio_parser import MonoQwen3ASRDataParser
+from open_audio_llm.integrations.vllm.plugin.audio_parser import (
+    MonoQwen3ASRDataParser,
+    Qwen3AudioProcessor,
+)
 from open_audio_llm.integrations.vllm.processor import process_qwen3_waveforms
 
 
@@ -114,7 +116,7 @@ class Qwen3ASREmbedDummyInputsBuilder(Qwen3ASRDummyInputsBuilder):
         return super().get_dummy_mm_data(seq_len, mm_counts, mm_options)
 
 
-class Qwen3ASREmbedMultiModalProcessor(Qwen3ASRMultiModalProcessor):
+class Qwen3ASREmbedMultiModalProcessor(Qwen3AudioProcessor):
     def _call_hf_processor(self, hf_data, hf_kwargs):
         return process_qwen3_waveforms(self, hf_data, hf_kwargs, super()._call_hf_processor)
 

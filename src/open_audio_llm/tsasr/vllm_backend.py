@@ -29,9 +29,6 @@ from vllm.model_executor.models.qwen3_asr import (
     Qwen3ASRForConditionalGeneration as NativeQwen3ASRForConditionalGeneration,
 )
 from vllm.model_executor.models.qwen3_asr import (
-    Qwen3ASRMultiModalProcessor as NativeQwen3ASRMultiModalProcessor,
-)
-from vllm.model_executor.models.qwen3_asr import (
     Qwen3ASRProcessingInfo as NativeQwen3ASRProcessingInfo,
 )
 from vllm.model_executor.models.qwen3_omni_moe_thinker import Qwen3OmniMoeAudioEncoder
@@ -41,7 +38,10 @@ from vllm.multimodal.inputs import MultiModalFieldConfig, MultiModalKwargsItems
 from vllm.multimodal.parse import AudioProcessorItems, MultiModalDataItems
 from vllm.multimodal.processing import PromptReplacement, PromptUpdate
 
-from open_audio_llm.integrations.vllm.plugin.audio_parser import MonoQwen3ASRDataParser
+from open_audio_llm.integrations.vllm.plugin.audio_parser import (
+    MonoQwen3ASRDataParser,
+    Qwen3AudioProcessor,
+)
 from open_audio_llm.integrations.vllm.processor import process_qwen3_waveforms
 from open_audio_llm.tsasr.concat_audio import (
     MAX_ENROLL_SECONDS,
@@ -168,7 +168,7 @@ class Qwen3ASRDummyInputsBuilder(NativeQwen3ASRDummyInputsBuilder):
         )}
 
 
-class Qwen3ASRMultiModalProcessor(NativeQwen3ASRMultiModalProcessor):
+class Qwen3ASRMultiModalProcessor(Qwen3AudioProcessor):
     def get_dummy_inputs(self, seq_len, mm_counts, mm_options):
         inputs = super().get_dummy_inputs(seq_len, mm_counts, mm_options)
         if tsasr_sep_enabled() and mm_counts.get("audio"):
