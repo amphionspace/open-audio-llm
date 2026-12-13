@@ -339,6 +339,8 @@ def test_requests_without_audio_and_other_routes_pass_through(threshold):
     {"stream": True, "stream_options": {"include_usage": "invalid"}},
     {"stream_options": {"include_usage": True}},
     {"stream": True, "prompt_logprobs": 1},
+    {"stream": "false", "prompt_logprobs": 1},
+    {"stream": "0", "prompt_logprobs": -1},
     {"top_logprobs": 2},
     {"logprob_token_ids": [1]},
 ])
@@ -395,9 +397,13 @@ def test_string_false_preserves_transcript_boundaries(threshold, continuation):
     assert response["choices"][0]["message"]["content"] == ("" if continuation else gate.NO_SPEECH)
 
 
-def test_string_false_does_not_enable_stream_or_expose_logprobs(threshold):
+@pytest.mark.parametrize("flag", ["false", "0"])
+@pytest.mark.parametrize("options", [
+    {}, {"stream_options": {"include_usage": True}}, {"top_logprobs": 1}, {"logprob_token_ids": [2]},
+])
+def test_string_false_does_not_enable_stream_or_expose_logprobs(threshold, flag, options):
     fake = FakeVLLM(completion(HEADER + ["好"], [0, 0, 0, -0.2]))
-    request = {"messages": AUDIO, "stream": "false", "logprobs": "false"}
+    request = {"messages": AUDIO, "stream": flag, "logprobs": flag, **options}
     _, _, body = run(gate.ConfidenceGate(fake), request)
     response = json.loads(body)
     assert not response["amphion_confidence"]["rejected"]

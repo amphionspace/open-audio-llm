@@ -207,7 +207,7 @@ def _boolean(value):
 
 
 def _gate_options(request):
-    """Leave invalid combinations intact for vLLM to validate before decoding."""
+    """Match vLLM's pre-coercion option checks, then parse the response flags."""
     count = request.get("n")
     if isinstance(count, str):
         if not re.fullmatch(r"\+?(?:0_?)*1(?:\.0+)?", count.strip()):
@@ -217,15 +217,18 @@ def _gate_options(request):
     options = request.get("stream_options")
     if options is None:
         options = {}
-    stream = _boolean(request.get("stream"))
-    logprobs = _boolean(request.get("logprobs"))
+    stream = request.get("stream")
+    logprobs = request.get("logprobs")
     if not isinstance(options, dict) or (options and not stream):
         return None
     if stream and request.get("prompt_logprobs") not in (None, 0):
         return None
     if not logprobs and (request.get("top_logprobs") not in (None, 0) or request.get("logprob_token_ids")):
         return None
-    flags = (stream, logprobs, _boolean(options.get("include_usage")), _boolean(options.get("continuous_usage_stats")))
+    flags = (
+        _boolean(stream), _boolean(logprobs),
+        _boolean(options.get("include_usage")), _boolean(options.get("continuous_usage_stats")),
+    )
     return None if None in flags else flags
 
 
