@@ -47,10 +47,12 @@ def test_qwen_tower_returns_unprojected_features_and_ignores_padding(tower_class
 
 
 @pytest.mark.parametrize("window", [48, 52])
-def test_qwen3_custom_windows_keep_clip_boundaries(window):
-    if not importlib.util.find_spec("transformers.models.qwen3_asr"):
+@pytest.mark.parametrize("omni", [False, True])
+def test_qwen3_custom_windows_keep_clip_boundaries(window, omni):
+    if not omni and not importlib.util.find_spec("transformers.models.qwen3_asr"):
         pytest.importorskip("qwen_asr")
     from open_audio_llm.integrations.hf.modeling_amphion_asr import (
+        OmniMoeAudioEncoderWrapper,
         Qwen3AudioEncoderWrapper,
     )
 
@@ -61,7 +63,8 @@ def test_qwen3_custom_windows_keep_clip_boundaries(window):
     }
     features = torch.randn(3, 219, 128)
     lengths = torch.tensor([216, 101, 23])
-    for tower_class in (Qwen3ASRAudioTower, Qwen3AudioEncoderWrapper):
+    towers = (Qwen3OmniAudioTower, OmniMoeAudioEncoderWrapper) if omni else (Qwen3ASRAudioTower, Qwen3AudioEncoderWrapper)
+    for tower_class in towers:
         tower = tower_class(config.copy()).eval()
         with torch.no_grad():
             hidden, encoded_lengths = tower(features, lengths)

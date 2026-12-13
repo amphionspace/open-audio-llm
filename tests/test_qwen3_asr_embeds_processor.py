@@ -478,8 +478,9 @@ def test_amphion_missing_audio_lengths_do_not_generate_placeholders(data):
         update.replacement(0)
 
 
+@pytest.mark.parametrize("tower_type", ["qwen3asr", "qwen3omni", "qwen3omni_captioner"])
 @pytest.mark.parametrize("window, count", [(50, 7), (48, 6), (52, 6)])
-def test_amphion_qwen3_tower_matches_projected_placeholder_counts(window, count):
+def test_amphion_qwen3_tower_matches_projected_placeholder_counts(tower_type, window, count):
     from open_audio_llm.configuration_audio_llm import AudioLLMConfig
     from open_audio_llm.integrations.hf.configuration_amphion_asr import (
         AmphionASRConfig,
@@ -492,6 +493,7 @@ def test_amphion_qwen3_tower_matches_projected_placeholder_counts(window, count)
     from open_audio_llm.integrations.vllm.plugin.model import AudioLLMProcessingInfo
 
     config = AmphionASRConfig(
+        encoder_type=tower_type,
         audio_encoder_config={
             "n_window": window, "n_window_infer": 4 * window,
             "d_model": 32, "encoder_layers": 1, "encoder_attention_heads": 4,
@@ -514,7 +516,7 @@ def test_amphion_qwen3_tower_matches_projected_placeholder_counts(window, count)
         slots = model.embed_multimodal(**data)
     assert [slot.shape for slot in slots] == [(count, 8), (1, 8)]
     rollout = AudioLLMConfig(
-        audio_tower_config={"type": "qwen3asr", "n_window": window},
+        audio_tower_config={"type": tower_type, "n_window": window},
         connector_config={"downsample_rate": 2},
     )
     info = AudioLLMProcessingInfo(SimpleNamespace(get_hf_config=lambda: rollout))

@@ -173,6 +173,8 @@ class OmniMoeAudioEncoderWrapper(AudioEncoderWrapper):
         config_dict.setdefault("n_window", 50)
         cfg = Qwen3OmniMoeAudioEncoderConfig(**config_dict)
         self.encoder = Qwen3OmniMoeAudioEncoder(cfg)
+        if self.encoder.n_window != 50:
+            self.get_output_lengths = partial(qwen3_output_lengths, n_window=self.encoder.n_window)
         self._strip_proj()
 
     def _strip_proj(self):
@@ -191,19 +193,14 @@ class OmniMoeAudioEncoderWrapper(AudioEncoderWrapper):
                 feat_tf = features_btf[b, :t, :]
                 t_len = feature_lens[b : b + 1].clamp(max=t)
                 feat_ft = feat_tf.transpose(0, 1).contiguous()
-                out = self.encoder(input_features=feat_ft, feature_lens=t_len)
-                s = out.last_hidden_state
-                seqs.append(s)
-                lens.append(s.shape[0])
+                hidden = encode_legacy_qwen3_clip(self.encoder, feat_ft, t_len)
+                seqs.append(hidden)
+                lens.append(hidden.shape[0])
         encoder_lens = torch.tensor(lens, device=seqs[0].device, dtype=torch.long)
         encoder_outs = pad_sequence(seqs, batch_first=True, padding_value=0.0)
         return encoder_outs, encoder_lens
 
-    @staticmethod
-    def get_output_lengths(input_lengths):
-        leave = input_lengths % 100
-        feat = (leave - 1) // 2 + 1
-        return ((feat - 1) // 2 + 1 - 1) // 2 + 1 + (input_lengths // 100) * 13
+    get_output_lengths = staticmethod(qwen3_output_lengths)
 
 
 class ZipformerAudioEncoderWrapper(AudioEncoderWrapper):
