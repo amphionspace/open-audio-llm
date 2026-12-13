@@ -214,6 +214,8 @@ def install_independent_mel_fe() -> None:
     def wrapped(self, raw_speech, *args, **kwargs):
         if not tsasr_sep_enabled():
             return orig(self, raw_speech, *args, **kwargs)
+        import numpy as np
+
         wavs = list(_iter_raw_wavs(raw_speech))
         if not wavs:
             return orig(self, raw_speech, *args, **kwargs)
@@ -231,33 +233,25 @@ def install_independent_mel_fe() -> None:
         request_sec = REQUEST_ENROLL_SEC.get()
         first_out = None
         for wav in wavs:
-            # vLLM 0.18 padded the concat waveform to a whole hop before calling the HF
-            # processor; 0.32 does not. Pad here for every caller, including native inference.
-            pad = -wav.size % self.hop_length
+            enroll, mix = split_enroll_mix_wav(
+                wav, enroll_sec=request_sec, sr=int(sr), hop_length=self.hop_length,
+            )
+            pad = -mix.size % self.hop_length
             if pad:
-                import numpy as np
-
-                wav = np.pad(wav, (0, pad))
-            enroll, mix = split_enroll_mix_wav(wav, enroll_sec=request_sec, sr=int(sr))
+                mix = np.pad(mix, (0, pad))
             e_out = orig(self, [enroll], **(kwargs | _clip_padding(self, enroll.size)))
             if first_out is None:
                 first_out = e_out
             e_f, e_m = _crop_fe_item(e_out, 0)
             enroll_lens.append(int(e_m.sum()))
-            if mix.shape[0] > 0:
-                m_out = orig(self, [mix], **(kwargs | _clip_padding(self, mix.size)))
-                m_f, m_m = _crop_fe_item(m_out, 0)
-                if torch.is_tensor(e_f):
-                    feats.append(torch.cat([e_f, m_f], dim=-1))
-                    masks.append(torch.cat([e_m, m_m], dim=-1))
-                else:
-                    import numpy as np
-
-                    feats.append(np.concatenate([e_f, m_f], axis=-1))
-                    masks.append(np.concatenate([e_m, m_m], axis=-1))
+            m_out = orig(self, [mix], **(kwargs | _clip_padding(self, mix.size)))
+            m_f, m_m = _crop_fe_item(m_out, 0)
+            if torch.is_tensor(e_f):
+                feats.append(torch.cat([e_f, m_f], dim=-1))
+                masks.append(torch.cat([e_m, m_m], dim=-1))
             else:
-                feats.append(e_f)
-                masks.append(e_m)
+                feats.append(np.concatenate([e_f, m_f], axis=-1))
+                masks.append(np.concatenate([e_m, m_m], axis=-1))
         stacked_f, stacked_m = _pad_stack_mel(feats, masks)
         out = _replace_fe_out(first_out, stacked_f, stacked_m)
         if not return_mask:
@@ -268,8 +262,6 @@ def install_independent_mel_fe() -> None:
             if torch.is_tensor(stacked_f):
                 out["enroll_feature_lengths"] = torch.tensor(enroll_lens, dtype=torch.long)
             else:
-                import numpy as np
-
                 out["enroll_feature_lengths"] = np.asarray(enroll_lens, dtype=np.int64)
         return out
 

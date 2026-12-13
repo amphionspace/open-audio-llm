@@ -171,14 +171,15 @@ def split_enroll_mix_wav(
     *,
     enroll_sec: Optional[float] = None,
     sr: int = SAMPLE_RATE,
+    hop_length: int = 160,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Split a concat wav (enroll prefix + mix) back into two clips."""
     if enroll_sec is None:
         enroll_sec = configured_enroll_sec()
-    n_enroll = enroll_n_samples(enroll_sec, sr)
+    n_enroll = transport_split_samples(enroll_sec, sr=sr, hop_length=hop_length)
     wav = mono_waveform(wav)
     if wav.shape[0] <= n_enroll:
-        return _crop_or_pad(wav, n_enroll), np.zeros(0, dtype=np.float32)
+        raise ValueError(f"TS-ASR needs mixture audio after {enroll_sec:g} seconds of enrollment")
     return wav[:n_enroll], wav[n_enroll:]
 
 

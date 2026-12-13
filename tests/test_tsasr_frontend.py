@@ -232,6 +232,22 @@ def test_default_split_keeps_the_native_outputs(ts_extractor):
     assert "enroll_feature_lengths" not in extract(ts_extractor, [wav])
 
 
+@pytest.mark.parametrize("seconds, split", [(0.01, 160), (3, 48000)])
+def test_native_requires_mixture_samples_before_padding(ts_extractor, monkeypatch, seconds, split):
+    monkeypatch.setenv("AMPHION_TSASR_ENROLL_SEC", str(seconds))
+    silence = np.zeros(split + 1, dtype=np.float32)
+    for samples in (0, split - 1, split):
+        with pytest.raises(ValueError, match="needs mixture audio"):
+            extract(ts_extractor, [silence[:samples]])
+    assert extract(ts_extractor, [silence])["attention_mask"].sum().item() == split // 160 + 1
+
+
+def test_native_rejects_fractional_hop_enrollment(ts_extractor, monkeypatch):
+    monkeypatch.setenv("AMPHION_TSASR_ENROLL_SEC", "2.351")
+    with pytest.raises(ValueError, match="enroll_seconds"):
+        extract(ts_extractor, [np.zeros(48000, dtype=np.float32)])
+
+
 def test_training_rejects_empty_clips_but_keeps_silence(ts_extractor, monkeypatch):
     from open_audio_llm.tsasr.sep_token import extract_enroll_mix_mel
 
