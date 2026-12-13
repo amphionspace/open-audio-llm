@@ -271,11 +271,18 @@ def job_status(config_path, attempt):
         raise ValueError("ACP returned a different job or workspace")
     if not isinstance(remote.get("state"), str) or not remote["state"].strip():
         raise ValueError("ACP returned no job state")
-    return {
+    result = {
         "job": job, "workspace": workspace, "execution": status["execution"],
         "acp_state": remote["state"], "start_time": remote.get("start_time"),
         "suspend_time": remote.get("suspend_time"),
     }
+    if "tracking" in status:
+        from .run_tracking import backfill_eligible
+
+        tracking = status["tracking"]
+        result["wandb_verified"] = isinstance(tracking, dict) and "verified_unix" in tracking
+        result["backfill_eligible"] = backfill_eligible(attempt, status)
+    return result
 
 
 def placement():

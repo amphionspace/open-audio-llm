@@ -90,6 +90,10 @@ open-audio-llm cluster status --config examples/configs/train/sft-acp.yaml \
 平台当前状态。`SUSPENDED` 且 `start_time` 为空表示平台未记录启动时间。查询不会改写记录、
 重启作业或推进下游任务。命令返回 0 表示查询成功，训练是否完成仍以执行记录和产物为准。
 
+执行记录含 `tracking` 时，`cluster status` 还会输出 `wandb_verified` 和 `backfill_eligible`。
+前者表示本地已记录 W&B 结束核验结果，后者表示主任务已有退出码且 W&B 仍待核实。
+即使 ACP 显示 `SUCCEEDED`，也可能需要[预览并补录训练曲线](experiments.md)。查询仅读取本地跟踪状态，不访问 W&B。
+
 ### TS-ASR 的 ACP 服务环境
 
 `runs/ts-overlap-20261119/scripts/eval_lanes.sh` 默认使用 `vllm-serving-032` 和 AFS 上的
