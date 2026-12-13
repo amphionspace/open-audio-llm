@@ -546,6 +546,7 @@ def experiment(options):
             "Experiment resume requires --task and an explicit attempt path"
         )
     completed = set()
+    pending_states = {"submitting", "submitted", "starting", "running"}
     for task in tasks:
         recipe = Path(absolute(task["config"], path.parent))
         raw = yaml.safe_load(recipe.read_text())
@@ -564,6 +565,11 @@ def experiment(options):
         if not set(task.get("depends_on", [])) <= completed:
             raise ValueError(f"{task['id']}: dependencies have not completed")
         if not options.task and statuses and not options.dry_run:
+            state = statuses[-1].get("execution")
+            if state in pending_states:
+                raise ValueError(
+                    f"{task['id']}: 上次执行记录为 {state}，请先核实任务状态，完成后再运行实验"
+                )
             raise ValueError(
                 f"{task['id']}: select --task for a new attempt or --task and --resume to resume"
             )
@@ -596,9 +602,12 @@ def experiment(options):
                 "last_task": task["id"],
             }
             update_readme(path.parent / "README.md", summary)
-            if latest.get("execution") == "submitted":
-                print(f"{task['id']}: 已提交到集群，完成后再运行后续任务")
+            state = latest.get("execution")
+            if state in pending_states:
+                print(f"{task['id']}: 执行记录为 {state}，完成后再运行后续任务")
                 return code
+            if state != "completed":
+                return code or latest.get("exit_code") or 1
         if code:
             return code
         completed.add(task["id"])

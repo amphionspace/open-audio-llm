@@ -664,6 +664,49 @@ def test_cluster_rejects_credentials_before_preview_or_submission(tmp_path, caps
     assert not (tmp_path / "tasks/prepare/attempts/001").exists()
 
 
+@pytest.mark.parametrize(
+    "state, expected_code", [("submitted", 0), ("running", 0), ("failed", 7)]
+)
+def test_experiment_waits_for_cluster_completion(
+    tmp_path, monkeypatch, capsys, state, expected_code
+):
+    from open_audio_llm import cluster
+
+    upstream, _ = cluster_recipe(tmp_path)
+    followup = tmp_path / "followup"
+    followup.mkdir()
+    downstream, _ = recipe(followup)
+    manifest = tmp_path / "experiment.yaml"
+    tasks = [
+        {"id": "train", "config": upstream.name},
+        {"id": "consume", "config": str(downstream), "depends_on": ["train"]},
+    ]
+    manifest.write_text(yaml.safe_dump({"tasks": tasks}))
+
+    def submit(config, attempt):
+        status = {"execution": state}
+        if state == "failed":
+            status["exit_code"] = 7
+        (attempt / "status.json").write_text(json.dumps(status))
+        return 0
+
+    monkeypatch.setattr(cluster, "submit", submit)
+    args = ["experiment", "run", "--config", str(manifest)]
+    assert main(args) == expected_code
+    assert not (followup / "tasks").exists()
+    assert main(args) == 2
+    error = capsys.readouterr().err
+    if state == "failed":
+        assert "--task" in error
+        return
+    assert state in error and "--task" not in error
+    attempts = tmp_path / "tasks/prepare/attempts"
+    assert not (attempts / "002").exists()
+    (attempts / "001/status.json").write_text(json.dumps({"execution": "completed"}))
+    assert main(args) == 0
+    assert (followup / "tasks/prepare/attempts/001/artifacts/observed.json").is_file()
+
+
 def test_cluster_train_submits_job_and_records_it(tmp_path):
     path, _ = cluster_recipe(tmp_path)
     assert main(["train", "--config", str(path)]) == 0
