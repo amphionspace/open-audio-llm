@@ -388,6 +388,42 @@ def test_http_evaluation_checks_server_without_importing_local_model_runtime(
         backend_preflight(loaded, {})
 
 
+def test_preflight_and_worker_keep_paths_from_the_source_data_recipe(tmp_path):
+    path, config = recipe(tmp_path)
+    source = tmp_path / "inputs/data.yaml"
+    source.parent.mkdir()
+    selected = source.parent / "selected.txt"
+    selected.write_text("sample-1\n")
+    data = {
+        "catalog": "catalog",
+        "roots": "roots.json",
+        "holdouts": {"catalog": "registry", "roots": "registry.json"},
+        "think": {"files": ["thoughts.gz"]},
+        "train": [{"dataset_id": "sample", "include_records": selected.name}],
+        "validation": [{"exclude_records": "excluded.txt"}],
+        "noise_sources": [{"exclude_media": "noise.txt"}],
+        "interference_sources": [{"lookalike_table": "matches.json"}],
+    }
+    source.write_text(yaml.safe_dump(data))
+    config["data"] = {"config": {"path": "inputs/data.yaml"}}
+    config["preflight"] = [dict(config["task"], positional=[{"path": "preflight.json"}])]
+    path.write_text(yaml.safe_dump(config))
+    assert main(["prepare", "--config", str(path)]) == 0
+    attempt = tmp_path / "tasks/prepare/attempts/001"
+    snapshot = attempt / "data-effective.yaml"
+    for record in (tmp_path / "preflight.json", attempt / "artifacts/observed.json"):
+        args = json.loads(record.read_text())["args"]
+        assert args[args.index("--data_config") + 1] == str(snapshot)
+    frozen = yaml.safe_load(snapshot.read_text())
+    assert Path(frozen["train"][0]["include_records"]).read_text() == "sample-1\n"
+    assert frozen["train"][0]["dataset_id"] == "sample"
+    assert frozen["holdouts"] == {key: str(source.parent / value) for key, value in data["holdouts"].items()}
+    assert frozen["think"]["files"] == [str(source.parent / "thoughts.gz")]
+    assert frozen["validation"][0]["exclude_records"] == str(source.parent / "excluded.txt")
+    assert frozen["noise_sources"][0]["exclude_media"] == str(source.parent / "noise.txt")
+    assert frozen["interference_sources"][0]["lookalike_table"] == str(source.parent / "matches.json")
+
+
 def test_missing_data_input_is_recorded_as_failed_startup(tmp_path):
     path, config = recipe(tmp_path)
     config["data"] = {"config": {"path": "missing.yaml"}}

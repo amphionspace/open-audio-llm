@@ -25,6 +25,7 @@ from audio_data_contract import (
     source_key_specs,
 )
 
+from ..run_config import resolve_data_paths
 from .augment import (
     AugmentConfig, augment_waveform, direct_to_reverberant_db, for_slot, limit_peak, speed_ratio,
 )
@@ -92,41 +93,10 @@ def read_data_config(path):
     config = yaml.safe_load(path.read_text(encoding="utf-8"))
     if not isinstance(config, dict):
         raise TypeError("data config must be a YAML mapping")
-    for field in ("catalog", "roots", "metadata_cache"):
-        value = config.get(field)
-        if not value:
-            if field == "metadata_cache":
-                continue
+    for field in ("catalog", "roots"):
+        if not config.get(field):
             raise ValueError(f"Set {field!r} in {path}")
-        selected = Path(value).expanduser()
-        config[field] = str(
-            selected if selected.is_absolute() else path.parent / selected
-        )
-    holdouts = config.get("holdouts")
-    if holdouts is not None:
-        if not isinstance(holdouts, dict) or not holdouts or set(holdouts) - {"catalog", "roots"}:
-            raise ValueError("holdouts takes a catalog and/or roots path")
-        for key, value in holdouts.items():
-            selected = Path(value).expanduser()
-            holdouts[key] = str(selected if selected.is_absolute() else path.parent / selected)
-    think = config.get("think")
-    if think is not None:
-        if not isinstance(think, dict) or not isinstance(think.get("files"), list):
-            raise ValueError("think takes files (a list of think.jsonl.gz paths) and probabilities")
-        for index, value in enumerate(think["files"]):
-            selected = Path(value).expanduser()
-            think["files"][index] = str(selected if selected.is_absolute() else path.parent / selected)
-    for source in config.get("train", []) + config.get("validation", []) + config.get('evaluation', []):
-        for key in ("sot_alignment_index", "exclude_records", "include_records"):
-            if source.get(key):
-                selected = Path(source[key]).expanduser()
-                source[key] = str(selected if selected.is_absolute() else path.parent / selected)
-    for source in (config.get("noise_sources", []) + config.get("rir_sources", [])
-                   + config.get("interference_sources", [])):
-        for key in ("exclude_media", "lookalike_table"):
-            if source.get(key):
-                selected = Path(source[key]).expanduser()
-                source[key] = str(selected if selected.is_absolute() else path.parent / selected)
+    resolve_data_paths(config, path.parent)
     if not config.get("train"):
         raise ValueError("data config requires at least one train source")
     return config

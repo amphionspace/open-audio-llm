@@ -62,6 +62,32 @@ def absolute(value, base):
     return str(Path(os.path.abspath(path if path.is_absolute() else base / path)))
 
 
+def resolve_data_paths(config, base):
+    def resolve_fields(mapping, fields):
+        for field in fields:
+            if mapping.get(field):
+                mapping[field] = absolute(mapping[field], base)
+
+    resolve_fields(config, ("catalog", "roots", "metadata_cache", "experiment_plan"))
+    holdouts = config.get("holdouts")
+    if holdouts is not None:
+        if not isinstance(holdouts, dict) or not holdouts or set(holdouts) - {"catalog", "roots"}:
+            raise ValueError("holdouts takes a catalog and/or roots path")
+        for key, value in holdouts.items():
+            holdouts[key] = absolute(value, base)
+    think = config.get("think")
+    if think is not None:
+        if not isinstance(think, dict) or not isinstance(think.get("files"), list):
+            raise ValueError("think takes files (a list of think.jsonl.gz paths) and probabilities")
+        think["files"] = [absolute(value, base) for value in think["files"]]
+    for section in ("train", "validation", "evaluation"):
+        for source in config.get(section, []):
+            resolve_fields(source, ("sot_alignment_index", "exclude_records", "include_records"))
+    for section in ("noise_sources", "rir_sources", "interference_sources"):
+        for source in config.get(section, []):
+            resolve_fields(source, ("exclude_media", "lookalike_table"))
+
+
 def resolve_values(value, base, attempt=None):
     if isinstance(value, dict):
         if set(value) == {"path"}:
