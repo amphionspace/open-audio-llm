@@ -1,7 +1,6 @@
 #!/bin/bash
 # Delivery gate v3 on one node (8 GPUs): configs/delivery-v3 (scripts/make_delivery_v3.py; eval sets of the 12-10 benchmark
 # audit) scored with amphion-eval 84a4540 (0.16.0: badcase v4 number/leak checks, silence_leak on the new labels).
-# Same serving stack as v2 (vLLM 0.18 pack-mtp-cap unless PACK/SERVE_PY/MODEL_DIR say otherwise), NO_REUSE=1.
 # Chains: GPU 0-3 d27 (two lanes) | GPU 4-5 Arabic -> Portuguese | GPU 6-7 zh v20 -> meeting -> pair -> ctx-v2 -> LSM.
 # usage: [PACK=DIR SERVE_PY=python MODEL_DIR=DIR] job_delivery_v3.sh NAME T [SUB]   (logs in D/SUB/gate-T-dv3/logs)
 set -u; umask 000
@@ -14,7 +13,7 @@ if [ -z "${MODEL_DIR:-}" ]; then  # MODEL_DIR is served as is (eval_lanes.sh), n
   for _ in $(seq 90); do bash $AEM fetch $NAME > /dev/null 2>&1 && break; sleep 60; done
   bash $AEM fetch $NAME > /dev/null 2>&1 || { echo "$NAME not cached $(date -u +%FT%TZ)" >> $L/status.txt; exit 3; }
 fi
-export PACK=${PACK:-$E/shared/pack-mtp-cap} AE_ENV=$D/ae-84a4540-venv NO_REUSE=1 WB_PROXY=http://10.119.18.112:17922
+export AE_ENV=$D/ae-84a4540-venv NO_REUSE=1 WB_PROXY=http://10.119.18.112:17922
 export TEMPLATES=$E/configs/delivery-v3 CATALOG=$D/delivery-v3-catalog  # registry catalog 12-10 + tdtech_badcase v4 (not yet in the registry)
 st() { echo "$1 $(date -u +%FT%TZ)" >> $L/status.txt; }
 run() { local tag=$1 gpu=$2 port=$3; shift 3; bash scripts/eval_lanes.sh $NAME $T-$tag $gpu $port "$@" > $L/eval-$tag.log 2>&1; st "$tag rc=$?"; }

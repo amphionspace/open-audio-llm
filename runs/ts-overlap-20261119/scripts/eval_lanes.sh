@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Evaluate one cached model on 11.17's suites, each lane = one ASR + one TS server on two GPUs (pack-mtp/serve.sh, no MTP,
-# the stack of the 11.17 gate runs). Configs are written to configs/eval-TAG/ from the 11.17-era templates.
+# Evaluate one cached model using the 11.17 templates, with one ASR and one TS server per lane by default.
 # LANE_MTP_TOKENS=k turns MTP on (a package self-check); the gates run without it.
 # ASR_ONLY=1: suites that only use the plain ASR server; each lane then takes one GPU and starts no TS server.
 # Usage: [SERVE_PY=python] [LANE_GPU_UTIL=f] [ONE_GPU=1] [TS_ONLY=1] [PACK=DIR] [MODEL_DIR=DIR] [LANE_MTP_TOKENS=k] [ASR_ONLY=1] [TEMPLATES=DIR] [CATALOG=DIR] [ROOTS=FILE] [AE_ENV=DIR] [NO_REUSE=1] eval_lanes.sh CACHE_NAME TAG GPU_BASE PORT_BASE "LANE1 suites" ...
@@ -12,12 +11,17 @@
 # and options, and its inference identity does not see a runtime change such as the output cap of shared/pack-mtp-cap.
 set -u; umask 000
 NAME=$1; T=$2; GB=$3; PB=$4; shift 4
-ENVS=/workspace/workspace/mingdong/miniconda3/envs; PY=${SERVE_PY:-$ENVS/vllm-serving/bin/python}  # SERVE_PY: e.g. vllm-serving-032 for a vLLM 0.32 package
+ENVS=/workspace/workspace/mingdong/miniconda3/envs
 E=/workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119
-# MODEL_DIR serves a model directory as it is (a delivery package's model/) instead of the ae cache entry of NAME.
+P=${PACK:-/workspace/data/packages/amphionasr-1.7b-v3-ar-r7-confgate-vllm032}
+if [[ -f $P/runtime/vllm018_compat.py ]]; then
+  PY=${SERVE_PY:-$ENVS/vllm-serving/bin/python}
+else
+  PY=${SERVE_PY:-$ENVS/vllm-serving-032/bin/python}
+  NO_REUSE=1
+fi
+# MODEL_DIR selects weights independently of PACK. Looped encoders (tasks/11) require PACK=shared/pack-loop.
 M=${MODEL_DIR:-$(bash /workspace/workspace/mingdong/scratch/acp-dev/ae-models.sh fetch $NAME)} || { echo "fetch $NAME failed"; exit 2; }
-# PACK picks the serving runtime; the looped encoder (tasks/11) needs shared/pack-loop, the old runtime skips its weights.
-P=${PACK:-/workspace/workspace/mingdong/repo/oal-joint-mtp/runs/joint-mtp-spec-20261107/shared/pack-mtp}
 G=${TEMPLATES:-/workspace/workspace/mingdong/repo/oal-grpo/runs/amphionasr2-grpo-20261101/configs}
 O=$E/configs/eval-$T; L=$O/logs; mkdir -p $L
 OUT=/workspace/data/ae-runs/$NAME
