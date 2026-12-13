@@ -147,6 +147,86 @@ def test_qwen3_positions_reject_invalid_audio_spans(spans):
         model.get_mrope_input_positions(list(range(12)), features)
 
 
+@pytest.fixture
+def qwen3_context(monkeypatch):
+    from tokenizers import Tokenizer
+    from tokenizers.models import WordLevel
+    from transformers import PreTrainedTokenizerFast, WhisperFeatureExtractor
+    from transformers.models.qwen3_asr import (
+        Qwen3ASRFeatureExtractor,
+        Qwen3ASRProcessor,
+    )
+    from vllm.config.multimodal import MultiModalConfig
+    from vllm.multimodal.processing.context import InputProcessingContext
+
+    vocab = {"[UNK]": 0, "[PAD]": 1, "<audio>": 2, "<bos>": 3, "<eos>": 4}
+    tokenizer = PreTrainedTokenizerFast(
+        tokenizer_object=Tokenizer(WordLevel(vocab=vocab, unk_token="[UNK]")),
+        unk_token="[UNK]", pad_token="[PAD]",
+        extra_special_tokens={"audio_token": "<audio>", "audio_bos_token": "<bos>", "audio_eos_token": "<eos>"},
+    )
+
+    def make_context(native=False):
+        extractor = Qwen3ASRFeatureExtractor() if native else WhisperFeatureExtractor(feature_size=128)
+        hf_processor = Qwen3ASRProcessor(feature_extractor=extractor, tokenizer=tokenizer)
+        monkeypatch.setattr(InputProcessingContext, "get_hf_processor", lambda *args, **kwargs: hf_processor)
+        config = MultiModalConfig()
+        model = SimpleNamespace(
+            model="local", dtype=torch.float32, multimodal_config=config, get_multimodal_config=lambda: config,
+        )
+        return InputProcessingContext(model, tokenizer)
+
+    return make_context
+
+
+@pytest.mark.parametrize("native", [False, True])
+def test_qwen3_audio_request_options_match_scoped_options(native, qwen3_context):
+    from vllm.multimodal.processing.context import TimingContext
+    from vllm.multimodal.processing.inputs import ProcessorInputs
+
+    from open_audio_llm.integrations.vllm.plugin.qwen3_asr_embeds import (
+        Qwen3ASREmbedDummyInputsBuilder,
+        Qwen3ASREmbedMultiModalProcessor,
+        Qwen3ASREmbedProcessingInfo,
+    )
+
+    info = Qwen3ASREmbedProcessingInfo(qwen3_context(native))
+    processor = Qwen3ASREmbedMultiModalProcessor(info, Qwen3ASREmbedDummyInputsBuilder(info))
+    clips = [np.linspace(-1, 1, size, dtype=np.float32) for size in (17000, 1281)]
+    items = info.parse_mm_data({"audio": clips}, validate=False)
+    options = {"truncation": True, "max_length": 16001}
+    for kwargs in ({"audio_kwargs": options}, options, {"max_length": 3200, "audio_kwargs": options}):
+        inputs = ProcessorInputs(prompt=[2, 2], mm_data_items=items, hf_processor_mm_kwargs=kwargs)
+        result = processor.apply(inputs, TimingContext(enabled=False))
+        lengths = result["mm_kwargs"].get_data()["audio_feature_lengths"]
+        assert lengths.tolist() == [101, 50 if native else 9]
+        assert [slot.length for slot in result["mm_placeholders"]["audio"]] == [14, 7 if native else 2]
+    info.ctx.get_mm_config().mm_processor_kwargs = options
+    for kwargs, expected in [({}, 101), ({"truncation": False}, 107), ({"max_length": 12801}, 81)]:
+        inputs = ProcessorInputs(prompt=[2, 2], mm_data_items=items, hf_processor_mm_kwargs=kwargs)
+        result = processor.apply(inputs, TimingContext(enabled=False))
+        assert result["mm_kwargs"].get_data()["audio_feature_lengths"][0].item() == expected
+
+
+def test_tsasr_audio_options_preserve_request_split(qwen3_context, monkeypatch):
+    from vllm.multimodal.processing.context import TimingContext
+    from vllm.multimodal.processing.inputs import ProcessorInputs
+
+    from open_audio_llm.tsasr import vllm_backend as backend
+
+    monkeypatch.setenv("AMPHION_TSASR_INSERT_SEP", "1")
+    info = backend.Qwen3ASRProcessingInfo(qwen3_context())
+    processor = backend.Qwen3ASRMultiModalProcessor(info, backend.Qwen3ASRDummyInputsBuilder(info))
+    audio = np.linspace(-1, 1, 17000, dtype=np.float32)
+    items = info.parse_mm_data({"audio": [audio]}, validate=False)
+    inputs = ProcessorInputs(prompt=[2], mm_data_items=items, hf_processor_mm_kwargs={"enroll_seconds": 0.1})
+    result = processor.apply(inputs, TimingContext(enabled=False))
+    data = result["mm_kwargs"].get_data()
+    assert data["enroll_feature_lengths"].tolist() == [10]
+    assert data["audio_feature_lengths"].tolist() == [107]
+    assert result["mm_placeholders"]["audio"][0].length == 16
+
+
 def test_amphion_spec_handles_raw_audio_without_tokenizing_text():
     from vllm.multimodal.parse import MultiModalDataParser
 

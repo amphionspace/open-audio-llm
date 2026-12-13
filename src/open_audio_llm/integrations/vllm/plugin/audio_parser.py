@@ -1,9 +1,12 @@
 """Normalize raw audio before vLLM resamples the last axis."""
 
 from transformers import WhisperFeatureExtractor
-from vllm.model_executor.models.qwen3_asr import Qwen3ASRMultiModalDataParser
+from vllm.model_executor.models.qwen3_asr import (
+    Qwen3ASRMultiModalDataParser,
+    Qwen3ASRMultiModalProcessor,
+)
 from vllm.multimodal.audio import AudioSpec, normalize_audio
-from vllm.multimodal.parse import MultiModalDataParser
+from vllm.multimodal.parse import AudioProcessorItems, MultiModalDataParser
 from vllm.transformers_utils.repo_utils import get_hf_file_to_dict
 
 
@@ -25,3 +28,11 @@ class MonoAudioDataParser(MultiModalDataParser):
 
 class MonoQwen3ASRDataParser(Qwen3ASRMultiModalDataParser, MonoAudioDataParser):
     """Keep native Qwen3-ASR feature dictionaries and downmix raw clips."""
+
+
+class Qwen3AudioProcessor(Qwen3ASRMultiModalProcessor):
+    def _get_hf_mm_inputs(self, mm_items, hf_kwargs):
+        """Resolve audio limits before vLLM adds truncation=False for dummy text."""
+        if isinstance(mm_items.get("audio"), AudioProcessorItems):
+            hf_kwargs = self.info._merge_and_resolve_mm_processor_kwargs(hf_kwargs)
+        return super()._get_hf_mm_inputs(mm_items, hf_kwargs)
