@@ -174,6 +174,7 @@ def test_model_save_load():
         for fname in [
             "configuration_amphion_asr.py",
             "modeling_amphion_asr.py",
+            "qwen3_audio.py",
             "processing_amphion_asr.py",
         ]:
             shutil.copy2(src_dir / fname, Path(tmpdir) / fname)
@@ -264,6 +265,7 @@ def test_automodel_from_pretrained():
         for fname in [
             "configuration_amphion_asr.py",
             "modeling_amphion_asr.py",
+            "qwen3_audio.py",
             "processing_amphion_asr.py",
         ]:
             shutil.copy2(src_dir / fname, Path(tmpdir) / fname)

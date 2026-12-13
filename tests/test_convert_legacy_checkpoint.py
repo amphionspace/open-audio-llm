@@ -111,8 +111,8 @@ def test_amphion_export_preserves_base_vocabulary(tmp_path, monkeypatch, vocab_s
         torch.testing.assert_close(outputs[:vocab_size], base.get_output_embeddings().weight)
 
 
-@pytest.mark.parametrize("tied", [False, True])
-def test_amphion_export_loads_with_auto_model(tmp_path, monkeypatch, tied):
+@pytest.mark.parametrize("tied, window", [(False, 50), (True, 50), (False, 52)])
+def test_amphion_export_loads_with_auto_model(tmp_path, monkeypatch, tied, window):
     if not importlib.util.find_spec("transformers.models.qwen3_asr"):
         pytest.importorskip("qwen_asr")
     from open_audio_llm.audio.qwen3_asr import Qwen3ASRAudioTower
@@ -124,6 +124,8 @@ def test_amphion_export_loads_with_auto_model(tmp_path, monkeypatch, tied):
         "d_model": 32, "encoder_layers": 1, "encoder_attention_heads": 4,
         "encoder_ffn_dim": 64, "downsample_hidden_size": 8, "output_dim": 16,
     }
+    if window != 50:
+        config.update(n_window=window, n_window_infer=4 * window)
     tower = Qwen3ASRAudioTower(config).eval()
     projector = MLPDownsampleConnector(ConnectorConfig(input_dim=32, output_dim=16, downsample_rate=1))
     state = {f"encoder_projector.{key}": value for key, value in projector.state_dict().items()}
@@ -144,6 +146,7 @@ def test_amphion_export_loads_with_auto_model(tmp_path, monkeypatch, tied):
     with torch.inference_mode():
         expected = tower(features, lengths)
         actual = model._encode(features, lengths)
+    assert actual[1].tolist() == [14 if window == 50 else 13, 4]
     torch.testing.assert_close(actual, expected)
 
 

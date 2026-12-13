@@ -280,18 +280,20 @@ class AmphionASRMultiModalProcessor(
 
     @staticmethod
     def _encoder_output_lengths(
-        input_lengths: int, encoder_type: str,
+        input_lengths: int, config,
     ) -> int:
+        encoder_type = getattr(config, "encoder_type", "qwen3asr")
         if encoder_type == "zipformer":
             from open_audio_llm.integrations.hf.modeling_amphion_asr import (
                 ZipformerAudioEncoderWrapper,
             )
 
             return ZipformerAudioEncoderWrapper.get_output_lengths(input_lengths)
-        # qwen3asr / qwen3omni / qwen3omni_captioner
-        leave = input_lengths % 100
-        feat = (leave - 1) // 2 + 1
-        return ((feat - 1) // 2 + 1 - 1) // 2 + 1 + (input_lengths // 100) * 13
+        window = 50
+        if encoder_type == "qwen3asr":
+            encoder = getattr(config, "audio_encoder_config", {})
+            window = encoder.get("n_window", 50) if isinstance(encoder, dict) else getattr(encoder, "n_window", 50)
+        return Qwen3ASRAudioTower.get_output_lengths(input_lengths, window)
 
     def _get_prompt_updates(
         self,
@@ -312,7 +314,6 @@ class AmphionASRMultiModalProcessor(
             if isinstance(proj_cfg, dict)
             else getattr(proj_cfg, "downsample_rate", 1)
         )
-        encoder_type = getattr(config, "encoder_type", "qwen3asr")
 
         def get_embed_len(item_idx: int) -> int | None:
             if audio_embeds is None:
@@ -333,7 +334,7 @@ class AmphionASRMultiModalProcessor(
                 if audio_lens is None or item_idx >= len(audio_lens):
                     raise ValueError(f"Missing audio length or embedding at index {item_idx}")
                 raw_mel_len = int(audio_lens[item_idx])
-                token_len = self._encoder_output_lengths(raw_mel_len, encoder_type) // downsample_rate
+                token_len = self._encoder_output_lengths(raw_mel_len, config) // downsample_rate
             if token_len < 1:
                 raise ValueError(f"Audio at index {item_idx} is too short for the configured encoder and projector")
             return [speech_token_id] * token_len
