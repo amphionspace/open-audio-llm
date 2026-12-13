@@ -143,6 +143,8 @@ def load_enroll_wav(
         start_sec=enroll_start_sec,
         duration_sec=enroll_sec,
     )
+    if not len(wav):
+        raise ValueError("TS-ASR cannot pad an empty enrollment")
     if enroll_nopad_enabled():
         return wav
     n_enroll = int(round(enroll_sec * sr))
@@ -196,14 +198,21 @@ def concat_enroll_mix(
     """Eval/HTTP transport only. Training extracts Mel from each clip separately."""
     if enroll_sec is None:
         enroll_sec = configured_enroll_sec()
+    split = transport_split_samples(enroll_sec, sr=sr)
+    n_sil = max(0, int(round(silence_sec * sr)))
+    if max_samples and max_samples <= split + n_sil:
+        raise ValueError("max_samples must leave room for mixture audio after enrollment and silence")
     enroll = load_enroll_wav(
         enroll_path,
         enroll_sec=enroll_sec,
         sr=sr,
         enroll_start_sec=enroll_start_sec,
     )
+    if len(enroll) != split:
+        raise ValueError("TS-ASR enrollment length does not match enroll_sec with padding disabled")
     mix = load_mix_wav(mix_path, sr=sr, max_samples=0)
-    n_sil = int(round(silence_sec * sr))
+    if not len(mix):
+        raise ValueError("TS-ASR cannot pack an empty mixture")
     parts = [enroll]
     if n_sil > 0:
         parts.append(np.zeros(n_sil, dtype=np.float32))
