@@ -72,6 +72,20 @@ def test_amphion_rejects_unmatched_or_empty_audio(amphion_model, ids, lengths, e
         )
 
 
+@pytest.mark.parametrize("with_labels", [False, True])
+def test_projected_lengths_cannot_exceed_available_frames(amphion_model, with_labels):
+    ids = torch.tensor([[1, 9, 2, 9]])
+    labels = ids if with_labels else None
+    text = torch.randn(1, 4, 4)
+    features = torch.randn(2, 2, 4)
+    lengths = torch.tensor([2, 3])
+    merger = SlotMerger(amphion_model.config, hidden_size=4)
+    with pytest.raises(ValueError, match="slot 1 declares 3 projected frames but only 2"):
+        merger(features.split(1), lengths.split(1), text, ids, None, labels)
+    with pytest.raises(ValueError, match="index 1 declares 3 projected frames but only 2"):
+        amphion_model._merge_input_ids_with_speech_features(features, lengths, text, ids, None, labels)
+
+
 def test_amphion_only_injects_configured_boundaries(amphion_model):
     amphion_model.config = AmphionASRConfig(default_speech_token_id=9, start_speech_token_id=0)
     ids = torch.tensor([[0, 9, 1]])
