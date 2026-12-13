@@ -54,6 +54,25 @@ def test_triton_bypass_example_uses_the_served_ts_prompt():
     assert plain[1]["content"][0]["input_audio"]["data"] == clip
 
 
+def test_triton_bypass_leaves_cache_identity_to_the_projected_frames(monkeypatch):
+    from types import SimpleNamespace
+
+    from open_audio_llm.integrations.vllm import triton_audio_embed
+
+    monkeypatch.setattr(triton_audio_embed, "tensor_to_vllm_audio_embeds_block",
+                        lambda frames, **kwargs: {"audio_embeds": frames.tolist(), **kwargs})
+    example = Path(__file__).resolve().parents[1] / "examples/serve/vllm/validate_triton_bypass.py"
+    convert = runpy.run_path(str(example))["_messages_with_triton_embeds"]
+    messages = [{"content": [{"type": "input_audio", "input_audio": {"data": "same-waveform"}}]}]
+    frames = np.zeros((2, 8), dtype=np.float32)
+    embedding = triton_audio_embed.TritonAudioEmbedding(frames, 1, [])
+    client = SimpleNamespace(infer_base64_wav=lambda data, top_k: embedding)
+    for value in (0, 1):
+        frames[0] = value
+        converted, _ = convert(messages, client=client, top_k=0)
+        assert converted[0]["content"] == [{"audio_embeds": [[value] * 8]}]
+
+
 @pytest.fixture
 def ts_extractor(monkeypatch):
     monkeypatch.setenv("AMPHION_TSASR_INSERT_SEP", "1")
