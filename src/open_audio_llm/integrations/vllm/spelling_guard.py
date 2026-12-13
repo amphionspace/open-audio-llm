@@ -8,13 +8,13 @@ from open_audio_llm.constants import NO_EXPLANATION
 
 from .confidence_gate import (
     ASR_TEXT,
-    PATH,
     _call,
     _read_request,
     _replay,
     _respond,
     _with_length,
     has_audio,
+    is_chat_request,
 )
 
 SPELLING = re.compile(r"「([^「」\n]+)」\s*[，,]\s*写作「([^「」\n]+)」")
@@ -57,7 +57,7 @@ class SpellingGuard:
         self.app = app
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or scope["method"] != "POST" or scope["path"] != PATH:
+        if not is_chat_request(scope):
             return await self.app(scope, receive, send)
         body, request = await _read_request(receive)
         if body is None:

@@ -35,9 +35,10 @@ def test_explanations_require_every_quote_and_written_form_in_the_transcript():
     assert not matches_transcript(NO_EXPLANATION + "\n</think>")
 
 
-def run_guard(request, responses):
+def run_guard(request, responses, root_path=""):
     body = json.dumps(request).encode()
-    scope = {"type": "http", "method": "POST", "path": PATH, "headers": [(b"content-length", str(len(body)).encode())]}
+    scope = {"type": "http", "method": "POST", "root_path": root_path, "path": root_path + PATH,
+             "headers": [(b"content-length", str(len(body)).encode())]}
     incoming = iter([{"type": "http.request", "body": body[:20], "more_body": True},
                      {"type": "http.request", "body": body[20:]}, {"type": "http.disconnect"}])
     calls, sent = [], []
@@ -75,7 +76,7 @@ def test_retry_once_preserves_request_and_returns_only_the_replacement(stream):
     request = {**REQUEST, "stream": stream}
     first = response_body(MISMATCH, stream)
     fallback = response_body("language Chinese<asr_text>重试结果", stream)
-    calls, status, body = run_guard(request, [(200, first), (200, fallback)])
+    calls, status, body = run_guard(request, [(200, first), (200, fallback)], root_path="/speech")
     assert calls == [request, {**request, "chat_template_kwargs": {"enable_thinking": False, "other": 1}}]
     assert (status, body) == (200, fallback)
     valid = response_body(CORRECT, stream)
