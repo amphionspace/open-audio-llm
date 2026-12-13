@@ -28,12 +28,18 @@ def target_sot_startup(*, in_process=False):
         raise
 
 
+def _tsasr_enabled() -> bool:
+    return os.environ.get("AMPHION_TSASR_INSERT_SEP", "").strip().lower() in {
+        "1", "true", "yes", "on",
+    }
+
+
 def _validate_tsasr_request_mm_kwargs(*, mm_processor_kwargs, media_io_kwargs, trust_request_mm_kwargs):
     """Allow only the TS-ASR split point through the vLLM 0.32 online request guard."""
     from vllm.entrypoints.generate.base.protocol import validate_request_mm_kwargs
     from vllm.exceptions import VLLMValidationError
 
-    if mm_processor_kwargs and mm_processor_kwargs.keys() == {"enroll_seconds"}:
+    if mm_processor_kwargs and mm_processor_kwargs.keys() == {"enroll_seconds"} and _tsasr_enabled():
         from open_audio_llm.tsasr.concat_audio import transport_split_samples
 
         try:
@@ -59,9 +65,7 @@ def register():
         os.environ.get("OPEN_AUDIO_LLM_ENABLE_LEGACY_AMPHION_ASR") == "1"
     )
     enable_funasr = os.environ.get("OPEN_AUDIO_LLM_ENABLE_FUNASR_VLLM") == "1"
-    enable_ts_sep = os.environ.get("AMPHION_TSASR_INSERT_SEP", "").strip().lower() in {
-        "1", "true", "yes", "on",
-    }
+    enable_ts_sep = _tsasr_enabled()
     enable_target_sot = os.environ.get("OPEN_AUDIO_LLM_TARGET_SOT_VLLM") == "1"
     # A plain ASR server (AMPHION_TSASR_INSERT_SEP off) serving an MTP draft: the draft has to be registered, and the
     # target has to be the in-repo Qwen3-ASR class, which carries the EAGLE proposer's hooks. With the SEP off it
