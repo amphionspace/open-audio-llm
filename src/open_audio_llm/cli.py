@@ -313,6 +313,7 @@ def execute(config, attempt):
     original = {s: signal.signal(s, forward) for s in (signal.SIGINT, signal.SIGTERM)}
     code = 1
     tracker = None
+    backfill = None
     storage = config.get("storage")
     restored = []
     try:
@@ -374,15 +375,21 @@ def execute(config, attempt):
                 stale = attempt / marker
                 if stale.exists():
                     stale.rename(attempt / f"{stale.stem}-{time.time_ns()}.json")
+
             def start_tracker():
-                with (attempt / "logs/wandb.log").open("a") as log:
-                    started = subprocess.Popen(
-                        tracked_command(config, attempt),
-                        env=tracking_env,
-                        stdout=log,
-                        stderr=subprocess.STDOUT,
-                        start_new_session=True,
-                    )
+                try:
+                    with (attempt / "logs/wandb.log").open("a") as log:
+                        started = subprocess.Popen(
+                            tracked_command(config, attempt),
+                            env=tracking_env,
+                            stdout=log,
+                            stderr=subprocess.STDOUT,
+                            start_new_session=True,
+                        )
+                except OSError as exc:
+                    status["tracking"] = TRACKING_PENDING + backfill
+                    print(f"W&B recorder could not start ({exc}); the run goes on", file=sys.stderr)
+                    return None, time.monotonic()
                 children.append(started)
                 return started, time.monotonic()
 
@@ -390,7 +397,7 @@ def execute(config, attempt):
             tracker, tracker_started = start_tracker()
             deadline = tracker_started + config["tracking"].get("startup_timeout", 180)
             verification = attempt / "wandb-start-verification.json"
-            while not verification.exists():
+            while tracker is not None and not verification.exists():
                 if interrupted:
                     raise KeyboardInterrupt()
                 if tracker.poll() is not None or time.monotonic() > deadline:
@@ -430,8 +437,8 @@ def execute(config, attempt):
             write_json(attempt / "status.json", status)
             while process.poll() is None:
                 if (
-                    tracker is not None
-                    and tracker.poll() is not None
+                    backfill is not None
+                    and (tracker is None or tracker.poll() is not None)
                     and not interrupted
                     and time.monotonic() - tracker_started >= TRACKER_RESTART_SECONDS
                 ):
@@ -475,16 +482,17 @@ def execute(config, attempt):
             status["execution"] = "interrupted"
         status.update(ended=now(), exit_code=code)
         write_json(attempt / "status.json", status)
-        if tracker is not None:
+        if backfill is not None:
             # also when the recorder is dead: a later backfill run stops at this marker
             write_json(attempt / "tracking-stop.json", {"exit_code": code})
-            if tracker.poll() is None:
+            if tracker is not None and tracker.poll() is None:
                 try:
                     tracker.wait(timeout=config["tracking"].get("finish_timeout", 90))
                 except subprocess.TimeoutExpired:
                     os.killpg(tracker.pid, signal.SIGTERM)
             if (
-                tracker.poll() != 0
+                tracker is None
+                or tracker.poll() != 0
                 or not (attempt / "wandb-verification.json").exists()
             ):
                 status["tracking"] = TRACKING_PENDING + backfill

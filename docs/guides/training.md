@@ -143,7 +143,7 @@ Qwen3-ASR（`--model_type amphion_asr_1.7b`）用 `--reward_funcs qwen3_asr_accu
 
 GRPO 在数据、种子、并行度和批次配置不变时，默认接续原来的 prompt 采样顺序和组内位置。未保存的 rollout 会用恢复后的模型重新生成，不保证生成内容逐字相同。显式设置 `--ignore_data_skip true` 时不恢复采样位置。
 
-每次训练和评测同步启动 CPU W&B 记录器。只有远端 run URL 和启动指标核验通过后，才启动任务；退出后再次核验上传指标和远端结束状态。默认 entity 为 `1016097967-amphion`，project 为 `open-audio-llm`。
+训练和评测必须启用 CPU W&B 记录器。默认 entity 为 `1016097967-amphion`，project 为 `open-audio-llm`。记录器启动失败或启动核验超时时，主任务继续执行。结束后请检查 `status.json` 的 `tracking` 字段，未核实的记录按[实验指南](experiments.md)补录。
 
 历史 2026-09-11 GRPO 检查使用 Python 3.11.15、torch 2.10.0+cu128、Transformers 4.57.6、ms-swift 4.1.1、TRL 0.29.1、DeepSpeed 0.18.9、PEFT 0.18.1。单卡 ZeRO-2 LoRA 完成 2 步，loss 为 0.707788 / 0.710823；168 个 adapter 张量发生变化。历史本地生成验证不代表新的 vLLM rollout 已完成端到端验证，也不代表识别能力提升。
 
