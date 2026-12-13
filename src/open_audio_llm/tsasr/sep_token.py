@@ -17,44 +17,41 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from open_audio_llm.integrations.hf.qwen3_audio import qwen3_output_lengths
+
 SEP_TOKENS = 1
 SEP_INIT_STD = 0.02
 _ENV_INSERT = "AMPHION_TSASR_INSERT_SEP"
 
 
-def conv_token_count(n_frames: int) -> int:
+def conv_token_count(n_frames: int, n_window: int = 50) -> int:
     """Whisper conv + chunked encoder token count (no SEP)."""
-    n_frames = int(n_frames)
-    leave = n_frames % 100
-    feat_lengths = (leave - 1) // 2 + 1
-    return int(((feat_lengths - 1) // 2 + 1 - 1) // 2 + 1 + (n_frames // 100) * 13)
+    return qwen3_output_lengths(int(n_frames), n_window)
 
 
-def feat_extract_output_lengths(input_lengths: torch.Tensor) -> torch.Tensor:
+def feat_extract_output_lengths(input_lengths: torch.Tensor, n_window: int = 50) -> torch.Tensor:
     """Tensor form of ``conv_token_count`` (same formula as Qwen3-ASR)."""
-    input_lengths = input_lengths.to(dtype=torch.long)
-    leave = input_lengths % 100
-    feat_lengths = (leave - 1) // 2 + 1
-    return ((feat_lengths - 1) // 2 + 1 - 1) // 2 + 1 + (input_lengths // 100) * 13
+    return qwen3_output_lengths(input_lengths.long(), n_window)
 
 
 def audio_token_count(
     n_frames: int,
     insert_sep: bool,
     enroll_n_frames: int = 0,
+    n_window: int = 50,
 ) -> int:
     """LLM audio-pad count.
 
-    TS-ASR: ``conv(enroll) + 1 + conv(mix)``. When enroll is a multiple of 100
+    TS-ASR: ``conv(enroll) + 1 + conv(mix)``. When enroll is a multiple of ``2 * n_window``
     frames this equals ``conv(enroll+mix) + 1``.
     """
     n_frames = int(n_frames)
     enroll = int(enroll_n_frames or 0)
     if insert_sep and enroll > 0:
         mix = max(n_frames - enroll, 0)
-        return conv_token_count(enroll) + SEP_TOKENS + conv_token_count(mix)
-    n = conv_token_count(n_frames)
-    return n + SEP_TOKENS if insert_sep else n
+        return conv_token_count(enroll, n_window) + SEP_TOKENS + conv_token_count(mix, n_window)
+    count = conv_token_count(n_frames, n_window)
+    return count + SEP_TOKENS if insert_sep else count
 
 
 def tsasr_sep_enabled() -> bool:
@@ -77,21 +74,28 @@ def default_enroll_n_frames(
     return int(round(float(enroll_sec) * sr)) // int(hop_length)
 
 
+def _clip_padding(extractor, samples):
+    if samples <= extractor.n_fft // 2:
+        return {"padding": "max_length", "max_length": max(extractor.n_fft, extractor.hop_length)}
+    if samples % extractor.hop_length:
+        return {"padding": True, "pad_to_multiple_of": extractor.hop_length}
+    return {}
+
+
 def extract_wav_mel(feature_extractor, wav, sampling_rate: int | None = None, device: str = "cpu"):
     """One clip -> cropped Mel ``(1, n_mels, T)`` plus mask and T (STFT on ``device``)."""
-    import numpy as np
+    from .concat_audio import mono_waveform
 
     sr = int(sampling_rate or getattr(feature_extractor, "sampling_rate", 16000))
-    wav = np.asarray(wav, dtype=np.float32).reshape(-1)
-    hop = int(getattr(feature_extractor, "hop_length", 160))
+    wav = mono_waveform(wav)
     if wav.size == 0:
-        wav = np.zeros(hop * 8, dtype=np.float32)
+        raise ValueError("Cannot extract TS-ASR features from empty audio")
     out = feature_extractor(
         [wav],
         sampling_rate=sr,
         return_attention_mask=True,
         return_tensors="pt",
-        padding=True,
+        **({"padding": True} | _clip_padding(feature_extractor, wav.size)),
         truncation=False,
         device=device,
     )
@@ -111,24 +115,35 @@ def extract_enroll_mix_mel(
     return torch.cat([e_f, m_f], dim=-1), torch.cat([e_m, m_m], dim=-1), e_len
 
 
-def _iter_raw_wavs(raw_speech):
+def _iter_raw_wavs(raw_speech, sampling_rate=16000):
     import numpy as np
+
+    from .concat_audio import mono_waveform
+
+    def is_rate_pair(item):
+        return (isinstance(item, (list, tuple)) and len(item) == 2
+                and not np.isscalar(item[0]) and np.isscalar(item[1]))
 
     if torch.is_tensor(raw_speech):
         raw_speech = raw_speech.detach().cpu().numpy()
-    if isinstance(raw_speech, np.ndarray) and raw_speech.ndim == 1:
-        yield np.asarray(raw_speech, dtype=np.float32).reshape(-1)
-        return
-    if not isinstance(raw_speech, (list, tuple)):
-        yield np.asarray(raw_speech, dtype=np.float32).reshape(-1)
-        return
+    if isinstance(raw_speech, np.ndarray):
+        if raw_speech.ndim > 2:
+            raise ValueError("Expected a mono waveform or a batch of mono waveforms")
+        if raw_speech.ndim == 1:
+            raw_speech = [raw_speech]
+    elif isinstance(raw_speech, (list, tuple)) and raw_speech and (
+        np.isscalar(raw_speech[0]) or is_rate_pair(raw_speech)
+    ):
+        raw_speech = [raw_speech]
     for item in raw_speech:
         wav = item
-        if isinstance(item, (list, tuple)) and len(item) == 2:
-            wav = item[0]
+        if is_rate_pair(item):
+            wav, rate = item
+            if rate != sampling_rate:
+                raise ValueError(f"TS-ASR audio rate {rate} != {sampling_rate}")
         if torch.is_tensor(wav):
             wav = wav.detach().cpu().numpy()
-        yield np.asarray(wav, dtype=np.float32).reshape(-1)
+        yield mono_waveform(wav)
 
 
 def _crop_fe_item(out, index: int = 0):
@@ -204,47 +219,55 @@ def install_independent_mel_fe() -> None:
     def wrapped(self, raw_speech, *args, **kwargs):
         if not tsasr_sep_enabled():
             return orig(self, raw_speech, *args, **kwargs)
-        wavs = list(_iter_raw_wavs(raw_speech))
+        import numpy as np
+
+        wavs = list(_iter_raw_wavs(raw_speech, self.sampling_rate))
         if not wavs:
             return orig(self, raw_speech, *args, **kwargs)
+        if args:
+            from inspect import signature
+
+            bound = signature(orig).bind(self, raw_speech, *args, **kwargs)
+            kwargs = bound.arguments
+            del kwargs["self"], kwargs["raw_speech"]
+            kwargs.update(kwargs.pop("kwargs", {}))
+        return_mask = kwargs.get("return_attention_mask")
+        kwargs["return_attention_mask"] = True
         sr = kwargs.get("sampling_rate") or getattr(self, "sampling_rate", 16000)
+        limit = (kwargs.get("max_length") or self.n_samples) if kwargs.get("truncation", True) else None
         feats, masks, enroll_lens = [], [], []
         request_sec = REQUEST_ENROLL_SEC.get()
         first_out = None
         for wav in wavs:
-            # vLLM 0.18 padded the concat waveform to a whole hop before calling the HF
-            # processor; 0.32 does not. Pad here for every caller, including native inference.
-            pad = -wav.size % self.hop_length
-            if pad:
-                import numpy as np
-
-                wav = np.pad(wav, (0, pad))
-            enroll, mix = split_enroll_mix_wav(wav, enroll_sec=request_sec, sr=int(sr))
-            e_out = orig(self, [enroll], *args, **kwargs)
+            enroll, mix = split_enroll_mix_wav(
+                wav, enroll_sec=request_sec, sr=int(sr), hop_length=self.hop_length,
+            )
+            if limit is not None:
+                enroll, mix = enroll[:limit], mix[:limit]
+            e_out = orig(self, [enroll], **(kwargs | _clip_padding(self, enroll.size)))
             if first_out is None:
                 first_out = e_out
             e_f, e_m = _crop_fe_item(e_out, 0)
             enroll_lens.append(int(e_m.sum()))
-            if mix.shape[0] > 0:
-                m_out = orig(self, [mix], *args, **kwargs)
-                m_f, m_m = _crop_fe_item(m_out, 0)
-                if torch.is_tensor(e_f):
-                    feats.append(torch.cat([e_f, m_f], dim=-1))
-                    masks.append(torch.cat([e_m, m_m], dim=-1))
-                else:
-                    import numpy as np
-
-                    feats.append(np.concatenate([e_f, m_f], axis=-1))
-                    masks.append(np.concatenate([e_m, m_m], axis=-1))
+            m_out = orig(self, [mix], **(kwargs | _clip_padding(self, mix.size)))
+            m_f, m_m = _crop_fe_item(m_out, 0)
+            if torch.is_tensor(e_f):
+                feats.append(torch.cat([e_f, m_f], dim=-1))
+                masks.append(torch.cat([e_m, m_m], dim=-1))
             else:
-                feats.append(e_f)
-                masks.append(e_m)
+                feats.append(np.concatenate([e_f, m_f], axis=-1))
+                masks.append(np.concatenate([e_m, m_m], axis=-1))
         stacked_f, stacked_m = _pad_stack_mel(feats, masks)
         out = _replace_fe_out(first_out, stacked_f, stacked_m)
+        if not return_mask:
+            out.pop("attention_mask")
         if request_sec is not None:
             # Mel frames of each item's enrollment, so the vLLM encoder splits every
             # item where its own enrollment ends. Native inference keeps the old keys.
-            out["enroll_feature_lengths"] = torch.tensor(enroll_lens, dtype=torch.long)
+            if torch.is_tensor(stacked_f):
+                out["enroll_feature_lengths"] = torch.tensor(enroll_lens, dtype=torch.long)
+            else:
+                out["enroll_feature_lengths"] = np.asarray(enroll_lens, dtype=np.int64)
         return out
 
     wrapped._ts_indep_mel = True
@@ -311,7 +334,7 @@ def transformer_window_aftercnn(tower: nn.Module) -> int:
     """cu_seqlens window size after conv. Independent of enroll/mix split."""
     chunk_frames = int(tower.n_window) * 2
     factor = int(tower.n_window_infer) // chunk_frames
-    return conv_token_count(chunk_frames) * factor
+    return conv_token_count(chunk_frames, tower.n_window) * factor
 
 
 def expand_enroll_mix_lens(feature_lens, enroll_n_frames):
@@ -389,7 +412,7 @@ def conv_pack_features(tower: nn.Module, input_features: torch.Tensor, feature_l
     # Length arithmetic stays where the lengths are: host lengths (vLLM) need no GPU sync for
     # the .item()/.tolist() calls below; device lengths (training) behave as before.
     feature_lens = feature_lens.to(dtype=torch.long)
-    aftercnn_lens = feat_extract_output_lengths(feature_lens)
+    aftercnn_lens = feat_extract_output_lengths(feature_lens, tower.n_window)
     chunk_size = int(tower.n_window) * 2
     chunk_num = torch.ceil(feature_lens / chunk_size).long()
     chunk_lengths = torch.tensor(
@@ -403,7 +426,7 @@ def conv_pack_features(tower: nn.Module, input_features: torch.Tensor, feature_l
 
     chunk_list = input_features.T.split(chunk_lengths.tolist(), dim=0)
     padded_feature = nn.utils.rnn.pad_sequence(chunk_list, batch_first=True).transpose(1, 2)
-    feature_lens_after_cnn = feat_extract_output_lengths(chunk_lengths)
+    feature_lens_after_cnn = feat_extract_output_lengths(chunk_lengths, tower.n_window)
     padded_mask_after_cnn = nn.utils.rnn.pad_sequence(
         [
             torch.ones(int(length), dtype=torch.bool, device=padded_feature.device)

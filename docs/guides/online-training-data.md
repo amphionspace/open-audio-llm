@@ -54,7 +54,6 @@ Catalog + roots → Lhotse cut / AudioRecord 元数据
 ## 配置和启动
 
 ```bash
-pip install -e /222042021/mingdong/workspace/audio-data-contract
 pip install -e '.[swift,data,hf]'
 
 open-audio-llm train --config examples/configs/train/sft.yaml --dry-run

@@ -10,10 +10,10 @@ from open_audio_llm.registry import connector_registry
 
 
 class SwooshR(nn.Module):
-    """Pure PyTorch SwooshR approximation used to avoid k2 as a hard dependency."""
+    """Pure PyTorch SwooshR matching the AmphionASR projector."""
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return torch.log1p(torch.exp(x - 1.0)) - 0.08 * x - 0.035
+        return nn.functional.softplus(x - 1.0) - 0.08 * x - 0.313261687
 
 
 @connector_registry.register("mlp_downsample")

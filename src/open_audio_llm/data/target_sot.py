@@ -11,6 +11,8 @@ from dataclasses import dataclass, replace
 
 from audio_data_contract import AudioRef, AudioSlot
 
+from open_audio_llm.sot_prompts import target_prompt
+
 from .sot import TIMESTAMP_FORMAT
 
 TARGET_FORMAT = "target_speaker_timestamps_v1"
@@ -37,15 +39,6 @@ class EnrollmentConfig:
             raise ValueError("Unknown enrollment mode")
         if not 0 <= self.absent_probability <= 1 or not 0 <= self.probability <= 1:
             raise ValueError("Enrollment probabilities must be in [0, 1]")
-
-
-def target_prompt(count, mode):
-    if not 1 <= count <= 3 or mode not in {"all", "targets_only"}:
-        raise ValueError("Expected 1--3 enrollments and all/targets_only mode")
-    prefix = (f"前 {count} 段音频为参考说话人，依次编号 T1 至 T{count}，最后一段为待转写音频。\n")
-    scope = ("仅转写参考说话人的发言，" if mode == "targets_only" else
-             "转写所有人的发言，其他说话人按首次发声编号 S1、S2……。\n")
-    return prefix + scope + "每次发言一行：[编号][开始秒-结束秒] 文本。"
 
 
 def parse_target_segments(text, duration, *, count=3, mode="all"):

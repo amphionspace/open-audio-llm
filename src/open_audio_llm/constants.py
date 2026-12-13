@@ -15,3 +15,4 @@ SPECIAL_TOKENS = [
 ]
 
 IGNORE_TOKEN_ID = -100
+NO_EXPLANATION = "这段没有说明字怎么写。"

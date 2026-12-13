@@ -40,10 +40,11 @@ def native_language(language: str) -> str:
 def _wav_bytes(waveform, sampling_rate):
     from io import BytesIO
 
-    import soundfile as sf
+    import numpy as np
+    from scipy.io import wavfile
 
     buffer = BytesIO()
-    sf.write(buffer, waveform, sampling_rate, format="WAV", subtype="FLOAT")
+    wavfile.write(buffer, sampling_rate, np.asarray(waveform, dtype=np.float32))
     return buffer.getvalue()
 
 
@@ -52,7 +53,9 @@ def _clip_samples(value, sampling_rate):
     import numpy as np
 
     if isinstance(value, np.ndarray):
-        return np.ascontiguousarray(value, dtype=np.float32).reshape(-1), True
+        from open_audio_llm.tsasr.concat_audio import mono_waveform
+
+        return mono_waveform(value), True
     from io import BytesIO
 
     import soundfile as sf

@@ -1054,7 +1054,11 @@ def test_grpo_resume_keeps_prompt_order(world_size, shuffle, accumulation, globa
     assert actual == expected[consumed:]
 
 
-def test_grpo_deepspeed_scheduler_keeps_parameter_groups_aligned():
+@pytest.mark.parametrize("model_type, audio_ids", [
+    ("amphion_asr_1.7b", {"<|audio_start|>": 151669, "<|audio_end|>": 151670, "<|audio_pad|>": 151676}),
+    ("audio_llm", {"<start_speech>": 8, "<end_speech>": 10, "<speech>": 9}),
+])
+def test_grpo_deepspeed_scheduler_keeps_parameter_groups_aligned(model_type, audio_ids):
     from open_audio_llm.integrations.ms_swift.train import CatalogTrainingMixin
 
     parameter = torch.nn.Parameter(torch.ones(1))
@@ -1079,8 +1083,7 @@ def test_grpo_deepspeed_scheduler_keeps_parameter_groups_aligned():
         pass
 
     pipeline = Pipeline()
-    pipeline.args = SimpleNamespace(rlhf_type="grpo", _catalog_config={"train": [{}]})
-    audio_ids = {"<|audio_start|>": 151669, "<|audio_end|>": 151670, "<|audio_pad|>": 151676}
+    pipeline.args = SimpleNamespace(rlhf_type="grpo", model_type=model_type, _catalog_config={"train": [{}]})
     tokenizer = SimpleNamespace(unk_token_id=None, convert_tokens_to_ids=lambda tokens: [audio_ids[t] for t in tokens])
     generation_config = SimpleNamespace(suppress_tokens=None)
     trainer = SimpleNamespace(
@@ -1904,7 +1907,11 @@ def test_mixture_channel_ref_reads_one_microphone(catalog_config, tmp_path):
     np.testing.assert_allclose(waveform, np.full(sr // 2, 0.5), atol=1e-6)
 
 
-def test_catalog_to_real_template_and_model_backward(catalog_config):
+@pytest.mark.parametrize("speech_tokens", [
+    ("<start_speech>", "<speech>", "<end_speech>"),
+    ("<|audio_start|>", "<|audio_pad|>", "<|audio_end|>"),
+])
+def test_catalog_to_real_template_and_model_backward(catalog_config, speech_tokens):
     from swift.template import TemplateMeta
     from tokenizers import Tokenizer
     from tokenizers.models import WordLevel
@@ -1921,9 +1928,7 @@ def test_catalog_to_real_template_and_model_backward(catalog_config):
         "<|im_end|>",
         "<start_text>",
         "<end_text>",
-        "<start_speech>",
-        "<speech>",
-        "<end_speech>",
+        *speech_tokens,
     ]
     vocab = {token: i for i, token in enumerate(tokens)}
     backend = Tokenizer(WordLevel(vocab, unk_token="[UNK]"))
@@ -1950,11 +1955,11 @@ def test_catalog_to_real_template_and_model_backward(catalog_config):
             "n_head": 1,
             "vocab_size": len(tokens),
         },
-        default_speech_token_id=vocab["<speech>"],
+        default_speech_token_id=vocab[speech_tokens[1]],
         start_text_token_id=vocab["<start_text>"],
         end_text_token_id=vocab["<end_text>"],
-        start_speech_token_id=vocab["<start_speech>"],
-        end_speech_token_id=vocab["<end_speech>"],
+        start_speech_token_id=vocab[speech_tokens[0]],
+        end_speech_token_id=vocab[speech_tokens[2]],
     )
     tokenizer.model_info = SimpleNamespace(
         config=config, task_type="causal_lm", max_model_len=512
@@ -1974,6 +1979,7 @@ def test_catalog_to_real_template_and_model_backward(catalog_config):
         ),
     )
     template.set_mode("train")
+    assert template.placeholder_tokens == [config.default_speech_token_id]
     dataset = CatalogSwiftDataset(catalog_config, encode=template.encode)
     batch = template.data_collator([dataset[0], dataset[1]])
     model = AudioLLMForConditionalGeneration(config)

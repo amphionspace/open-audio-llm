@@ -5,6 +5,17 @@ pytest.importorskip("rapidfuzz")
 from open_audio_llm.integrations.ms_swift.rewards import qwen3_asr
 
 
+@pytest.mark.parametrize("text, expected", [
+    ("Привет, мир!", ["привет", "мир"]),
+    ("مرحبا بالعالم", ["مرحبا", "بالعالم"]),
+    ("学Français和cafe\u0301", ["学", "français", "和", "café"]),
+    ("한국어・カナ don't Ａ１", ["한", "국", "어", "カ", "ナ", "don't", "a1"]),
+    ("、。？！・_", []),
+])
+def test_multilingual_units_preserve_words_and_cjk_boundaries(text, expected):
+    assert qwen3_asr.units(text) == expected
+
+
 def test_accuracy_scores_mixed_units_after_the_header():
     ref = "language Chinese<asr_text>我们用 Python 写代码。"
     assert qwen3_asr.accuracy(ref, ref) == 1.0
