@@ -124,9 +124,9 @@ def stream_problems(stream):
     return problems
 
 
-def _risk_problems(data_config, accepted, what):
+def _risk_problems(data_config, accepted, what, *, cache_steps=()):
     try:
-        risks = catalog_risks(data_config)
+        risks = catalog_risks(data_config, cache_steps=cache_steps)
     except (ImportError, RuntimeError, OSError, KeyError, ValueError) as exc:
         return [f"{what}: cannot load catalog inputs ({exc})"]
     accepted = accepted or {}
@@ -134,17 +134,26 @@ def _risk_problems(data_config, accepted, what):
             for risk, src in sorted(risks.items()) if len(str(accepted.get(risk) or "").strip()) < 10]
 
 
-def catalog_risks(data_config):
+def catalog_risks(data_config, *, cache_steps=()):
     """{risk: [dataset@version ...]} of the train sources of a data config (audio-data-contract provenance)."""
     import audio_data_contract as adc
 
     if not hasattr(adc, "provenance_of"):
         raise RuntimeError("audio-data-contract has no provenance_of (needs amphionspace/audio-data-contract#462)")
-    path = Path(data_config)
+    path = Path(data_config).resolve()
     config = yaml.safe_load(path.read_text())
-    if config.get("roots"):
-        adc.load_roots(path.parent / config["roots"])
+    roots = adc.load_roots(path.parent / config["roots"]) if config.get("roots") else None
     catalog = adc.load_catalog(path.parent / config["catalog"])
+    if cache_steps:
+        from .data.catalog_inputs import manifest_paths, replay_quotas
+
+        if roots is None or not config.get("metadata_cache"):
+            raise ValueError(f"Set roots and metadata_cache in {path}")
+        if config.get("replay") is not None and any(step.get("arguments", {}).get("--preflight-report") for step in cache_steps):
+            replay_quotas(config["replay"], config["train"], drop_last=config.get("batching", {}).get("drop_last", False))
+        for source in config["train"] + config.get("validation", []):
+            for manifest in manifest_paths(catalog, roots, source):
+                manifest.stat()
     risks = {}
     for item in config.get("train", []):
         key = f"{item['dataset_id']}@{item['version']}"
@@ -210,13 +219,15 @@ def launch_problems(config):
     return problems
 
 
-def data_risk_problems(config):
+def data_risk_problems(config, *, before_submission=False):
     """Accepted provenance risks of data.config and of every stream's data_config. The launcher runs this right before
     the trainer starts (on the frozen data config, where the catalog is readable), not when a recipe is only loaded."""
     if config["task"].get("kind") != "train":
         return []
     data = (config.get("data") or {}).get("config")
-    problems = _risk_problems(data, config.get("data_risks_accepted"), "data.config") if data else []
+    cache_steps = [step for step in config.get("preflight", [])
+                   if step.get("module") == "open_audio_llm.data.catalog_cache"] if before_submission else []
+    problems = _risk_problems(data, config.get("data_risks_accepted"), "data.config", cache_steps=cache_steps) if data else []
     for stream in config.get("data_streams") or []:
         if stream.get("data_config"):
             problems += _risk_problems(stream["data_config"], stream.get("risks_accepted"), f"data stream {stream.get('name')}")

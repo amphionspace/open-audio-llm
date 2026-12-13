@@ -634,7 +634,7 @@ def run_recipe(path, resume=None, dry_run=False):
 
                 # The node runs the launcher of runtime.pythonpath, which may predate the data gates: check the data
                 # risks here, where the catalogs are readable, before anything is submitted.
-                problems = data_risk_problems(config)
+                problems = data_risk_problems(config, before_submission=True)
                 if problems:
                     error = "Data stream gate: " + "; ".join(problems)
                     write_json(attempt / "status.json", {"execution": "failed", "error": error, "ended": now()})

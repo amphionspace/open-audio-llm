@@ -60,6 +60,8 @@ open-audio-llm train --config examples/configs/train/sft-acp.yaml             # 
 
 提交前会检查配置引用的本地文件是否在挂载路径内。配置对象存储时，预览和提交都会检查执行目录是否在 `storage.local_root` 下。从其他 worktree 复制配置后，可先用 `--dry-run` 核对路径。
 
+如果 `preflight` 包含 `open_audio_llm.data.catalog_cache`，实际提交前还会检查 `data.config` 中训练和验证索引依赖的清单路径。配置了 `--preflight-report` 和 `replay` 时，也会检查采样窗口能否覆盖每个来源。这些检查只读文件元数据，首次发现问题就停止提交。`--dry-run` 不扫描清单，索引构建和音频解码仍在节点上执行。
+
 提交成功后，执行记录的 `status.json` 写入 `cluster.job`（如 `pt-xxxxxxxx`）。任务启动后，rank 0 运行 `open-audio-llm cluster run --attempt <执行目录>`，按普通执行流程更新状态（原提交记录保留在 `history`）。其他节点等 rank 0 进入 `running` 后加入同一个 torchrun。实验编排遇到已提交的任务会停下，等它完成后再运行依赖它的任务。
 
 查看任务：

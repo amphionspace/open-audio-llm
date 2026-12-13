@@ -124,7 +124,7 @@ def test_generated_answers_are_rebuilt_from_their_segments():
 def test_data_risks_need_a_reason(monkeypatch, tmp_path):
     data = tmp_path / "data.yaml"
     data.write_text("catalog: c\ntrain: []\n")
-    monkeypatch.setattr(ds, "catalog_risks", lambda path: {"machine_text": ["emilia2@ar-train-v1-20261128"]})
+    monkeypatch.setattr(ds, "catalog_risks", lambda path, **kwargs: {"machine_text": ["emilia2@ar-train-v1-20261128"]})
     config = {"task": {"kind": "train"}, "data": {"config": str(data)}}
     assert ds.launch_problems(config) == []  # loading a recipe does not read catalogs
     assert "machine_text" in ds.data_risk_problems(config)[0]

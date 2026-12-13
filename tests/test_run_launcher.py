@@ -1134,11 +1134,56 @@ def test_cluster_train_checks_data_risks_before_submitting(tmp_path, monkeypatch
     path, _ = cluster_recipe(tmp_path)
     import open_audio_llm.data_streams as ds
 
-    monkeypatch.setattr(ds, "data_risk_problems", lambda config: ["data.config: data risk machine_text not accepted"])
+    monkeypatch.setattr(ds, "data_risk_problems", lambda config, **kwargs: ["data.config: data risk machine_text not accepted"])
     assert main(["train", "--config", str(path)]) == 2
     status = json.loads((tmp_path / "tasks/prepare/attempts/001/status.json").read_text())
     assert status["execution"] == "failed" and "machine_text" in status["error"]
     assert not (tmp_path / "sco/args").exists()
+
+
+def test_cluster_checks_catalog_cache_inputs_before_submitting(tmp_path):
+    from audio_data_contract import ArtifactRef, DatasetSpec, Split
+
+    path, config = cluster_recipe(tmp_path)
+    config["data"] = {"config": {"path": "data.yaml"}}
+    config["preflight"] = [{
+        "kind": "prepare", "module": "open_audio_llm.data.catalog_cache",
+        "arguments": {"--preflight-report": {"path": "{attempt}/report.json"}},
+    }]
+    config["data_risks_accepted"] = {
+        risk: "Only test submission with a fixture" for risk in
+        ("undeclared", "unknown_audio", "unknown_text", "unknown_speaker", "not_for_training")
+    }
+    path.write_text(yaml.safe_dump(config))
+    spec = DatasetSpec(
+        dataset_id="speech", version="1", languages=("en",), tasks=("asr",),
+        artifacts=tuple(ArtifactRef(name, "lhotse-cuts", "data", f"{name}.jsonl")
+                        for name in ("train", "dev", "unused")),
+        splits={"train": Split({"cuts": ("train",), "alternate": ("unused",)}),
+                "dev": Split({"cuts": ("dev",)})},
+    )
+    (tmp_path / "catalog.jsonl").write_text(json.dumps(spec.to_dict()))
+    (tmp_path / "roots.json").write_text(json.dumps({"data": str(tmp_path)}))
+    source = {"dataset_id": "speech", "version": "1", "split": "train", "weight": 1}
+    data = {
+        "catalog": "catalog.jsonl", "roots": "roots.json", "metadata_cache": "cache",
+        "train": [source, {**source, "weight": 99}], "validation": [{**source, "split": "dev"}],
+        "replay": {"epoch_samples": 100, "window_samples": 10},
+    }
+    attempts = tmp_path / "tasks/prepare/attempts"
+    for number, error in enumerate(("replay.window_samples", "train.jsonl", "dev.jsonl"), 1):
+        (tmp_path / "data.yaml").write_text(yaml.safe_dump(data))
+        assert main(["train", "--config", str(path)]) == 2
+        status = json.loads((attempts / f"{number:03d}/status.json").read_text())
+        assert status["execution"] == "failed" and error in status["error"]
+        assert not (tmp_path / "sco/args").exists()
+        if number == 1:
+            data["replay"]["window_samples"] = 100
+        else:
+            (tmp_path / error).touch()
+    assert main(["train", "--config", str(path)]) == 0
+    assert (tmp_path / "sco/args").exists()
+    assert not (tmp_path / "cache").exists()
 
 
 def test_cluster_rejects_paths_the_container_cannot_see(tmp_path):
