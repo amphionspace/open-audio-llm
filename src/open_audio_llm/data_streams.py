@@ -30,6 +30,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import sys
 import time
 from pathlib import Path
 
@@ -121,7 +122,7 @@ def stream_problems(stream):
 def _risk_problems(data_config, accepted, what):
     try:
         risks = catalog_risks(data_config)
-    except (RuntimeError, OSError, KeyError, ValueError) as exc:
+    except (ImportError, RuntimeError, OSError, KeyError, ValueError) as exc:
         return [f"{what}: cannot read the provenance of its data ({exc})"]
     accepted = accepted or {}
     return [f"{what}: data risk {risk} ({len(src)} sources, e.g. {', '.join(src[:3])}) is not accepted with a reason"
@@ -260,3 +261,9 @@ def check_audit(out, answers, max_bad=MAX_BAD, min_heard=MIN_HEARD):
               "summary": f"{len(judged)}/{len(items)} heard, {bad} not matching"}
     (out / "audit.json").write_text(json.dumps(result, ensure_ascii=False, indent=1))
     return result
+
+
+if __name__ == "__main__":
+    problems = data_risk_problems(yaml.safe_load(Path(sys.argv[1]).read_text()))
+    if problems:
+        raise SystemExit("; ".join(problems))

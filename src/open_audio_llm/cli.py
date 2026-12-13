@@ -382,12 +382,19 @@ def execute(config, attempt):
                 yaml.safe_dump(config, allow_unicode=True, sort_keys=False)
             )
             status["command"] = command(config, effective)
-        if config["task"]["kind"] == "train":
-            from .data_streams import data_risk_problems
-
-            problems = data_risk_problems(config)
-            if problems:
-                raise ValueError("Data stream gate: " + "; ".join(problems))
+        if config["task"]["kind"] == "train" and (
+            data.get("config") or any(stream.get("data_config") for stream in config.get("data_streams") or [])
+        ):
+            check = subprocess.run(
+                [config["runtime"]["python"], str(Path(__file__).with_name("data_streams.py")), str(effective)],
+                env={**env, "CUDA_VISIBLE_DEVICES": ""},
+                cwd=config["runtime"]["cwd"],
+                stderr=subprocess.PIPE,
+                text=True,
+                check=False,
+            )
+            if check.returncode:
+                raise ValueError(f"Data stream gate: {check.stderr.strip() or check.returncode}")
         write_json(attempt / "backend.json", backend_preflight(config, env))
         if config.get("evaluation"):
             amphion_eval_check(config, attempt)

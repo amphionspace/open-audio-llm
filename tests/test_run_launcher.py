@@ -408,6 +408,34 @@ def test_http_evaluation_checks_server_without_importing_local_model_runtime(
         backend_preflight(loaded, {})
 
 
+def test_training_checks_catalog_in_worker_environment(tmp_path, monkeypatch):
+    path, config = recipe(tmp_path)
+    config["task"]["kind"] = "train"
+    config["runtime"]["pythonpath"] = [{"path": "runtime"}]
+    config["tracking"] = {"enabled": True, "python": str(tmp_path / "missing-tracker")}
+    config["evidence"] = {"waiver": "unit test of the catalog preflight"}
+    config["data"] = {"config": {"path": "data.yaml"}}
+    (tmp_path / "data.yaml").write_text("catalog: catalog\ntrain: []\n")
+    path.write_text(yaml.safe_dump(config))
+    monkeypatch.setitem(sys.modules, "audio_data_contract", None)
+    contract = tmp_path / "runtime/audio_data_contract.py"
+    contract.parent.mkdir()
+    contract.write_text("raise ImportError('training contract unavailable')\n")
+    attempts = tmp_path / "tasks/prepare/attempts"
+    assert main(["train", "--config", str(path)]) == 1
+    status = json.loads((attempts / "001/status.json").read_text())
+    assert status["execution"] == "failed" and "training contract unavailable" in status["error"]
+    assert not (attempts / "001/artifacts/observed.json").exists()
+    contract.write_text(
+        "from pathlib import Path\n"
+        "def load_catalog(path):\n"
+        "    assert path == Path.cwd() / 'catalog'\n"
+        "def provenance_of(): pass\n"
+    )
+    assert main(["train", "--config", str(path)]) == 0
+    assert (attempts / "002/artifacts/observed.json").is_file()
+
+
 def test_preflight_and_worker_keep_paths_from_the_source_data_recipe(tmp_path):
     path, config = recipe(tmp_path)
     source = tmp_path / "inputs/data.yaml"
