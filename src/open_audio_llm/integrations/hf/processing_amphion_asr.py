@@ -124,7 +124,7 @@ def _audio_waveforms(audio, padding):
 
 def extract_whisper_features(extractor, audio, sampling_rate, padding=True):
     """Keep the last STFT window in zero padding and return only valid frames."""
-    audio = _audio_waveforms(audio, padding)
+    audio = [clip[:extractor.n_samples] for clip in _audio_waveforms(audio, padding)]
     batch = extractor(
         audio, sampling_rate=sampling_rate, padding="max_length",
         max_length=min(max(map(len, audio)) + extractor.n_fft, extractor.n_samples),

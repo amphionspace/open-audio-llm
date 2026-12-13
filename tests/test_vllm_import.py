@@ -38,21 +38,63 @@ def test_vllm_token_estimate_uses_tower_and_connector_rate():
     assert out.tolist() == [5, 3]
 
 
-def test_qwen3_native_minimum_is_preserved_with_truncation():
-    native = pytest.importorskip("transformers.models.qwen3_asr")
-    extractor = native.Qwen3ASRFeatureExtractor()
+def test_whisper_ignores_samples_after_unaligned_window():
+    from transformers import WhisperFeatureExtractor
+
+    from open_audio_llm.integrations.hf.processing_amphion_asr import (
+        extract_whisper_features,
+    )
+
+    extractor = WhisperFeatureExtractor(feature_size=80, sampling_rate=22050, chunk_length=1)
+    prefix = np.zeros(extractor.n_samples, dtype=np.float32)
+    extra = np.concatenate([prefix, np.ones(100, dtype=np.float32)])
+    batch = extract_whisper_features(extractor, [prefix, extra], 22050)
+    assert batch["feature_lens"].tolist() == [138, 138]
+    torch.testing.assert_close(batch["input_features"][0], batch["input_features"][1])
+
+
+@pytest.mark.parametrize("limit", [160, 201, 16001])
+def test_qwen3_truncates_before_aligning_partial_hops(limit):
+    from transformers import WhisperFeatureExtractor
+
+    extractor = WhisperFeatureExtractor(feature_size=128)
     processor = SimpleNamespace(info=SimpleNamespace(get_feature_extractor=lambda: extractor))
-    options = {"audio_kwargs": {"truncation": True, "padding": True, "max_length": 16000}}
 
     def process(data, kwargs):
         return extractor(data["audio"], sampling_rate=16000, return_attention_mask=True,
                          return_tensors="pt", **kwargs["audio_kwargs"])
 
-    data = {"audio": [np.ones(160, dtype=np.float32)]}
-    expected = process(data, options)
-    actual = process_qwen3_waveforms(processor, data, options, process)
-    torch.testing.assert_close(actual["attention_mask"], expected["attention_mask"])
+    options = {"audio_kwargs": {"truncation": True, "padding": True, "max_length": limit}}
+    audio = np.linspace(-1, 1, 17000, dtype=np.float32)
+    actual = process_qwen3_waveforms(processor, {"audio": [audio]}, options, process)
+    expected = process_qwen3_waveforms(
+        processor, {"audio": [audio[:limit]]}, {"audio_kwargs": {"padding": True, "truncation": False}}, process,
+    )
+    assert options["audio_kwargs"]["max_length"] == limit
+    assert actual["attention_mask"].sum().item() == (limit + 159) // 160
     torch.testing.assert_close(actual["input_features"], expected["input_features"])
+
+
+@pytest.mark.parametrize("limit, frames", [(160, 1), (161, 2), (16000, 50)])
+def test_qwen3_native_minimum_is_preserved_with_truncation(limit, frames):
+    native = pytest.importorskip("transformers.models.qwen3_asr")
+    extractor = native.Qwen3ASRFeatureExtractor()
+    processor = SimpleNamespace(info=SimpleNamespace(get_feature_extractor=lambda: extractor))
+    options = {"audio_kwargs": {"truncation": True, "padding": True, "max_length": limit}}
+
+    def process(data, kwargs):
+        batch = extractor(data["audio"], sampling_rate=16000, return_attention_mask=True,
+                          return_tensors="pt", **kwargs["audio_kwargs"])
+        batch["input_features_mask"] = batch.pop("attention_mask")
+        return batch
+
+    data = {"audio": [np.ones(160, dtype=np.float32)]}
+    actual = process_qwen3_waveforms(processor, data, options, process)
+    assert actual["input_features_mask"].sum().item() == frames
+    if limit == 16000:
+        expected = process(data, options)
+        torch.testing.assert_close(actual["input_features_mask"], expected["input_features_mask"])
+        torch.testing.assert_close(actual["input_features"], expected["input_features"])
 
 
 @pytest.mark.parametrize("truncation", [False, True])

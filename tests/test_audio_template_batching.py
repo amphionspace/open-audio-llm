@@ -128,6 +128,27 @@ def test_native_qwen3_short_clips_reserve_padded_audio_tokens(audio_template, mo
         template._encode(SimpleNamespace(audios=[np.zeros(0, dtype=np.float32)]))
 
 
+def test_unaligned_whisper_window_retains_the_last_partial_frame(audio_template, monkeypatch):
+    from transformers import WhisperFeatureExtractor
+
+    module, template = audio_template
+    extractor = WhisperFeatureExtractor(feature_size=80, sampling_rate=22050, chunk_length=1)
+    template._feature_extractor = extractor
+    template.sampling_rate = extractor.sampling_rate
+    audio = np.random.default_rng(42).standard_normal(22050, dtype=np.float32)
+    waveform = np.concatenate([audio, np.ones(100, dtype=np.float32)]) if module is generic else audio
+    monkeypatch.setattr(module, "load_batch", lambda *args, **kwargs: [waveform])
+    encoded = template._encode(SimpleNamespace(audios=[waveform]))
+    reference = extractor([audio], sampling_rate=22050, max_length=22080, return_tensors="pt")
+    if module is generic:
+        assert encoded["feature_lens"].tolist() == [138]
+        actual = encoded["input_features"].transpose(1, 2)
+    else:
+        assert encoded["feature_attention_mask"].sum().item() == 138
+        actual = encoded["input_features"]
+    torch.testing.assert_close(actual, reference.input_features)
+
+
 @pytest.mark.parametrize("n_samples, chunk_length, computed_frames", [
     (160, 1, 100), (3200, 1, 100), (1281, 1, 100), (15999, 1, 100),
     (16001, 1, None), (16000 * 31 + 1, 1, None),

@@ -129,10 +129,12 @@ class AudioLLMTemplate(Template):
             inputs.audios,
             load_func=partial(load_audio, sampling_rate=self.sampling_rate),
         )
+        audios = [clip[:self.feature_extractor.n_samples] for clip in audios]
         audio_inputs = self.feature_extractor(
             audios,
             sampling_rate=self.sampling_rate,
             max_length=whisper_window_samples(self.feature_extractor, audios, truncate=True),
+            pad_to_multiple_of=self.feature_extractor.hop_length,
             return_attention_mask=True,
             return_tensors="pt",
         )
