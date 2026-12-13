@@ -1394,6 +1394,33 @@ def test_cluster_rejects_an_attempt_outside_storage_before_submission(tmp_path, 
     assert not (tmp_path / "tasks/prepare/attempts/001").exists()
 
 
+@pytest.mark.parametrize("versions", [("0.18.0",), ("0.32.0+cu129",), (), ("0.18.0", "0.32.0")])
+def test_cluster_checks_shared_grpo_runtime_without_executing_it(tmp_path, monkeypatch, versions):
+    from open_audio_llm import cluster
+
+    path, config = cluster_recipe(tmp_path)
+    python = tmp_path / "training-env/bin/python"
+    python.parent.mkdir(parents=True)
+    python.write_text(f'#!/bin/sh\ntouch "{tmp_path}/executed"\nexit 1\n')
+    python.chmod(0o755)
+    for version in versions:
+        metadata = tmp_path / f"training-env/lib/python3.11/site-packages/vllm-{version}.dist-info"
+        metadata.mkdir(parents=True)
+        (metadata / "METADATA").write_text(f"Name: vllm\nVersion: {version}\n")
+    config["runtime"]["python"] = str(python)
+    config["task"].update(positional=["grpo"], arguments={"--use_vllm": True})
+    path.write_text(yaml.safe_dump(config))
+    monkeypatch.setattr(cluster, "refresh_sco", lambda cluster: False)
+    assert main(["train", "--config", str(path), "--dry-run"]) == 0
+    rejected = versions == ("0.18.0",)
+    assert main(["train", "--config", str(path)]) == (1 if rejected else 0)
+    assert not (tmp_path / "executed").exists()
+    assert (tmp_path / "sco/args").exists() == (not rejected)
+    if rejected:
+        status = json.loads((tmp_path / "tasks/prepare/attempts/001/status.json").read_text())
+        assert status["execution"] == "failed" and "0.18.0" in status["error"]
+
+
 def test_cluster_train_checks_data_risks_before_submitting(tmp_path, monkeypatch):
     path, _ = cluster_recipe(tmp_path)
     import open_audio_llm.data_streams as ds

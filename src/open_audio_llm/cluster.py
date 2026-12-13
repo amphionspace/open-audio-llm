@@ -175,9 +175,26 @@ def refresh_sco(cluster):
     return True
 
 
+def check_shared_vllm(runtime):
+    """Check unambiguous shared installations without running worker code on the submit host."""
+    from importlib.metadata import distributions
+
+    from .integrations.vllm import require_vllm_version
+
+    python = Path(runtime["python"])
+    if not python.is_file():
+        return
+    paths = [str(path) for path in python.parent.parent.glob("lib/python*/site-packages")]
+    paths.extend(runtime.get("pythonpath", []))
+    versions = {dist.version for dist in distributions(name="vllm", path=paths)}
+    versions.discard(None)
+    if len(versions) == 1:
+        require_vllm_version(versions.pop())
+
+
 def submit(config, attempt):
     """Create the ACP job; the job's rank 0 launcher records the execution."""
-    from .cli import now, read_status, update_readme, write_json, write_yaml
+    from .cli import needs_local_vllm, now, read_status, update_readme, write_json, write_yaml
 
     previous = read_status(attempt)
     write_yaml(attempt / "effective.yaml", config)
@@ -196,6 +213,8 @@ def submit(config, attempt):
     write_json(attempt / "status.json", status)
     try:
         check(config, attempt)
+        if needs_local_vllm(config):
+            check_shared_vllm(config["runtime"])
         refresh_sco(cluster)
         process = subprocess.run(submit_command(config, attempt),
                                  env=sco_environment(cluster), capture_output=True,
