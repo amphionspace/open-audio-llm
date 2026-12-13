@@ -37,6 +37,7 @@ python scripts/verify_deployment_models.py
 ```bash
 docker build \
   -f docker/Dockerfile.vllm-serving \
+  --build-arg RUN_SERVING_TESTS=1 \
   -t open-audio-llm/vllm-serving:0.32.0 .
 
 docker compose -f compose.asr-models.yaml build
@@ -44,6 +45,18 @@ docker compose -f compose.asr-models.yaml build
 
 公共 runtime 使用 Dockerfile 专属 `.dockerignore` 排除 `models/`，不会把两份权重
 重复打入基础层；两个 bundle 镜像各自只复制自己需要的模型。
+
+常规 CI 使用训练环境，会跳过依赖 vLLM 的用例。上面的 `RUN_SERVING_TESTS=1` 在构建时
+用镜像中的 vLLM 0.32 检查音频处理、缓存和插件注册。测试在 CPU 上运行，使用临时环境
+安装 pytest，无需模型权重。省略该参数时保留原有的导入与配置检查。
+
+在已安装 pytest 的 serving 环境中也可以从仓库根目录单独运行这些测试。
+
+```bash
+CUDA_VISIBLE_DEVICES='' HF_HUB_OFFLINE=1 VLLM_NO_USAGE_STATS=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 \
+  python -m pytest -q -rs tests/test_qwen3_asr_embeds_processor.py \
+    tests/test_vllm_import.py tests/test_vllm_plugin_registration.py
+```
 
 模型在镜像构建时从仓库的 `models/` 目录复制进去，因此 Pod 启动时不下载模型，也不
 需要模型 URL、SHA256 或 Hugging Face token。代价是镜像较大；向远端集群部署时需要
