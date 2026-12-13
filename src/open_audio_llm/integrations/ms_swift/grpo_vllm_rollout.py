@@ -204,6 +204,7 @@ class VllmAudioRolloutEngine:
             UsageInfo,
         )
         from vllm import SamplingParams
+        from vllm.sampling_params import StructuredOutputsParams
 
         if request_config is None:
             request_config = RequestConfig()
@@ -231,8 +232,13 @@ class VllmAudioRolloutEngine:
             max_tokens = request_config.max_tokens
             if max_tokens is None:
                 max_tokens = max_model_len - len(encoded[first]["input_ids"])
+            regex = request_config.structured_outputs_regex
             params.append(SamplingParams(
                 n=len(indices),
+                seed=request_config.seed,
+                presence_penalty=request_config.presence_penalty,
+                frequency_penalty=request_config.frequency_penalty,
+                structured_outputs=StructuredOutputsParams(regex=regex) if regex else None,
                 temperature=request_config.temperature if request_config.temperature is not None else 1.0,
                 top_p=request_config.top_p if request_config.top_p is not None else 1.0,
                 top_k=request_config.top_k if request_config.top_k not in (None, 0) else -1,
