@@ -190,3 +190,8 @@ open-audio-llm deploy --config examples/configs/deploy/vllm.yaml
 
 需要启动时，在部署 YAML 中显式设置 `operation: [up, --build]`。镜像版本、GPU 和模型只读挂载约束沿用原 profile。
 `compose.vllm.yaml` 和生成的 Compose 文件均只在宿主机的 `127.0.0.1:8009` 发布服务。容器内保留 `0.0.0.0` 监听以接收端口转发。
+
+部署配置中的 `environment`、`build.args`、`command` 和 `entrypoint` 不应包含明文凭据。
+服务可用 `environment: [VLLM_API_KEY]` 从宿主机继承密钥，`--dry-run` 预览只显示变量名。
+默认校验和两份示例都使用 `operation: [config, --quiet]`。旧配置如果显式写了 `operation: [config]`，
+请加上 `--quiet`，避免 Docker Compose 将继承的值打印到终端或日志中。
