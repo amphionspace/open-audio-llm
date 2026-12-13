@@ -130,6 +130,8 @@ evidence: {record: {path: evidence.yaml}}   # 或 {waiver: "为什么这一轮�
 - **启动检查**（流的声明在 `run_config.load_config` 查；数据来源风险在训练器启动前对冻结的数据配置查）：
   - 在线流、拼接 / TTS / 模拟构造、非人工文本的流，必须带通过的抽样听审 `audit`，而且听审绑定的生成器哈希就是当前代码；
   - 拼接 / TTS / 模拟构造的流，还必须带 `real_benefit`：在**非模拟**集上 `open-audio-llm evidence effect` 判为 supported 的收益；集子的来源由 audio-data-contract 判定，未声明的不算真实；
+  - 训练器自己读的数据配置（写在任务参数里的 CE / 回放配置等）必须在 `data_streams` 里声明，漏一个就拒绝；
+  - 原样沿用自已完成训练的流写 `carried_from: {path: 那次执行的 effective.yaml}`（须用同一份数据配置或生成器），免去“真实数据收益”证明，但听审照样要做；新加的合成流不能这样免。
   - `data.config` 和各流 `data_config` 的来源风险（未声明、合成音频、机器文本等，`provenance_of(...).training_risks()`）要在 `data_risks_accepted` / `risks_accepted` 里逐项写理由。
 - **训练器**：开启在线流前调 `data_streams.approve(name, files)`，配置里没声明、或生成代码和声明的不一致，就直接报错；生成每条样本时用 `check_answer` 按片段重建应有答案（普通识别取全部听得清的保留片段，TS 只取注册人，缺席为空），对不上就报错。
 - **抽样听审**：

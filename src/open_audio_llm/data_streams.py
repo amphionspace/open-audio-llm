@@ -104,7 +104,10 @@ def stream_problems(stream):
             problems.append(f"data stream {name}: listening audit failed ({audit.get('summary')})")
         elif sha and audit.get("generator_sha256") != sha:
             problems.append(f"data stream {name}: the audit heard another version of the generator")
-    if construction & {"concatenated", "tts", "simulated_mix"}:
+    carried = _carried(stream)
+    if isinstance(carried, str):
+        problems.append(f"data stream {name}: {carried}")
+    if construction & {"concatenated", "tts", "simulated_mix"} and carried is not True:
         effect, problem = _load(stream.get("real_benefit"), "effect")
         if problem:
             problems.append(f"data stream {name}: a synthetic stream needs evidence of a gain on real data "
@@ -150,6 +153,43 @@ def catalog_risks(data_config):
     return risks
 
 
+def _carried(stream):
+    """True when the stream is carried over unchanged from an earlier completed training (``carried_from``: its
+    effective.yaml uses the same data config or generator): a new synthetic stream must show a real-data gain, a stream
+    that already trained earlier rounds keeps its listening audit but not that proof. Otherwise None or a problem."""
+    source = (stream.get("carried_from") or {}).get("path")
+    if not source:
+        return None
+    p = Path(source)
+    if not p.is_file():
+        return f"carried_from {p} does not exist"
+    status = p.parent / "status.json"
+    if not status.is_file() or json.loads(status.read_text()).get("execution") != "completed":
+        return f"carried_from {p} is not a completed execution record"
+    text = p.read_text()
+    marks = [stream.get("data_config"), (stream.get("generator") or {}).get("sha256")]
+    if not any(m and str(m) in text for m in marks):
+        return f"carried_from {p} does not use this stream's data config or generator"
+    return True
+
+
+def _data_config_paths(value):
+    """String values that are YAML data configs (a mapping with a "train" list): what a trainer will read."""
+    if isinstance(value, dict):
+        for v in value.values():
+            yield from _data_config_paths(v)
+    elif isinstance(value, list):
+        for v in value:
+            yield from _data_config_paths(v)
+    elif isinstance(value, str) and value.endswith((".yaml", ".yml")) and Path(value).is_file():
+        try:
+            data = yaml.safe_load(Path(value).read_text())
+        except yaml.YAMLError:
+            return
+        if isinstance(data, dict) and isinstance(data.get("train"), list):
+            yield value
+
+
 def launch_problems(config):
     """Problems of a training task's data streams and data risks (run_config.load_config); empty when it may launch."""
     if config["task"].get("kind") != "train":
@@ -161,6 +201,12 @@ def launch_problems(config):
         if stream.get("name") in names:
             problems.append(f"data stream {stream['name']} is declared twice")
         names.add(stream.get("name"))
+    # A trainer's own data configs (passed as task parameters or arguments) are loss-producing streams too.
+    declared = {str(Path(s["data_config"]).resolve()) for s in config.get("data_streams") or [] if s.get("data_config")}
+    own = {str(Path(p).resolve()) for p in _data_config_paths([config.get("parameters"), config["task"].get("arguments")])}
+    own.discard(str(Path((config.get("data") or {}).get("config") or "/nonexistent").resolve()))
+    for path in sorted(own - declared):
+        problems.append(f"the trainer reads data config {path}, which no data_streams entry declares")
     return problems
 
 
