@@ -1,5 +1,6 @@
 """Render concrete Compose files from a deployment YAML, without env interpolation."""
 
+import posixpath
 import re
 import shlex
 import subprocess
@@ -21,6 +22,23 @@ def _check_assignments(values):
         check_environment_credentials(name for name, value in values.items() if value is not None)
 
 
+def _check_model_mount(mount):
+    if isinstance(mount, str):
+        parts = mount.rsplit(":", 2)
+        target = parts[-1]
+        read_only = False
+        if len(parts) == 3 and not target.startswith("/"):
+            target, options = parts[1:]
+            for option in options.split(","):
+                if option in {"ro", "rw"}:
+                    read_only = option == "ro"
+    else:
+        target = mount.get("target", "")
+        read_only = mount.get("read_only") is True
+    if posixpath.normpath(target).lstrip("/").split("/", 1)[0] == "models" and not read_only:
+        raise ValueError("Model mounts must remain read-only")
+
+
 def render(path):
     path = Path(path).absolute()
     config = yaml.safe_load(path.read_text())
@@ -36,11 +54,7 @@ def render(path):
             tokens = service.get(field) or []
             check_argument_credentials(shlex.split(tokens) if isinstance(tokens, str) else tokens)
         for mount in service.get("volumes", []):
-            if (
-                mount.get("target", "").startswith("/models/")
-                and mount.get("read_only") is not True
-            ):
-                raise ValueError("Model mounts must remain read-only")
+            _check_model_mount(mount)
         if not service.get("gpus"):
             raise ValueError("Serving deployment must specify GPUs")
     rendered = yaml.safe_dump(compose)
