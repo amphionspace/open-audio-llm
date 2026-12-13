@@ -589,6 +589,46 @@ def test_sigterm_reaches_worker_and_is_recorded(tmp_path):
             process.communicate()
 
 
+def test_wandb_includes_events_written_during_the_last_upload(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    from open_audio_llm import run_tracking
+
+    metrics = tmp_path / "events.jsonl"
+    metrics.write_text('{"step": 1}\n')
+    config = {
+        "task": {"kind": "train"},
+        "tracking": {
+            "name": "training", "entity": "team", "project": "test",
+            "metrics": [{"file": str(metrics), "format": "jsonl", "prefix": "train"}],
+        },
+    }
+    (tmp_path / "effective.yaml").write_text(yaml.safe_dump(config))
+    client = Mock()
+    run = client.init.return_value
+    remote = client.Api.return_value.run.return_value
+    remote.scan_history.return_value = []
+    remote.summary = run.summary = {}
+    remote.state, remote.url = "finished", "local"
+    uploaded = []
+
+    def log(event):
+        if "sync_event" in event:
+            uploaded.append(event["train/step"])
+            if len(uploaded) == 1:
+                with metrics.open("a") as output:
+                    output.write('{"step": 2}\n')
+                (tmp_path / "tracking-stop.json").write_text('{"exit_code": 0}')
+
+    run.log.side_effect = log
+    monkeypatch.setitem(sys.modules, "wandb", client)
+    monkeypatch.setattr(sys, "argv", ["recorder", "--attempt", str(tmp_path)])
+    run_tracking.main()
+    assert uploaded == [1, 2]
+    assert run.summary["launcher/metric_events"] == 2
+    assert run.summary["train/step"] == 2
+
+
 def test_wandb_verification_checks_real_remote_values():
     from types import SimpleNamespace
 
