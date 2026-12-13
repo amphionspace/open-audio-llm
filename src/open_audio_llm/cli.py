@@ -452,7 +452,7 @@ def execute(config, attempt):
             backfill_env = ["env", "-u", "WANDB_DISABLED", "-u", "WANDB_MODE", "CUDA_VISIBLE_DEVICES="]
             if config["tracking"].get("pythonpath") or "pythonpath" in config["runtime"]:
                 backfill_env.append(f"PYTHONPATH={tracking_env['PYTHONPATH']}")
-            backfill = shlex.join([*backfill_env, *tracked_command(config, attempt)])
+            backfill = shlex.join([*backfill_env, *tracked_command(config, attempt), "--backfill"])
             tracker, tracker_started = start_tracker()
             deadline = tracker_started + config["tracking"].get("startup_timeout", 180)
         for preparation in config.get("preflight", []):

@@ -703,6 +703,32 @@ def test_wandb_backfill_keeps_latest_metrics_without_relogging_history(tmp_path,
         assert verified["train/loss"] == 1
 
 
+def test_manual_wandb_backfill_updates_only_verified_tracking(tmp_path, monkeypatch, wandb_client):
+    from open_audio_llm import run_tracking
+    from open_audio_llm.cli import TRACKING_PENDING
+
+    config = {
+        "task": {"kind": "train"},
+        "tracking": {"name": "training", "entity": "team", "project": "test", "finish_timeout": 0},
+    }
+    (tmp_path / "effective.yaml").write_text(yaml.safe_dump(config))
+    status = {"execution": "failed", "exit_code": 37, "tracking": TRACKING_PENDING + "retry"}
+    path = tmp_path / "status.json"
+    path.write_text(json.dumps(status))
+    monkeypatch.setattr(sys, "argv", ["recorder", "--attempt", str(tmp_path), "--backfill"])
+    with pytest.raises(SystemExit):
+        run_tracking.main()
+    wandb_client.init.assert_not_called()
+    (tmp_path / "tracking-stop.json").write_text('{"exit_code": 37}')
+    with pytest.raises(RuntimeError, match="terminal state"):
+        run_tracking.main()
+    assert json.loads(path.read_text()) == status
+    wandb_client.Api.return_value.run.return_value.state = "failed"
+    run_tracking.main()
+    verified = json.loads((tmp_path / "wandb-verification.json").read_text())
+    assert json.loads(path.read_text()) == {**status, "tracking": verified}
+
+
 def test_wandb_verification_checks_real_remote_values():
     from types import SimpleNamespace
 
@@ -1103,7 +1129,7 @@ def test_backfill_uses_configured_pythonpath_in_a_fresh_shell(tmp_path, section,
         "from pathlib import Path\n"
         "assert os.environ['CUDA_VISIBLE_DEVICES'] == ''\n"
         "assert 'WANDB_MODE' not in os.environ and 'WANDB_DISABLED' not in os.environ\n"
-        "Path(sys.argv[-1], 'recorder-ran').touch()\n"
+        "Path(sys.argv[sys.argv.index('--attempt') + 1], 'recorder-ran').touch()\n"
     )
     config["tracking"] = {"enabled": True, "python": sys.executable}
     config[section]["pythonpath"] = [{"path": module.parent.name}]
@@ -1116,6 +1142,7 @@ def test_backfill_uses_configured_pythonpath_in_a_fresh_shell(tmp_path, section,
     marker = attempt / "recorder-ran"
     marker.unlink()
     args = shlex.split(status["tracking"].removeprefix(TRACKING_PENDING))
+    assert "--backfill" in args
     subprocess.run(args, cwd=tmp_path, env={"WANDB_MODE": "disabled", "WANDB_DISABLED": "true"}, check=True)
     assert marker.exists()
 
