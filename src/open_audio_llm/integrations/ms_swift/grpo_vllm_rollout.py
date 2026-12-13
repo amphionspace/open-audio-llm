@@ -102,10 +102,6 @@ class VllmAudioRolloutEngine:
         self.pad_id = audio_ids[AUDIO_TOKENS.index(AUDIO_PAD)]
         from open_audio_llm.integrations.vllm.plugin import target_sot_startup
 
-        # A sampled audio placeholder makes the scoring forward see more audio positions than features
-        # (masked_scatter assert; GRPO round 9 crashed at step 273 after "<|audio_start|>" completions).
-        # Rollout logprobs are processed_logprobs, so they renormalize over the rest: these tokens' mass is ~0.
-        self.blocked = {token: -100.0 for token in audio_ids}  # vLLM clamps logit_bias to [-100, 100]
         kwargs = {"distributed_executor_backend": "external_launcher"} if external_launcher else {}
         with target_sot_startup(in_process=True):
             from vllm import LLM
@@ -248,7 +244,7 @@ class VllmAudioRolloutEngine:
                 max_tokens=max_tokens,
                 logprobs=0,
                 skip_special_tokens=False,
-                logit_bias=self.blocked,
+                bad_words=list(AUDIO_TOKENS),
             ))
         outputs = self.llm.generate(prompts, params, use_tqdm=False)
         if len(outputs) != len(prompts):

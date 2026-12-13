@@ -88,7 +88,7 @@ def test_rollout_checks_each_audio_boundary_even_when_the_total_matches(native):
 def rollout_engine():
     swift_engine = pytest.importorskip("swift.infer_engine.infer_engine")
     engine = object.__new__(VllmAudioRolloutEngine)
-    engine.pad_id, engine.blocked = PAD, {PAD: -100.0}
+    engine.pad_id = PAD
     engine.tokenizer = SimpleNamespace(pad_token_id=0)
     engine.hf_engine = Mock()
     engine.hf_engine._update_metrics = swift_engine.InferEngine._update_metrics
@@ -142,6 +142,7 @@ def test_rollout_keeps_request_sampling_controls_for_each_group(rollout_engine):
     params = engine.llm.generate.call_args.args[1]
     assert [param.n for param in params] == [2, 1]
     for param in params:
+        assert param.bad_words == ["<|audio_start|>", "<|audio_end|>", "<|audio_pad|>"]
         assert param.structured_outputs.regex == "yes|no"
         assert param.seed == 0
         assert param.frequency_penalty == 0.4
