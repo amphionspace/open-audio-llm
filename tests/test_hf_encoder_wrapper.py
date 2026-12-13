@@ -54,12 +54,19 @@ def test_zipformer_output_lengths():
         downsampling_factor="1", feedforward_dim="64", cnn_module_kernel="7",
     )
     encoder = ZipformerAudioEncoderWrapper(config).eval()
-    lengths = torch.tensor([9, 10, 11, 12, 20, 50, 100, 200, 500])
-    with torch.no_grad():
-        features, actual = encoder(torch.zeros(len(lengths), 500, 80), lengths)
-    assert features.shape[1] == actual.max().item()
-    torch.testing.assert_close(encoder.get_output_lengths(lengths), actual)
-    assert [encoder.get_output_lengths(frames) for frames in lengths.tolist()] == actual.tolist()
+    for frames, padded_width in (
+        ([9, 20], 500),
+        ([3, 8], 8),
+        ([3, 8, 9, 10, 11, 12, 20, 50, 100, 200, 500], 500),
+    ):
+        lengths = torch.tensor(frames)
+        with torch.no_grad():
+            features, actual = encoder(torch.zeros(len(frames), padded_width, 80), lengths)
+        assert lengths.tolist() == frames
+        assert (actual[lengths < 9] == 0).all()
+        assert features.shape == (len(frames), actual.max().item(), 32)
+        torch.testing.assert_close(encoder.get_output_lengths(lengths), actual)
+        assert [encoder.get_output_lengths(size) for size in frames] == actual.tolist()
 
 
 # ---------------------------------------------------------------------------
