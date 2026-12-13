@@ -136,7 +136,8 @@ def check_credentials(config):
 
 def load_config(path, attempt=None):
     config = load_record_config(path, attempt)
-    if config["task"]["kind"] == "train":
+    task = config["task"]
+    if task["kind"] == "train":
         from .data_streams import launch_problems as stream_problems
         from .evidence import launch_problems
 
@@ -146,6 +147,13 @@ def load_config(path, attempt=None):
         problems = stream_problems(config)
         if problems:
             raise ValueError("Data stream gate: " + "; ".join(problems))
+        options = task.get("arguments", {})
+        if (
+            attempt is not None
+            and task.get("module") == "open_audio_llm.integrations.ms_swift.train"
+            and options.get("--output_dir") == str(Path(attempt) / "artifacts/training")
+        ):
+            options.setdefault("--add_version", False)
     return config
 
 
