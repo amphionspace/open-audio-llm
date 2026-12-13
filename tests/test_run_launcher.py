@@ -143,6 +143,35 @@ def test_audio_rollout_selects_multimodal_architecture(tmp_path, monkeypatch):
         assert arguments["--truncation_strategy"] == "delete"
 
 
+def test_boolean_model_switches_reach_vllm_and_training(tmp_path, monkeypatch):
+    from open_audio_llm.integrations.vllm.plugin import register
+
+    path, config = recipe(tmp_path)
+    config["runtime"]["environment"] = {
+        "OPEN_AUDIO_LLM_ENABLE_QWEN3_ASR_EMBEDS": True,
+        "OPEN_AUDIO_LLM_ENABLE_MTP_DRAFT": True,
+        "OPEN_AUDIO_LLM_TARGET_SOT_VLLM": False,
+        "OPEN_AUDIO_LLM_TARGET_SOT": True,
+        "VLLM_NO_USAGE_STATS": True,
+        "VLLM_CONFIGURE_LOGGING": False,
+        "VLLM_DEBUG_LOG_API_SERVER_RESPONSE": True,
+        "TOKENIZERS_PARALLELISM": False,
+    }
+    path.write_text(yaml.safe_dump(config))
+    env = child_environment(load_config(path, tmp_path))
+    assert env["OPEN_AUDIO_LLM_TARGET_SOT_VLLM"] == "0"
+    assert env["OPEN_AUDIO_LLM_TARGET_SOT"] == "1"
+    assert env["VLLM_NO_USAGE_STATS"] == "1"
+    assert env["VLLM_CONFIGURE_LOGGING"] == "0"
+    assert env["VLLM_DEBUG_LOG_API_SERVER_RESPONSE"] == "true"
+    assert env["TOKENIZERS_PARALLELISM"] == "false"
+    for name in ("OPEN_AUDIO_LLM_ENABLE_QWEN3_ASR_EMBEDS", "OPEN_AUDIO_LLM_ENABLE_MTP_DRAFT"):
+        monkeypatch.setenv(name, env[name])
+    monkeypatch.delenv("AMPHION_TSASR_INSERT_SEP", raising=False)
+    with pytest.raises(ValueError, match="enable one"):
+        register()
+
+
 def test_asr_settings_come_from_the_recipe_and_api_key_stays_inherited(tmp_path, monkeypatch):
     root = Path(__file__).resolve().parents[1]
     settings = {
