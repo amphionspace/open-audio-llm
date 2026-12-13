@@ -97,6 +97,8 @@ open-audio-llm serve --config examples/configs/serve/vllm.yaml
 open-audio-llm serve --config examples/configs/serve/tsasr.yaml
 ```
 
+这两个本机示例默认监听 `127.0.0.1`，端口分别为 `8009` 和 `8010`。需要远程访问时，先配置带鉴权的代理或受控网络入口，再按需调整 `--host`。
+
 Qwen3-ASR embedding bypass 在 `serve/vllm.yaml` 中通过 `--enable-mm-embeds` 和对应插件运行时设置开启，仍使用根项目的 `vllm.general_plugins`，无需单独安装插件子目录。原理见 [vLLM Triton Audio Embedding Bypass](../reference/vllm-triton-bypass.md)。
 
 用说字写法 think 训练过的模型（[训练指南](training.md)）要在推理时开 think，就在 serve YAML 的 `task.arguments` 加
@@ -187,3 +189,4 @@ open-audio-llm deploy --config examples/configs/deploy/vllm.yaml
 ```
 
 需要启动时，在部署 YAML 中显式设置 `operation: [up, --build]`。镜像版本、GPU 和模型只读挂载约束沿用原 profile。
+`compose.vllm.yaml` 和生成的 Compose 文件均只在宿主机的 `127.0.0.1:8009` 发布服务。容器内保留 `0.0.0.0` 监听以接收端口转发。
