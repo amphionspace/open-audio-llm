@@ -101,7 +101,7 @@ TASK_PROMPTS = {
 }
 
 
-def _audio_waveforms(audio):
+def _audio_waveforms(audio, padding):
     if (isinstance(audio, (np.ndarray, torch.Tensor)) and audio.ndim == 1) or (
         isinstance(audio, (list, tuple)) and audio and np.isscalar(audio[0])
     ):
@@ -111,18 +111,17 @@ def _audio_waveforms(audio):
         raise ValueError("Cannot extract features from empty audio")
     if any(waveform.ndim != 1 for waveform in waveforms):
         raise ValueError("Expected one-dimensional audio waveforms")
+    if not padding and any(len(waveform) != len(waveforms[0]) for waveform in waveforms):
+        raise ValueError("Unequal audio lengths require padding=True")
     return waveforms
 
 
 def extract_whisper_features(extractor, audio, sampling_rate, padding=True):
     """Keep the last STFT window in zero padding and return only valid frames."""
-    audio = _audio_waveforms(audio)
-    sizes = [len(waveform) for waveform in audio]
-    if not padding and min(sizes) != max(sizes):
-        raise ValueError("Unequal audio lengths require padding=True")
+    audio = _audio_waveforms(audio, padding)
     batch = extractor(
         audio, sampling_rate=sampling_rate, padding="max_length",
-        max_length=min(max(sizes) + extractor.n_fft, extractor.n_samples),
+        max_length=min(max(map(len, audio)) + extractor.n_fft, extractor.n_samples),
         pad_to_multiple_of=extractor.hop_length, return_attention_mask=True, return_tensors="pt",
     )
     batch["feature_lens"] = batch.pop("attention_mask").sum(-1).long()
@@ -249,7 +248,7 @@ class AmphionASRProcessor(ProcessorMixin):
         if audio is not None:
             if self.feature_extractor_type == "kaldi_fbank":
                 result["input_features"], result["feature_lens"] = self._extract_kaldi_fbank(
-                    audio, sampling_rate
+                    audio, sampling_rate, padding
                 )
             else:
                 result.update(extract_whisper_features(self.feature_extractor, audio, sampling_rate, padding))
@@ -282,11 +281,11 @@ class AmphionASRProcessor(ProcessorMixin):
     # --- Feature extraction backends -----------------------------------------
 
     def _extract_kaldi_fbank(
-        self, audio, sampling_rate
+        self, audio, sampling_rate, padding
     ) -> Tuple[torch.Tensor, torch.Tensor]:
         """Extract Kaldi-compatible fbank for one or more waveforms."""
         feats_list = []
-        for wav in _audio_waveforms(audio):
+        for wav in _audio_waveforms(audio, padding):
             if len(wav) < int(sampling_rate * 0.025):
                 raise ValueError("Audio is too short for a 25 ms Kaldi frame")
             f = kaldi_fbank_extract(wav, sample_frequency=float(sampling_rate))

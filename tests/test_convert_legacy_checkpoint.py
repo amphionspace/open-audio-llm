@@ -200,6 +200,10 @@ def test_amphion_processor_preserves_waveform_batches(tmp_path, backend):
     )
     waveforms = torch.stack([torch.zeros(3200), torch.linspace(-1, 1, 3200)])
     expected = processor(audio=list(waveforms.numpy()))
+    unpadded = processor(audio=waveforms, padding=False)
+    torch.testing.assert_close(unpadded["input_features"], expected["input_features"])
+    with pytest.raises(ValueError, match="padding=True"):
+        processor(audio=[waveforms[0], waveforms[1, :1600]], padding=False)
     for audio in (waveforms, waveforms.numpy()):
         batch = processor(audio=audio)
         assert batch["input_ids"].shape[0] == 2
