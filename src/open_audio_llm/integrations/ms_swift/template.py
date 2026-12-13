@@ -9,7 +9,6 @@ from typing import Any
 import torch
 import torch.nn.functional as F
 
-from open_audio_llm.data.augment import augment_features
 from open_audio_llm.merge.special_tokens import token_id_is_set
 
 try:  # pragma: no cover - optional ms-swift dependency
@@ -145,14 +144,13 @@ class AudioLLMTemplate(Template):
         encoded["feature_lens"] = feature_lens
         # WhisperFeatureExtractor returns (B, n_mels, T); the model consumes B,T,F.
         max_frames = int(feature_lens.max().item())
-        features = augment_features(
-            audio_inputs["input_features"][..., :max_frames],
-            feature_lens,
-            (getattr(inputs, "extra_kwargs", None) or {}).get("audio_augmentation"),
-        )
-        encoded["input_features"] = (
-            features.transpose(1, 2).contiguous()
-        )
+        features = audio_inputs["input_features"][..., :max_frames]
+        policy = (getattr(inputs, "extra_kwargs", None) or {}).get("audio_augmentation")
+        if policy:
+            from open_audio_llm.data.augment import augment_features
+
+            features = augment_features(features, feature_lens, policy)
+        encoded["input_features"] = features.transpose(1, 2).contiguous()
         return encoded
 
     def _data_collator(

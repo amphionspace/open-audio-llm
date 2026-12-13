@@ -22,6 +22,11 @@ from importlib.metadata import version
 
 import torch
 
+from open_audio_llm.constants import (
+    DEFAULT_SPEECH_TOKEN,
+    END_SPEECH_TOKEN,
+    START_SPEECH_TOKEN,
+)
 from open_audio_llm.integrations.vllm import require_vllm_version
 
 logger = logging.getLogger(__name__)
@@ -34,8 +39,11 @@ AUDIO_PREFIXES = ("thinker.audio_tower.", "model.audio_tower.", "model.multi_mod
 WRAPPER_PREFIXES = ("_checkpoint_wrapped_module.",)
 
 
-def rollout_audio_token_ids(tokenizer) -> list[int]:
-    audio_ids = tokenizer.convert_tokens_to_ids(list(AUDIO_TOKENS))
+def rollout_audio_token_ids(tokenizer, *, model_type=None) -> list[int]:
+    tokens = AUDIO_TOKENS
+    if model_type == "audio_llm":
+        tokens = (START_SPEECH_TOKEN, END_SPEECH_TOKEN, DEFAULT_SPEECH_TOKEN)
+    audio_ids = tokenizer.convert_tokens_to_ids(list(tokens))
     if any(token is None or token == tokenizer.unk_token_id for token in audio_ids):
         raise ValueError("audio special tokens missing from the tokenizer")
     return audio_ids

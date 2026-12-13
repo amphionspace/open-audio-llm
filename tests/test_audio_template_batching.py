@@ -29,6 +29,27 @@ def audio_template(request, monkeypatch):
 
 
 @pytest.mark.parametrize("audio_template", ["generic"], indirect=True)
+def test_rollout_template_encodes_without_training_dependencies(audio_template, monkeypatch, tmp_path):
+    import runpy
+    import sys
+
+    import soundfile as sf
+    from transformers import WhisperFeatureExtractor
+
+    module, _ = audio_template
+    monkeypatch.setitem(sys.modules, "open_audio_llm.data.augment", None)
+    template_class = runpy.run_path(module.__file__)["AudioLLMTemplate"]
+    template = object.__new__(template_class)
+    template.sampling_rate = 16000
+    template._feature_extractor = WhisperFeatureExtractor(feature_size=128, chunk_length=1)
+    audio = tmp_path / "audio.wav"
+    sf.write(audio, np.zeros(3200, dtype=np.float32), 16000)
+    inputs = SimpleNamespace(audios=[str(audio)])
+    encoded = template._encode(inputs)
+    assert encoded["input_features"].shape == (1, 20, 128)
+
+
+@pytest.mark.parametrize("audio_template", ["generic"], indirect=True)
 def test_generic_collator_counts_text_only_rows_as_zero_slots(audio_template):
     _, template = audio_template
     text = {"input_ids": [1, 2]}

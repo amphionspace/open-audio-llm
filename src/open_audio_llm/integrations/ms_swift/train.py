@@ -330,7 +330,7 @@ class CatalogTrainingMixin:
                 from .grpo_vllm_rollout import rollout_audio_token_ids
 
                 tokenizer = getattr(trainer.processing_class, "tokenizer", trainer.processing_class)
-                audio_ids = rollout_audio_token_ids(tokenizer)
+                audio_ids = rollout_audio_token_ids(tokenizer, model_type=getattr(self.args, "model_type", None))
                 for generation_config in {id(c): c for c in (trainer.model.generation_config,
                                           getattr(getattr(trainer, "engine", None), "generation_config", None))
                                           if c is not None}.values():
