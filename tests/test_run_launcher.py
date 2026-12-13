@@ -447,7 +447,7 @@ def test_training_checks_catalog_in_worker_environment(tmp_path, monkeypatch):
     config["tracking"] = {"enabled": True, "python": str(tmp_path / "missing-tracker")}
     config["evidence"] = {"waiver": "unit test of the catalog preflight"}
     config["data"] = {"config": {"path": "data.yaml"}}
-    (tmp_path / "data.yaml").write_text("catalog: catalog\ntrain: []\n")
+    (tmp_path / "data.yaml").write_text("catalog: catalog\nroots: roots.json\ntrain: []\n")
     path.write_text(yaml.safe_dump(config))
     monkeypatch.setitem(sys.modules, "audio_data_contract", None)
     contract = tmp_path / "runtime/audio_data_contract.py"
@@ -460,12 +460,19 @@ def test_training_checks_catalog_in_worker_environment(tmp_path, monkeypatch):
     assert not (attempts / "001/artifacts/observed.json").exists()
     contract.write_text(
         "from pathlib import Path\n"
+        "def load_roots(path):\n"
+        "    return path.read_text()\n"
         "def load_catalog(path):\n"
         "    assert path == Path.cwd() / 'catalog'\n"
         "def provenance_of(): pass\n"
     )
+    assert main(["train", "--config", str(path)]) == 1
+    status = json.loads((attempts / "002/status.json").read_text())
+    assert status["execution"] == "failed" and str(tmp_path / "roots.json") in status["error"]
+    assert not (attempts / "002/artifacts/observed.json").exists()
+    (tmp_path / "roots.json").write_text(json.dumps({"data": str(tmp_path)}))
     assert main(["train", "--config", str(path)]) == 0
-    assert (attempts / "002/artifacts/observed.json").is_file()
+    assert (attempts / "003/artifacts/observed.json").is_file()
 
 
 def test_preflight_and_worker_keep_paths_from_the_source_data_recipe(tmp_path):
@@ -895,6 +902,36 @@ def test_cluster_rejects_paths_the_container_cannot_see(tmp_path):
     path.write_text(yaml.safe_dump(config))
     with pytest.raises(ValueError, match="absolute path"):
         load_config(path)
+
+
+@pytest.mark.parametrize("nodes, devices, error", [(1, 2, "nodes"), (2, 4, "GPUs")])
+def test_cluster_rank_zero_records_layout_failure(tmp_path, monkeypatch, nodes, devices, error):
+    from open_audio_llm import cluster
+
+    path, _ = cluster_recipe(tmp_path)
+    attempt = tmp_path / "tasks/prepare/attempts/001"
+    attempt.mkdir(parents=True)
+    (attempt / "effective.yaml").write_text(yaml.safe_dump(load_config(path, attempt)))
+    status = {"execution": "submitted", "cluster": {"job": "pt-test"}}
+    (attempt / "status.json").write_text(json.dumps(status))
+    monkeypatch.setenv("SENSECORE_PYTORCH_NNODES", str(nodes))
+    monkeypatch.setenv("SENSECORE_PYTORCH_NODE_RANK", "0")
+    monkeypatch.setenv("SENSECORE_ACCELERATE_DEVICE_COUNT", str(devices))
+    monkeypatch.setenv("MASTER_ADDR", "10.0.0.1")
+    monkeypatch.setenv("MASTER_PORT", "23456")
+    assert main(["cluster", "run", "--attempt", str(attempt)]) == 2
+    failed = json.loads((attempt / "status.json").read_text())
+    assert failed["execution"] == "failed" and failed["ended"] and error in failed["error"]
+    assert failed["cluster"] == status["cluster"]
+    assert failed["exit_code"] == json.loads((attempt / cluster.DONE_MARKER).read_text())["exit_code"] == 2
+    assert "failed" in (attempt / "README.md").read_text()
+
+    completed = {"execution": "completed", "exit_code": 0}
+    (attempt / "status.json").write_text(json.dumps(completed))
+    (attempt / cluster.DONE_MARKER).write_text(json.dumps({"exit_code": 0}))
+    assert main(["cluster", "run", "--attempt", str(attempt)]) == 2
+    assert json.loads((attempt / "status.json").read_text()) == completed
+    assert json.loads((attempt / cluster.DONE_MARKER).read_text()) == {"exit_code": 0}
 
 
 def test_cluster_nodes_join_torchrun_with_platform_layout(tmp_path, monkeypatch):
