@@ -27,6 +27,7 @@ from .run_config import (
     command,
     load_config,
     preview,
+    resolve_data_paths,
     with_credentials,
 )
 from .storage import StorageError, preflight_problems, pull, push, remote_path
@@ -337,18 +338,7 @@ def execute(config, attempt):
             source = Path(data["config"])
             raw = source.read_bytes()
             selected = yaml.safe_load(raw)
-            for key in ("catalog", "roots", "metadata_cache", "experiment_plan"):
-                if selected.get(key):
-                    selected[key] = absolute(selected[key], source.parent)
-            for item in (
-                selected.get("train", [])
-                + selected.get("validation", [])
-                + selected.get("evaluation", [])
-            ):
-                if item.get("sot_alignment_index"):
-                    item["sot_alignment_index"] = absolute(
-                        item["sot_alignment_index"], source.parent
-                    )
+            resolve_data_paths(selected, source.resolve().parent)
             data.update(
                 source_config=str(source), source_sha256=hashlib.sha256(raw).hexdigest()
             )
