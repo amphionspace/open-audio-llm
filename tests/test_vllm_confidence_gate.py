@@ -36,7 +36,7 @@ class FakeVLLM:
         await send({"type": "http.response.body", "body": body})
 
 
-def run(app, request, path=gate.PATH, method="POST"):
+def run(app, request, path=gate.PATH, method="POST", root_path=""):
     sent = []
 
     async def receive():
@@ -45,7 +45,7 @@ def run(app, request, path=gate.PATH, method="POST"):
     async def send(message):
         sent.append(message)
 
-    asyncio.run(app({"type": "http", "method": method, "path": path}, receive, send))
+    asyncio.run(app({"type": "http", "method": method, "path": path, "root_path": root_path}, receive, send))
     start = next(m for m in sent if m["type"] == "http.response.start")
     body = b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body")
     return start["status"], dict(start["headers"]), body
@@ -263,6 +263,14 @@ def test_client_logprobs_are_kept_when_passed(threshold):
     _, _, body = run(gate.ConfidenceGate(FakeVLLM(completion(tokens, [0, 0, 0, -0.1, -0.1]))),
                      {"model": "asr", "messages": AUDIO, "logprobs": True, "top_logprobs": 2})
     assert len(json.loads(body)["choices"][0]["logprobs"]["content"]) == 5
+
+
+@pytest.mark.parametrize("prefix, expected", [("/speech", True), ("", True), ("/speech2", False)])
+def test_mounted_chat_route_uses_only_the_configured_prefix(threshold, prefix, expected):
+    fake = FakeVLLM(completion(HEADER + ["好"], [0, 0, 0, -2]))
+    _, _, body = run(gate.ConfidenceGate(fake), {"messages": AUDIO}, path=prefix + gate.PATH, root_path="/speech")
+    assert ("amphion_confidence" in json.loads(body)) == expected
+    assert ("logprobs" in json.loads(fake.bodies[0])) == expected
 
 
 def test_requests_without_audio_and_other_routes_pass_through(threshold):

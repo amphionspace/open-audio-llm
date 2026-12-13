@@ -58,6 +58,16 @@ AUDIO_PARTS = ("input_audio", "audio_url", "audio_embeds")
 logger = logging.getLogger("vllm.confidence_gate")
 
 
+def is_chat_request(scope):
+    if scope["type"] != "http" or scope["method"] != "POST":
+        return False
+    path = scope["path"]
+    root = scope.get("root_path", "")
+    if root and (path == root or path.startswith(root + "/")):
+        path = path[len(root):]
+    return path == PATH
+
+
 def has_audio(messages):
     for message in messages if isinstance(messages, list) else ():
         content = message.get("content") if isinstance(message, dict) else None
@@ -246,7 +256,7 @@ class ConfidenceGate:
         logger.info("ASR confidence gate on: head %d tokens, threshold %.4f, loop rule on", HEAD_TOKENS, self.threshold)
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or scope["method"] != "POST" or scope["path"] != PATH:
+        if not is_chat_request(scope):
             return await self.app(scope, receive, send)
         body, request = await _read_request(receive)
         if body is None:
