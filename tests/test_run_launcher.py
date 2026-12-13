@@ -782,7 +782,7 @@ def test_cluster_rejects_paths_the_container_cannot_see(tmp_path):
 
 
 def test_cluster_nodes_join_torchrun_with_platform_layout(tmp_path, monkeypatch):
-    from open_audio_llm import cluster
+    from open_audio_llm import cluster, data_streams
 
     path, _ = cluster_recipe(tmp_path)
     attempt = tmp_path / "tasks/prepare/attempts/001"
@@ -800,10 +800,11 @@ def test_cluster_nodes_join_torchrun_with_platform_layout(tmp_path, monkeypatch)
     launched = []
     monkeypatch.setattr(
         subprocess, "run",
-        lambda cmd, **k: launched.append(cmd) or subprocess.CompletedProcess(cmd, 0),
+        lambda cmd, **kwargs: launched.append((cmd, kwargs["env"])) or subprocess.CompletedProcess(cmd, 0),
     )
     assert cluster.run(attempt) == 0
-    cmd = launched[0]
+    cmd, environment = launched[0]
+    assert environment[data_streams.ENV] == str(attempt / "effective.yaml")
     assert cmd[cmd.index("--nnodes") + 1] == "2"
     assert cmd[cmd.index("--node_rank") + 1] == "1"
     assert cmd[cmd.index("--master_addr") + 1] == "10.0.0.1"

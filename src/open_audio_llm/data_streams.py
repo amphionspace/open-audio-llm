@@ -58,6 +58,8 @@ def _as_set(value):
 
 
 def _load(path, kind):
+    if isinstance(path, dict):
+        path = path.get("path")
     if not path:
         return None, f"no {kind} declared"
     p = Path(path)
@@ -94,7 +96,7 @@ def stream_problems(stream):
             if (stream.get("generator") or {}).get("sha256") != sha:
                 problems.append(f"data stream {name}: generator files changed since declared (sha256 {sha[:12]})")
     if stream["online"] or construction & SYNTHETIC or text not in TRUSTED_TEXT:
-        audit, problem = _load((stream.get("audit") or {}).get("path", ""), "stream-audit")
+        audit, problem = _load(stream.get("audit"), "stream-audit")
         if problem:
             problems.append(f"data stream {name}: needs a listening audit of its rendered samples ({problem})")
         elif not audit.get("pass"):
@@ -102,7 +104,7 @@ def stream_problems(stream):
         elif sha and audit.get("generator_sha256") != sha:
             problems.append(f"data stream {name}: the audit heard another version of the generator")
     if construction & {"concatenated", "tts", "simulated_mix"}:
-        effect, problem = _load((stream.get("real_benefit") or {}).get("path", ""), "effect")
+        effect, problem = _load(stream.get("real_benefit"), "effect")
         if problem:
             problems.append(f"data stream {name}: a synthetic stream needs evidence of a gain on real data "
                             f"(open-audio-llm evidence effect on a non-synthetic set; {problem})")

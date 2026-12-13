@@ -1,9 +1,11 @@
 import json
+import sys
 
 import pytest
 import yaml
 
 from open_audio_llm import data_streams as ds
+from open_audio_llm.cli import main
 
 
 def generator(tmp_path, n=30):
@@ -61,6 +63,35 @@ def test_failed_listening_audit_blocks(tmp_path):
     out, result = audit(tmp_path, gen, bad=2)  # 2 of 30 wrong > 5%
     assert not result["pass"]
     assert any("audit failed" in p for p in ds.stream_problems(stream(gen, audit={"path": str(out / "audit.json")})))
+
+
+def test_training_uses_audited_streams_from_the_execution_record(tmp_path, capsys, monkeypatch):
+    gen = generator(tmp_path)
+    audit(tmp_path, gen)
+    effect = tmp_path / "effect.json"
+    effect.write_text(json.dumps({"kind": "effect", "differences": {"x": {"verdict": "supported"}}, "synthetic_sources": []}))
+    worker = tmp_path / "worker.py"
+    worker.write_text(f"import os, pathlib\npathlib.Path('source').write_text(os.environ[{ds.ENV!r}])\n")
+    path = tmp_path / "recipe.yaml"
+    config = {
+        "version": 1,
+        "runtime": {"python": sys.executable, "cwd": {"path": "."}, "gpus": []},
+        "task": {"kind": "train", "script": {"path": worker.name}},
+        "recording": {"attempts_dir": {"path": "attempts"}},
+        "tracking": {"enabled": True, "python": str(tmp_path / "missing-tracker")},
+        "evidence": {"waiver": "unit test of training stream declarations"},
+        "data_streams": [stream(gen, audit={"path": "audit/audit.json"}, real_benefit={"path": effect.name})],
+    }
+    path.write_text(yaml.safe_dump(config))
+    args = ["train", "--config", str(path)]
+    effective = tmp_path / "attempts/001/effective.yaml"
+    assert main([*args, "--dry-run"]) == 0
+    assert yaml.safe_load(capsys.readouterr().out)["runtime_settings"][ds.ENV] == str(effective)
+    assert main(args) == 0
+    assert (tmp_path / "source").read_text() == str(effective)
+    path.write_text("data_streams: []\n")
+    monkeypatch.setenv(ds.ENV, str(effective))
+    ds.approve("dialog_ce", [gen])
 
 
 def test_trainer_refuses_undeclared_or_changed_online_streams(tmp_path, monkeypatch):
