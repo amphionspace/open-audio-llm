@@ -27,6 +27,7 @@ from .run_config import (
     command,
     load_config,
     preview,
+    with_credentials,
 )
 from .storage import StorageError, preflight_problems, pull, push, remote_path
 
@@ -205,11 +206,7 @@ def amphion_eval_check(config, attempt):
     evaluation = config["evaluation"]
     cmd = [evaluation["python"], "-m", "amphion_eval.cli", "open-audio-llm", "check",
            "--config", evaluation["config"]]
-    credentials = config.get("tracking", {}).get("credentials_file")
-    if credentials:
-        # The evaluation logs to W&B with the same credentials as training.
-        cmd = ["bash", "-c", 'source "$1" >/dev/null 2>&1; shift; exec "$@"',
-               "credentials", credentials, *cmd]
+    cmd = with_credentials(cmd, config.get("tracking", {}).get("credentials_file"))
     env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
     process = subprocess.run(cmd, capture_output=True, text=True, env=env,
                              cwd=config["runtime"]["cwd"], timeout=600)
@@ -234,19 +231,8 @@ def amphion_eval_check(config, attempt):
 def tracked_command(config, attempt):
     tracking = config["tracking"]
     python = tracking["python"]
-    credentials = tracking.get("credentials_file")
     cmd = [python, "-m", "open_audio_llm.run_tracking", "--attempt", str(attempt)]
-    if credentials:
-        # Positional arguments keep paths and credentials out of shell interpolation.
-        cmd = [
-            "bash",
-            "-c",
-            'source "$1" >/dev/null 2>&1; shift; exec "$@"',
-            "tracking",
-            credentials,
-            *cmd,
-        ]
-    return cmd
+    return with_credentials(cmd, tracking.get("credentials_file"))
 
 
 def execute(config, attempt):

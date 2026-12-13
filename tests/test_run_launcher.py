@@ -104,6 +104,33 @@ def test_config_paths_are_based_on_config_location_and_ids_stay_literal(tmp_path
     assert args[args.index("--list") + 1 : args.index("--list") + 3] == ["a", "b"]
 
 
+@pytest.mark.parametrize("contents", [None, "echo test-private-value >&2\nreturn 7\n"])
+def test_credentials_load_failure_stops_worker_without_logging_contents(tmp_path, contents):
+    path, config = recipe(tmp_path)
+    credentials = tmp_path / "worker credentials.env"
+    if contents:
+        credentials.write_text(contents)
+    config["runtime"]["credentials_file"] = {"path": credentials.name}
+    path.write_text(yaml.safe_dump(config))
+    assert main(["prepare", "--config", str(path)]) == 1
+    attempt = tmp_path / "tasks/prepare/attempts/001"
+    assert not (attempt / "artifacts/observed.json").exists()
+    log = (attempt / "logs/process.log").read_text()
+    assert "Failed to load credentials file" in log and "test-private-value" not in log
+
+
+def test_credentials_load_preserves_worker_arguments_and_exit_code(tmp_path):
+    path, config = recipe(tmp_path, code=37)
+    credentials = tmp_path / "worker credentials.env"
+    credentials.write_text("export MODEL=test-loaded\n")
+    config["runtime"]["credentials_file"] = {"path": credentials.name}
+    path.write_text(yaml.safe_dump(config))
+    assert main(["prepare", "--config", str(path)]) == 37
+    observed = json.loads((tmp_path / "tasks/prepare/attempts/001/artifacts/observed.json").read_text())
+    assert observed["model_env"] == "test-loaded"
+    assert observed["args"] == ["two words", "--literal"]
+
+
 def test_credentials_remain_inherited_but_cannot_be_saved_in_config(
     tmp_path, monkeypatch
 ):

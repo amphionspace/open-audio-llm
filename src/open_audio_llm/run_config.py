@@ -261,6 +261,22 @@ def child_environment(config):
     return env
 
 
+def with_credentials(cmd, credentials_file):
+    if not credentials_file:
+        return cmd
+    return [
+        "bash",
+        "-c",
+        (
+            'source "$1" >/dev/null 2>&1 || { echo "Failed to load credentials file" >&2; exit 1; }; '
+            'shift; exec "$@"'
+        ),
+        "credentials",
+        credentials_file,
+        *cmd,
+    ]
+
+
 def command(config, effective_file=None):
     runtime, task = config["runtime"], config["task"]
     python = runtime["python"]
@@ -318,16 +334,7 @@ def command(config, effective_file=None):
     if task.get("accepts_config"):
         options["--config"] = str(effective_file or "<effective.yaml>")
     cmd += task_arguments(task, options)
-    if runtime.get("credentials_file"):
-        cmd = [
-            "bash",
-            "-c",
-            'source "$1" >/dev/null 2>&1; shift; exec "$@"',
-            "credentials",
-            runtime["credentials_file"],
-            *cmd,
-        ]
-    return cmd
+    return with_credentials(cmd, runtime.get("credentials_file"))
 
 
 def preview(config, effective_file=None):
