@@ -729,6 +729,35 @@ def test_manual_wandb_backfill_updates_only_verified_tracking(tmp_path, monkeypa
     assert json.loads(path.read_text()) == {**status, "tracking": verified}
 
 
+def test_wandb_backfill_locks_only_its_own_attempt(tmp_path, monkeypatch):
+    from open_audio_llm import run_tracking
+    from open_audio_llm.cli import TRACKING_PENDING
+
+    path, config = recipe(tmp_path)
+    config["task"]["resume_supported"] = True
+    path.write_text(yaml.safe_dump(config))
+    attempt = tmp_path / "tasks/prepare/attempts/001"
+    attempt.mkdir(parents=True)
+    (attempt / "effective.yaml").write_text(yaml.safe_dump(load_config(path, attempt)))
+    (attempt / "tracking-stop.json").write_text('{"exit_code": 1}')
+    status = {"execution": "failed", "exit_code": 1, "tracking": TRACKING_PENDING + "retry"}
+    (attempt / "status.json").write_text(json.dumps(status))
+
+    def during_backfill(current):
+        assert current == attempt
+        with pytest.raises(BlockingIOError):
+            run_tracking.main()
+        assert main(["prepare", "--config", str(path), "--resume", str(attempt)]) == 2
+        assert main(["prepare", "--config", str(path)]) == 0
+        return {"state": "failed"}
+
+    monkeypatch.setattr(sys, "argv", ["recorder", "--attempt", str(attempt), "--backfill"])
+    monkeypatch.setattr(run_tracking, "record", during_backfill)
+    run_tracking.main()
+    assert (attempt.parent / "002/artifacts/observed.json").is_file()
+    assert not (attempt / "artifacts/observed.json").exists()
+
+
 def test_wandb_verification_checks_real_remote_values():
     from types import SimpleNamespace
 

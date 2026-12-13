@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import fcntl
 import hashlib
 import json
 import math
@@ -12,7 +11,7 @@ from pathlib import Path
 
 import yaml
 
-from .cli import TRACKING_PENDING, read_status, write_json
+from .cli import TRACKING_PENDING, attempt_lock, read_status, write_json
 from .run_config import tracking_run_id
 
 
@@ -111,8 +110,7 @@ def main():
     if not options.backfill:
         record(attempt)
         return
-    with (attempt.parent / ".execution.lock").open("w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with attempt_lock(attempt):
         status = read_status(attempt)
         if not (attempt / "tracking-stop.json").is_file() or not str(status.get("tracking")).startswith(TRACKING_PENDING):
             parser.error("Backfill requires a stopped attempt with unverified W&B tracking")
