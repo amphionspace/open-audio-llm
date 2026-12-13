@@ -4,6 +4,30 @@ Custom architectures are registered only when selected by the runtime configurat
 """
 
 
+import os
+from contextlib import contextmanager
+
+
+@contextmanager
+def target_sot_startup(*, in_process=False):
+    """Keep engine settings after startup and restore them if initialization fails."""
+    settings = {"OPEN_AUDIO_LLM_TARGET_SOT_VLLM": "1"}
+    if in_process:
+        settings["VLLM_ENABLE_V1_MULTIPROCESSING"] = "0"
+    previous = {key: os.environ.get(key) for key in settings}
+    try:
+        os.environ.update(settings)
+        register()
+        yield
+    except BaseException:
+        for key, value in previous.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        raise
+
+
 def _validate_tsasr_request_mm_kwargs(*, mm_processor_kwargs, media_io_kwargs, trust_request_mm_kwargs):
     """Allow only the TS-ASR split point through the vLLM 0.32 online request guard."""
     from vllm.entrypoints.generate.base.protocol import validate_request_mm_kwargs
@@ -25,8 +49,6 @@ def _validate_tsasr_request_mm_kwargs(*, mm_processor_kwargs, media_io_kwargs, t
 
 
 def register():
-    import os
-
     enable_audio_llm = (
         os.environ.get("OPEN_AUDIO_LLM_ENABLE_EXPERIMENTAL_VLLM_REGISTRY") == "1"
     )

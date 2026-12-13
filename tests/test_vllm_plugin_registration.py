@@ -1,6 +1,37 @@
+import os
+
 import pytest
 
-from open_audio_llm.integrations.vllm.plugin import register
+from open_audio_llm.integrations.vllm.plugin import register, target_sot_startup
+
+
+def test_rollout_registration_conflict_restores_settings(monkeypatch):
+    monkeypatch.setenv("OPEN_AUDIO_LLM_ENABLE_QWEN3_ASR_EMBEDS", "1")
+    monkeypatch.setenv("OPEN_AUDIO_LLM_ENABLE_MTP_DRAFT", "1")
+    monkeypatch.setenv("OPEN_AUDIO_LLM_TARGET_SOT_VLLM", "0")
+    monkeypatch.delenv("VLLM_ENABLE_V1_MULTIPROCESSING", raising=False)
+    with pytest.raises(ValueError, match="enable one"), target_sot_startup(in_process=True):
+        pytest.fail("engine initialization should not start")
+    assert os.environ["OPEN_AUDIO_LLM_TARGET_SOT_VLLM"] == "0"
+    assert "VLLM_ENABLE_V1_MULTIPROCESSING" not in os.environ
+
+
+@pytest.mark.parametrize("in_process", [False, True])
+def test_target_sot_keeps_settings_only_after_success(monkeypatch, in_process):
+    monkeypatch.setattr("open_audio_llm.integrations.vllm.plugin.register", lambda: None)
+    monkeypatch.delenv("OPEN_AUDIO_LLM_TARGET_SOT_VLLM", raising=False)
+    monkeypatch.setenv("VLLM_ENABLE_V1_MULTIPROCESSING", "1")
+    with pytest.raises(RuntimeError, match="startup"), target_sot_startup(in_process=in_process):
+        assert os.environ["OPEN_AUDIO_LLM_TARGET_SOT_VLLM"] == "1"
+        assert os.environ["VLLM_ENABLE_V1_MULTIPROCESSING"] == ("0" if in_process else "1")
+        raise RuntimeError("startup")
+    assert "OPEN_AUDIO_LLM_TARGET_SOT_VLLM" not in os.environ
+    assert os.environ["VLLM_ENABLE_V1_MULTIPROCESSING"] == "1"
+    monkeypatch.setenv("OPEN_AUDIO_LLM_TARGET_SOT_VLLM", "0")
+    with target_sot_startup(in_process=in_process):
+        pass
+    assert os.environ["OPEN_AUDIO_LLM_TARGET_SOT_VLLM"] == "1"
+    assert os.environ["VLLM_ENABLE_V1_MULTIPROCESSING"] == ("0" if in_process else "1")
 
 
 def test_plugin_refuses_two_qwen3_asr_classes_for_one_architecture(monkeypatch):
