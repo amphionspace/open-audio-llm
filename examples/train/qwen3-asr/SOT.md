@@ -32,7 +32,7 @@ open-audio-llm synthesize --config examples/configs/synthesize/sot.yaml
 
 示例按首次执行的编号 `001` 衔接各步。重跑时请根据上一步已完成的执行目录更新输入。
 
-- 在 `examples/configs/prepare/sot.yaml` 中把 `--data-root` 指向合成执行的 `artifacts/`，其中应有 `catalog.jsonl` 和 `heldout-speakers.json`。
+- 在 `examples/configs/prepare/sot.yaml` 中把 `--data-root` 指向合成执行的 `artifacts/`，其中应有 `catalog.jsonl` 和 `heldout-speakers.json`。`--metadata-cache` 指定预检和训练共用的可写索引目录，默认是仓库下的 `runs/catalog-metadata-cache`。
 - 在 `examples/configs/train/sot.yaml` 中把 `data.config` 指向准备执行的 `artifacts/train-data.yaml`。训练前的 CPU 检查共用这个路径。
 
 ```bash

@@ -11,7 +11,7 @@ from audio_data_contract import DatasetSpec, load_catalog
 from open_audio_llm.data.sot_alignment import fingerprint
 
 
-def prepare(data_root, catalog_path, roots_path, output, alignment_index=None):
+def prepare(data_root, catalog_path, roots_path, output, alignment_index=None, metadata_cache=None):
     if alignment_index:
         alignment_index = alignment_index.resolve()
         alignment_hash = fingerprint(alignment_index)
@@ -88,6 +88,8 @@ def prepare(data_root, catalog_path, roots_path, output, alignment_index=None):
         'validation': [{**source, 'max_samples': 16} for source in sot['dev'] + asr_dev],
         'evaluation': sot['test'],
     }
+    if metadata_cache is not None:
+        config['metadata_cache'] = str(metadata_cache.expanduser().absolute())
     for filename, validation in [('train-data.yaml', config['validation']),
                                   ('sot-dev.yaml', sot['dev']), ('asr-dev.yaml', asr_dev)]:
         selected = copy.deepcopy(config)
@@ -110,8 +112,10 @@ def main():
         parser.add_argument('--' + name, type=Path, required=True)
     parser.add_argument('--alignment-index', type=Path,
                         help='Frozen source alignment index for utterance timestamps')
+    parser.add_argument('--metadata-cache', type=Path, help='Catalog index directory for preflight and training')
     args = parser.parse_args()
-    prepare(args.data_root, args.catalog, args.roots, args.output, alignment_index=args.alignment_index)
+    prepare(args.data_root, args.catalog, args.roots, args.output, alignment_index=args.alignment_index,
+            metadata_cache=args.metadata_cache)
 
 
 if __name__ == '__main__':
