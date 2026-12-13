@@ -60,6 +60,30 @@ def test_grouping_keeps_enrollment_boundaries_and_valid_frames_separate():
     assert list(group_prompts([item, changed_split, shorter, item]).values()) == [[0, 3], [1], [2]]
 
 
+@pytest.mark.parametrize("native", [False, True])
+def test_rollout_checks_each_audio_boundary_even_when_the_total_matches(native):
+    pytest.importorskip("swift.utils")
+    engine = object.__new__(VllmAudioRolloutEngine)
+    engine.pad_id = PAD
+    mask = torch.arange(9)[None, :] < torch.tensor([9, 8])[:, None]
+    batch = {"input_features": torch.zeros(2, 128, 9)}
+    if native:
+        batch["input_features_mask"] = mask
+        counts = [2, 1]
+    else:
+        batch.update(feature_attention_mask=mask, enroll_n_frames=torch.tensor([4, 0]))
+        counts = [3, 1]
+    flat = torch.arange(sum(counts)).view(-1, 1)
+    encode = Mock(return_value=SimpleNamespace(pooler_output=flat) if native else flat)
+    model = SimpleNamespace(device="cpu", dtype=torch.float32, get_audio_features=encode)
+    engine.hf_engine = SimpleNamespace(model=model, template=SimpleNamespace(data_collator=lambda rows: batch))
+    items = [{"input_ids": [PAD] * count} for count in counts]
+    with pytest.raises(ValueError, match="Per-prompt audio pads"):
+        engine._audio_embeddings(items[::-1])
+    encode.assert_not_called()
+    torch.testing.assert_close(engine._audio_embeddings(items), list(flat.split(counts)))
+
+
 def test_rollout_defaults_use_the_expanded_prompt_length():
     protocol = pytest.importorskip("swift.infer_engine.protocol")
     engine = object.__new__(VllmAudioRolloutEngine)

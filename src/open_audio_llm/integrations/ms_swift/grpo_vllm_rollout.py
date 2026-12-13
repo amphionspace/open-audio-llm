@@ -169,12 +169,22 @@ class VllmAudioRolloutEngine:
     def _audio_embeddings(self, encoded: list[dict]) -> list[torch.Tensor]:
         from swift.utils import to_device
 
+        from open_audio_llm.tsasr.sep_token import audio_token_count
+
         model = self.hf_engine.model
         template = self.hf_engine.template
-        batch = to_device(template.data_collator([dict(item) for item in encoded]), model.device)
+        batch = template.data_collator([dict(item) for item in encoded])
+        counts = [list(item["input_ids"]).count(self.pad_id) for item in encoded]
+        if "enrollment_lengths" not in batch:
+            mask = batch["input_features_mask"] if "input_features_mask" in batch else batch["feature_attention_mask"]
+            enrolls = batch["enroll_n_frames"].tolist() if "enroll_n_frames" in batch else [0] * len(counts)
+            expected = [audio_token_count(length, bool(enroll), enroll)
+                        for length, enroll in zip(mask.sum(-1).tolist(), enrolls, strict=True)]
+            if counts != expected:
+                raise ValueError(f"Per-prompt audio pads {counts} do not match encoder lengths {expected}")
+        batch = to_device(batch, model.device)
         thinker = model.thinker if hasattr(model, "thinker") else model
         features = batch["input_features"].to(model.dtype)
-        counts = [list(item["input_ids"]).count(self.pad_id) for item in encoded]
         if "enrollment_lengths" in batch:
             from open_audio_llm.audio.target_sot import encode_enrollment_batch
 
