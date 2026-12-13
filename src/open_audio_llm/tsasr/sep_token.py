@@ -118,10 +118,14 @@ def extract_enroll_mix_mel(
     return torch.cat([e_f, m_f], dim=-1), torch.cat([e_m, m_m], dim=-1), e_len
 
 
-def _iter_raw_wavs(raw_speech):
+def _iter_raw_wavs(raw_speech, sampling_rate=16000):
     import numpy as np
 
     from .concat_audio import mono_waveform
+
+    def is_rate_pair(item):
+        return (isinstance(item, (list, tuple)) and len(item) == 2
+                and not np.isscalar(item[0]) and np.isscalar(item[1]))
 
     if torch.is_tensor(raw_speech):
         raw_speech = raw_speech.detach().cpu().numpy()
@@ -130,12 +134,16 @@ def _iter_raw_wavs(raw_speech):
             raise ValueError("Expected a mono waveform or a batch of mono waveforms")
         if raw_speech.ndim == 1:
             raw_speech = [raw_speech]
-    elif isinstance(raw_speech, (list, tuple)) and raw_speech and np.isscalar(raw_speech[0]):
+    elif isinstance(raw_speech, (list, tuple)) and raw_speech and (
+        np.isscalar(raw_speech[0]) or is_rate_pair(raw_speech)
+    ):
         raw_speech = [raw_speech]
     for item in raw_speech:
         wav = item
-        if isinstance(item, (list, tuple)) and len(item) == 2 and not np.isscalar(item[0]) and np.isscalar(item[1]):
-            wav = item[0]
+        if is_rate_pair(item):
+            wav, rate = item
+            if rate != sampling_rate:
+                raise ValueError(f"TS-ASR audio rate {rate} != {sampling_rate}")
         if torch.is_tensor(wav):
             wav = wav.detach().cpu().numpy()
         yield mono_waveform(wav)
@@ -216,7 +224,7 @@ def install_independent_mel_fe() -> None:
             return orig(self, raw_speech, *args, **kwargs)
         import numpy as np
 
-        wavs = list(_iter_raw_wavs(raw_speech))
+        wavs = list(_iter_raw_wavs(raw_speech, self.sampling_rate))
         if not wavs:
             return orig(self, raw_speech, *args, **kwargs)
         if args:
