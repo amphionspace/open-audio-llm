@@ -82,7 +82,11 @@ def resolve_data_paths(config, base):
             raise ValueError("think takes files (a list of think.jsonl.gz paths) and probabilities")
         think["files"] = [absolute(value, base) for value in think["files"]]
     for section in ("train", "validation", "evaluation"):
-        for source in config.get(section, []):
+        sources = config.get(section, [])
+        if isinstance(sources, dict):  # a manifest config: {manifests: [...], ...}
+            sources["manifests"] = [absolute(manifest, base) for manifest in sources.get("manifests", [])]
+            continue
+        for source in sources:
             resolve_fields(source, ("sot_alignment_index", "exclude_records", "include_records"))
     for section in ("noise_sources", "rir_sources", "interference_sources"):
         for source in config.get(section, []):

@@ -129,14 +129,25 @@ def _risk_problems(data_config, accepted, what):
             for risk, src in sorted(risks.items()) if len(str(accepted.get(risk) or "").strip()) < 10]
 
 
+# What a source without catalog provenance reads as: audio-data-contract's training_risks of a version
+# that declares none of its fields. Every audio list a manifest config trains on carries all of them,
+# whatever the task reads from it (no exemption for audio-only use such as encoder distillation).
+UNDECLARED_RISKS = ("undeclared", "unknown_audio", "unknown_text", "unknown_speaker", "not_for_training")
+
+
 def catalog_risks(data_config):
-    """{risk: [dataset@version ...]} of the train sources of a data config (audio-data-contract provenance)."""
+    """{risk: [source ...]} of the train sources of a data config: dataset@version from the catalog's
+    provenance (audio-data-contract), or, for a manifest config (train: {manifests: [...]}), every
+    manifest with UNDECLARED_RISKS."""
+    path = Path(data_config)
+    config = yaml.safe_load(path.read_text())
+    train = config.get("train")
+    if "catalog" not in config and isinstance(train, dict) and "manifests" in train:
+        return {risk: [str(manifest) for manifest in train["manifests"]] for risk in UNDECLARED_RISKS}
     import audio_data_contract as adc
 
     if not hasattr(adc, "provenance_of"):
         raise RuntimeError("audio-data-contract has no provenance_of (needs amphionspace/audio-data-contract#462)")
-    path = Path(data_config)
-    config = yaml.safe_load(path.read_text())
     if config.get("roots"):
         adc.load_roots(path.parent / config["roots"])
     catalog = adc.load_catalog(path.parent / config["catalog"])

@@ -130,3 +130,27 @@ def test_data_risks_need_a_reason(monkeypatch, tmp_path):
     assert "machine_text" in ds.data_risk_problems(config)[0]
     config["data_risks_accepted"] = {"machine_text": "阿语 Emilia2 机器转写，双引擎清洗后使用"}
     assert ds.data_risk_problems(config) == []
+
+
+def test_manifest_configs_carry_every_undeclared_risk(tmp_path):
+    data = tmp_path / "distill.yaml"
+    data.write_text(yaml.safe_dump({"train": {"manifests": ["a/speech.jsonl", "b/noise.jsonl"], "seconds": 30},
+                                    "validation": {"manifests": ["a/valid.jsonl"]}}))
+    config = {"task": {"kind": "train"}, "data": {"config": str(data)}}
+    problems = ds.data_risk_problems(config)
+    assert len(problems) == len(ds.UNDECLARED_RISKS)
+    assert all("2 sources" in problem for problem in problems)
+    config["data_risks_accepted"] = {risk: "编码器蒸馏的真实录音清单，来源和许可已由用户确认" for risk in ds.UNDECLARED_RISKS}
+    config["data_risks_accepted"]["unknown_text"] = "短"
+    assert [p for p in ds.data_risk_problems(config)] and "unknown_text" in ds.data_risk_problems(config)[0]
+    config["data_risks_accepted"]["unknown_text"] = "蒸馏只读音频，但清单来源未登记文字来源，照常记风险"
+    assert ds.data_risk_problems(config) == []
+
+
+def test_manifest_paths_resolve_against_the_data_config(tmp_path):
+    from open_audio_llm.run_config import resolve_data_paths
+
+    config = {"train": {"manifests": ["lists/speech.jsonl", "/abs/noise.jsonl"]}, "validation": {"manifests": ["v.jsonl"]}}
+    resolve_data_paths(config, tmp_path)
+    assert config["train"]["manifests"] == [str(tmp_path / "lists/speech.jsonl"), "/abs/noise.jsonl"]
+    assert config["validation"]["manifests"] == [str(tmp_path / "v.jsonl")]
