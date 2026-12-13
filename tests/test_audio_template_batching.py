@@ -100,6 +100,21 @@ def test_encode_rejects_empty_audio_alongside_valid_audio(audio_template, monkey
         template._encode(inputs)
 
 
+@pytest.mark.parametrize("audio_template", ["qwen3"], indirect=True)
+def test_native_qwen3_short_clips_reserve_padded_audio_tokens(audio_template, monkeypatch):
+    native = pytest.importorskip("transformers.models.qwen3_asr")
+    module, template = audio_template
+    template._feature_extractor = native.Qwen3ASRFeatureExtractor()
+    monkeypatch.setattr(module.Template, "_encode", lambda self, inputs: {"tags": self.replace_tag("audio", 0, inputs)})
+    for samples in (161, 1281, 8001):
+        inputs = SimpleNamespace(audios=[np.ones(samples, dtype=np.float32)])
+        encoded = template._encode(inputs)
+        frames = int(encoded["feature_attention_mask"].sum())
+        assert encoded["tags"].count("<|audio_pad|>") == module._get_feat_extract_output_lengths(frames)
+    with pytest.raises(ValueError, match="zero-length audio"):
+        template._encode(SimpleNamespace(audios=[np.zeros(0, dtype=np.float32)]))
+
+
 @pytest.mark.parametrize("n_samples, chunk_length, computed_frames", [
     (160, 1, 100), (3200, 1, 100), (1281, 1, 100), (15999, 1, 100),
     (16001, 1, None), (16000 * 31 + 1, 1, None),
