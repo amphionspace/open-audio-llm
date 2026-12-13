@@ -414,6 +414,71 @@ def test_storage_sync_preserves_historical_parameters_only_record(tmp_path):
     assert (bucket / attempt.relative_to(tmp_path) / "effective.yaml").read_text() == saved
 
 
+def test_storage_sync_leaves_a_replacement_after_upload(tmp_path, monkeypatch):
+    from open_audio_llm import cli
+
+    storage, bucket = fake_storage(tmp_path)
+    path = recipe(tmp_path, storage)
+    attempt = tmp_path / "runs/prepare/attempts/001"
+    target = save(attempt / "artifacts/training", 5)
+    (attempt / "status.json").write_text('{"execution": "completed"}')
+
+    def replace_after_push(source, *args, **kwargs):
+        result = push(source, *args, **kwargs)
+        if source == attempt:
+            target.rename(tmp_path / "previous")
+            target.mkdir()
+            (target / "new").touch()
+        return result
+
+    monkeypatch.setattr(cli, "push", replace_after_push)
+    assert main(["storage", "sync", "--config", str(path), "--attempt", str(attempt)]) == 0
+    assert (bucket / target.relative_to(tmp_path) / "optimizer.pt").is_file()
+    assert (target / "new").exists()
+
+
+def test_storage_sync_leaves_active_restored_checkpoint_to_its_readers(tmp_path, capsys):
+    from open_audio_llm.storage import restored_input
+
+    storage, bucket = fake_storage(tmp_path)
+    path = recipe(tmp_path, storage)
+    attempt = tmp_path / "runs/prepare/attempts/001"
+    attempt.mkdir(parents=True)
+    (attempt / "status.json").write_text('{"execution": "completed"}')
+    remote = bucket / attempt.relative_to(tmp_path)
+    save(remote / "artifacts/training", 5)
+    target = attempt / "artifacts/training/checkpoint-5"
+    with restored_input(target, storage):
+        assert main(["storage", "sync", "--config", str(path), "--attempt", str(attempt)]) == 2
+        assert "checkpoint-5" in capsys.readouterr().err
+        assert (target / "optimizer.pt").is_file()
+        assert not (remote / "status.json").exists()
+    assert not target.exists()
+
+
+@pytest.mark.parametrize("denied", ["adapter_model.safetensors", "global_step5"])
+def test_storage_sync_rejects_unreadable_checkpoint_before_upload(tmp_path, capsys, denied):
+    import os
+
+    storage, bucket = fake_storage(tmp_path)
+    path = recipe(tmp_path, storage)
+    attempt = tmp_path / "runs/prepare/attempts/001"
+    target = save(attempt / "artifacts/training", 5)
+    (attempt / "status.json").write_text('{"execution": "failed"}')
+    blocked = target / denied
+    mode = blocked.stat().st_mode
+    blocked.chmod(0)
+    try:
+        if os.access(blocked, os.R_OK):
+            pytest.skip("user can read files with mode 000")
+        assert main(["storage", "sync", "--config", str(path), "--attempt", str(attempt)]) == 2
+        assert denied in capsys.readouterr().err
+        assert not bucket.exists()
+        assert (target / "optimizer.pt").is_file()
+    finally:
+        blocked.chmod(mode)
+
+
 @pytest.mark.parametrize("kind", ["prepare", "train"])
 def test_storage_sync_uploads_attempt_then_drops_local_checkpoints(tmp_path, kind):
     storage, bucket = fake_storage(tmp_path)

@@ -43,7 +43,7 @@ from .run_config import (
     resolve_data_paths,
     with_credentials,
 )
-from .storage import StorageError, preflight_problems, push, remote_path, restored_input
+from .storage import StorageError, archive_checkpoints, preflight_problems, push, remote_path, restored_input
 
 # W&B is only a record (user, 2026-12-04): a recorder that cannot reach W&B never fails, stops or delays the run. A dead
 # recorder is restarted this often; it resumes the same W&B run and uploads what it has not seen from the saved logs.
@@ -774,14 +774,12 @@ def storage_sync(config_path, attempt):
         raise ValueError("The config has no storage section")
     with idle_task_lock(config_path, directory, attempt), attempt_lock(attempt):
         status = read_status(attempt)
-        checkpoints = [
-            path for path in sorted(attempt.glob("artifacts/**/checkpoint-[0-9]*"))
-            if path.is_dir() and not path.is_symlink()
-        ]
+        checkpoints = archive_checkpoints(attempt)
         if not sync_attempt(attempt, storage, status, checkpoints=checkpoints):
             return 1
-        for checkpoint in checkpoints:
-            shutil.rmtree(checkpoint)
+        for checkpoint, original in checkpoints.items():
+            if checkpoint.exists() and os.path.samestat(original, checkpoint.lstat()):
+                shutil.rmtree(checkpoint)
     print(json.dumps({"attempt": str(attempt), "storage": status["storage"]}, ensure_ascii=False))
     return 0
 

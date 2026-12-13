@@ -49,6 +49,29 @@ def regular_files(path):
     )
 
 
+def archive_checkpoints(attempt):
+    """Check the whole upload before overwriting any objects or pruning checkpoints."""
+    def fail(error):
+        raise error
+
+    checkpoints = {}
+    for root, directories, files in os.walk(attempt, onerror=fail):
+        parent = Path(root)
+        for name in directories:
+            path = parent / name
+            if path.is_symlink():
+                continue
+            if name.startswith(".") and name.endswith((".restore.active", ".restore.partial")):
+                raise ValueError(f"Cannot archive a checkpoint during an active or incomplete restore: {path}")
+            if parent.is_relative_to(attempt / "artifacts") and re.fullmatch(r"checkpoint-\d+", name):
+                checkpoints[path] = path.stat()
+        for name in files:
+            path = parent / name
+            if not path.is_symlink() and not os.access(path, os.R_OK):
+                raise PermissionError(f"Cannot read file for storage sync: {path}")
+    return checkpoints
+
+
 def preflight_problems(storage, local):
     """Problems that would make every transfer of this task fail, checked before it starts."""
     executable = storage["executable"]

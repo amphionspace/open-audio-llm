@@ -86,6 +86,7 @@ PYTHONPATH="$PWD/src" python -m open_audio_llm.run_tracking --attempt "$ATTEMPT"
 - 启动前检查：任务开始前确认 `ab` 可执行、版本 ≥ 0.5.0、目标桶有凭证、执行目录位于 `local_root` 内，任何一项不满足都在训练前失败，不等到第一次上传。
 - 失败定位：任何上传或拉取失败都会自动按顺序检查：本地路径、`ab` 是否可执行且支持 `--json`、是否配置该桶、该桶是否有凭证、远端冲突或未确认文件、桶能否访问、远端数据是否存在，得出 `cause`、说明和 `ab` 原始输出。原因写入 `storage-uploads.json`、`status.json` 的 `storage`、执行 README 和结束输出，并打印到 stderr。
 - 补传用 `open-audio-llm storage sync --config <任务 YAML> --attempt <执行目录>`。如果交付的 checkpoint 此前只保存在本地，补传会根据 `effective.yaml` 找到执行目录内的交付文件，写入已核验的远端地址，并同步更新 `status.json` 和执行 README。全部同步成功后才删除本地 checkpoint。补传失败时保留本地副本，可重跑同一命令。执行仍持有锁时拒绝补传。
+- 手动补传前会检查整个执行目录。遇到不可读文件、损坏的 `effective.yaml` 或正在使用、尚未完成的恢复副本时，命令会在上传前停止。ACP 生成的权重可能只有节点上的运行用户可读。请用有权读取全部产物的账户补传。上传期间被替换的 checkpoint 目录会保留。
 
 本项目要部署的 checkpoint 用 vLLM 推理、评测和比较，启动前检查配置后端与目标解释器中的 vLLM；HTTP 评测检查服务 `/version`，客户端无需安装模型运行时。示例实验核验实际引擎 `backend` 和类来源并保存 runtime 证据。第三方基线（含 AntSpeaker）使用官方推荐推理方式并固定版本，在独立进程中运行，后端记入快照；存疑项隔离，不恢复人工听审。
 
