@@ -126,6 +126,22 @@ def test_head_window_ignores_later_confident_loop(threshold):
     assert report["rejected"] and report["rule"] == "head" and report["head_tokens"] == gate.HEAD_TOKENS
 
 
+@pytest.mark.parametrize("finish", ["abort", "error"])
+@pytest.mark.parametrize("stream", [False, True])
+def test_interrupted_transcripts_do_not_become_successful_rejections(threshold, finish, stream):
+    upstream = completion(HEADER + ["未完"], [0, 0, 0, -2.0], finish=finish)
+    _, _, body = run(gate.ConfidenceGate(FakeVLLM(upstream)), {"messages": AUDIO, "stream": stream})
+    responses = events(body) if stream else [json.loads(body)]
+    choices = [response["choices"][0] for response in responses]
+    assert choices[-1]["finish_reason"] == finish
+    assert all(not choice.get("logprobs") for choice in choices)
+    assert "".join((choice.get("message") or choice["delta"]).get("content", "") for choice in choices) == (
+        "language Chinese<asr_text>未完"
+    )
+    report = responses[-1]["amphion_confidence"]
+    assert not report["rejected"] and report["score"] is None and report["head_tokens"] == 0
+
+
 def test_confident_loop_at_token_limit_is_rejected(threshold):
     tokens = HEADER + ["对"] * 120
     _, _, body = run(gate.ConfidenceGate(FakeVLLM(completion(tokens, [0, 0, 0] + [-0.05] * 120, finish="length"))),
