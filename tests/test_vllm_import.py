@@ -93,6 +93,28 @@ def test_qwen3_truncates_before_aligning_partial_hops(limit):
     torch.testing.assert_close(actual["input_features"], expected["input_features"])
 
 
+@pytest.mark.parametrize("padding, limit", [(True, None), ("max_length", 1281), (False, 1281)])
+def test_qwen3_normalization_excludes_hop_padding(padding, limit):
+    from transformers import WhisperFeatureExtractor
+
+    extractor = WhisperFeatureExtractor(feature_size=128, chunk_length=1)
+    processor = SimpleNamespace(info=SimpleNamespace(get_feature_extractor=lambda: extractor))
+    options = {"padding": padding, "truncation": limit is not None, "max_length": limit, "do_normalize": True}
+
+    def process(data, kwargs):
+        return extractor(data["audio"], sampling_rate=16000, return_attention_mask=True,
+                         return_tensors="pt", **kwargs["audio_kwargs"])
+
+    for size in (1, 161, 3201, 16001):
+        clip = np.linspace(-0.1, 0.4, size, dtype=np.float32)
+        actual = process_qwen3_waveforms(processor, {"audio": [clip]}, {"audio_kwargs": options}, process)
+        expected = extractor([clip[:limit]], sampling_rate=16000, padding="max_length", do_normalize=True,
+                             max_length=actual["input_features"].shape[-1] * extractor.hop_length,
+                             return_attention_mask=True, return_tensors="pt")
+        assert actual["attention_mask"].sum().item() == (len(clip[:limit]) + 159) // 160
+        torch.testing.assert_close(actual["input_features"], expected["input_features"])
+
+
 @pytest.mark.parametrize("hop, limit, frames", [
     (160, 160, 1), (160, 161, 2), (160, 16000, 50), (240, 1000, 5), (240, 16000, 34),
 ])
