@@ -178,6 +178,20 @@ def test_amphion_processor_batches_default_prompts_and_preserves_explicit_slots(
         processor(audio=np.zeros(0, dtype=np.float32))
 
 
+@pytest.mark.parametrize("samples, frames", [(160, 1), (201, 2), (16001, 101)])
+def test_amphion_hf_example_keeps_partial_whisper_frames(samples, frames):
+    from open_audio_llm.integrations.hf.test_hf_inference import ASREngine
+
+    engine = object.__new__(ASREngine)
+    engine.feat_type = "whisper"
+    engine.feature_extractor = WhisperFeatureExtractor(feature_size=128)
+    waveform = np.linspace(-1, 1, samples, dtype=np.float32)
+    features, lengths = engine._extract_features(waveform)
+    reference = engine.feature_extractor(waveform, sampling_rate=16000, return_tensors="pt")
+    assert lengths.tolist() == [frames]
+    torch.testing.assert_close(features, reference.input_features[:, :, :frames].transpose(1, 2))
+
+
 @pytest.mark.parametrize("width", [80, 64])
 def test_amphion_zipformer_processor_uses_kaldi_fbank(tmp_path, monkeypatch, width):
     _save_text_model(tmp_path / "base", 16, False)
