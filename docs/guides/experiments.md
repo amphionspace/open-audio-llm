@@ -123,7 +123,7 @@ evidence: {record: {path: evidence.yaml}}   # 或 {waiver: "为什么这一轮�
 2026-12 交付线复盘（任务 42）：第二阶段训练器里在线生成的“对话 CE 流”把互不相干的朗读句拼成“对话”、标成全转，去修一个同样拼接出来的模拟评测；它没进数据预检，没人听过样本，在真实对话上没有收益，却让模型在 TS 模式下把别人的话也转了。`src/open_audio_llm/data_streams.py` 把这些检查放进代码：
 
 - **声明**：训练配置的 `data_streams` 列出 `data.config` 以外每条产生 loss 的流（训练器自己读的 CE / 回放配置、在线生成流），写 `online`、`construction`（`real_recording` / `real_conversation` / `concatenated` / `tts` / `simulated_mix` / `unknown`，与 audio-data-contract 来源字段同词）、`text_source`、`answer`（`asr_all` / `ts_target` / …）；在线流写 `generator.files` 和它们的 `sha256`。训练器读的数据配置写在流的 `data_config`。
-- **启动检查**（`run_config.load_config`，训练开始前对冻结的 `data.config` 再查一次）：
+- **启动检查**（流的声明在 `run_config.load_config` 查；数据来源风险在训练器启动前对冻结的数据配置查）：
   - 在线流、拼接 / TTS / 模拟构造、非人工文本的流，必须带通过的抽样听审 `audit`，而且听审绑定的生成器哈希就是当前代码；
   - 拼接 / TTS / 模拟构造的流，还必须带 `real_benefit`：在**非模拟**集上 `open-audio-llm evidence effect` 判为 supported 的收益；集子的来源由 audio-data-contract 判定，未声明的不算真实；
   - `data.config` 和各流 `data_config` 的来源风险（未声明、合成音频、机器文本等，`provenance_of(...).training_risks()`）要在 `data_risks_accepted` / `risks_accepted` 里逐项写理由。

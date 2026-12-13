@@ -95,6 +95,7 @@ def test_data_risks_need_a_reason(monkeypatch, tmp_path):
     data.write_text("catalog: c\ntrain: []\n")
     monkeypatch.setattr(ds, "catalog_risks", lambda path: {"machine_text": ["emilia2@ar-train-v1-20261128"]})
     config = {"task": {"kind": "train"}, "data": {"config": str(data)}}
-    assert "machine_text" in ds.launch_problems(config)[0]
+    assert ds.launch_problems(config) == []  # loading a recipe does not read catalogs
+    assert "machine_text" in ds.data_risk_problems(config)[0]
     config["data_risks_accepted"] = {"machine_text": "阿语 Emilia2 机器转写，双引擎清洗后使用"}
-    assert ds.launch_problems(config) == []
+    assert ds.data_risk_problems(config) == []

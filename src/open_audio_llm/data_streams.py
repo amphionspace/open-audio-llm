@@ -11,7 +11,8 @@ target-speaker mode. These checks make that impossible to repeat silently:
   what its answer is, the generator files (hash-checked) and the audits below. ``launch_problems`` refuses a launch
   when a declaration is incomplete, a generator changed since its audit, a synthetic or machine-text stream has no
   passing listening audit, or a synthetic stream has no evidence of a gain on real data.
-- ``data_risks_accepted`` (for ``data.config``) and a stream's ``risks_accepted`` (for a stream's ``data_config``, e.g.
+- ``data_risk_problems`` (run by the launcher right before the trainer starts):
+  ``data_risks_accepted`` (for ``data.config``) and a stream's ``risks_accepted`` (for a stream's ``data_config``, e.g.
   a trainer's own CE / replay configs) name, with a reason, every provenance risk of their train sources
   (audio_data_contract ``provenance_of(...).training_risks()``: undeclared, synthetic audio, machine text, ...).
 - ``approve`` is called by a trainer when it enables an online stream: it refuses streams the launched config does not
@@ -112,8 +113,6 @@ def stream_problems(stream):
         elif effect["synthetic_sources"]:
             problems.append(f"data stream {name}: the real-data evidence is on synthetic sets "
                             f"({', '.join(effect['synthetic_sources'][:3])})")
-    if stream.get("data_config"):
-        problems += _risk_problems(stream["data_config"], stream.get("risks_accepted"), f"data stream {name}")
     return problems
 
 
@@ -154,16 +153,20 @@ def launch_problems(config):
         if stream.get("name") in names:
             problems.append(f"data stream {stream['name']} is declared twice")
         names.add(stream.get("name"))
-    data = (config.get("data") or {}).get("config")
-    if data and Path(data).is_file():  # a producer task may write it later: data_risk_problems runs again at start
-        problems += data_risk_problems(config)
     return problems
 
 
 def data_risk_problems(config):
-    """Accepted provenance risks of data.config (the launcher runs this on the frozen config before the trainer starts)."""
+    """Accepted provenance risks of data.config and of every stream's data_config. The launcher runs this right before
+    the trainer starts (on the frozen data config, where the catalog is readable), not when a recipe is only loaded."""
+    if config["task"].get("kind") != "train":
+        return []
     data = (config.get("data") or {}).get("config")
-    return _risk_problems(data, config.get("data_risks_accepted"), "data.config") if data else []
+    problems = _risk_problems(data, config.get("data_risks_accepted"), "data.config") if data else []
+    for stream in config.get("data_streams") or []:
+        if stream.get("data_config"):
+            problems += _risk_problems(stream["data_config"], stream.get("risks_accepted"), f"data stream {stream.get('name')}")
+    return problems
 
 
 def approve(name, files):
