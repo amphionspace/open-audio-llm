@@ -301,11 +301,17 @@ def test_preflight_failure_prevents_main_process(tmp_path):
     ).exists()
 
 
-def test_local_vllm_preflight_checks_target_interpreter(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "kind, server_url",
+    [("serve", None), ("serve", "http://localhost:8000"), ("rollout", "http://localhost:8000")],
+)
+def test_local_vllm_preflight_checks_target_interpreter(tmp_path, monkeypatch, kind, server_url):
+    import urllib.request
+
     from open_audio_llm.cli import backend_preflight
 
     config = {
-        "task": {"kind": "serve", "backend": "vllm"},
+        "task": {"kind": kind, "backend": "vllm", "server_url": server_url},
         "runtime": {"python": sys.executable, "cwd": tmp_path},
     }
     versions = iter(["0.32.0+cu129", "0.18.0"])
@@ -315,6 +321,7 @@ def test_local_vllm_preflight_checks_target_interpreter(tmp_path, monkeypatch):
         return subprocess.CompletedProcess(command, 0, stdout=next(versions) + "\n")
 
     monkeypatch.setattr(subprocess, "run", probe)
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *args, **kwargs: pytest.fail("remote probe"))
     assert backend_preflight(config, {}) == {"backend": "vllm", "version": "0.32.0+cu129"}
     with pytest.raises(ValueError, match="0.18.0"):
         backend_preflight(config, {})

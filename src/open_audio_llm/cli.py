@@ -162,7 +162,9 @@ def sync_attempt(attempt, storage, status):
 
 def backend_preflight(config, env):
     task = config["task"]
-    if task.get("backend") == "vllm" and not task.get("server_url"):
+    if task.get("backend") == "vllm" and (
+        task["kind"] in {"serve", "rollout"} or not task.get("server_url")
+    ):
         process = subprocess.run(
             [
                 config["runtime"]["python"],

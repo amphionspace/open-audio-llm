@@ -62,6 +62,12 @@ def register():
     ):
         return
 
+    import vllm
+
+    from open_audio_llm.integrations.vllm import require_vllm_version
+
+    require_vllm_version(vllm.__version__)
+
     from vllm import ModelRegistry
 
     from open_audio_llm.tsasr import vllm_mtp

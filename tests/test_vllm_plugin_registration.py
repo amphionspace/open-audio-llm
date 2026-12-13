@@ -18,6 +18,16 @@ def test_plugin_refuses_embeds_class_with_mtp_draft(monkeypatch):
         register()
 
 
+def test_enabled_plugin_checks_runtime_before_loading_registry(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    monkeypatch.setitem(sys.modules, "vllm", SimpleNamespace(__version__="0.18.0"))
+    monkeypatch.setenv("OPEN_AUDIO_LLM_ENABLE_FUNASR_VLLM", "1")
+    with pytest.raises(ValueError, match="Expected vLLM 0.32.0, found 0.18.0"):
+        register()
+
+
 def test_only_tsasr_allows_a_per_request_split_point(monkeypatch):
     pytest.importorskip("vllm")
     from vllm import ModelRegistry
