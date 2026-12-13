@@ -18,7 +18,6 @@ import hashlib
 import logging
 import os
 from collections import OrderedDict
-from contextlib import contextmanager
 from importlib.metadata import version
 
 import torch
@@ -91,17 +90,6 @@ def policy_weights(model):
         yield name, param.detach()
 
 
-@contextmanager
-def _expandable_segments(enabled: bool):
-    from swift.rlhf_trainers.utils import set_expandable_segments
-
-    set_expandable_segments(enabled)
-    try:
-        yield
-    finally:
-        set_expandable_segments(not enabled)
-
-
 class VllmAudioRolloutEngine:
     def __init__(self, hf_engine, model_dir: str, *, gpu_memory_utilization: float, max_model_len: int,
                  max_num_seqs: int, seed: int, external_launcher: bool = True):
@@ -119,7 +107,7 @@ class VllmAudioRolloutEngine:
         # Rollout logprobs are processed_logprobs, so they renormalize over the rest: these tokens' mass is ~0.
         self.blocked = {token: -100.0 for token in audio_ids}  # vLLM clamps logit_bias to [-100, 100]
         kwargs = {"distributed_executor_backend": "external_launcher"} if external_launcher else {}
-        with target_sot_startup(in_process=True), _expandable_segments(False):
+        with target_sot_startup(in_process=True):
             from vllm import LLM
 
             self.llm = LLM(
