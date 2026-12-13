@@ -31,6 +31,7 @@ from transformers import (
     AutoModelForCausalLM,
     PreTrainedModel,
 )
+from transformers.cache_utils import Cache
 from transformers.modeling_outputs import ModelOutput
 from transformers.trainer_pt_utils import LabelSmoother
 
@@ -592,10 +593,12 @@ class AmphionASRForConditionalGeneration(AmphionASRPreTrainedModel):
     ) -> Union[Tuple, AmphionASRCausalLMOutput]:
         return_dict = return_dict if return_dict is not None else self.config.use_return_dict
 
-        # When past_key_values are provided we are in autoregressive
-        # decoding mode — the audio has already been encoded and merged
-        # into the KV cache, so skip encoder + merge entirely.
-        if past_key_values is not None or inputs_embeds is not None:
+        audio_prefill = (
+            input_features is not None
+            and isinstance(past_key_values, Cache)
+            and past_key_values.get_seq_length() == 0
+        )
+        if inputs_embeds is not None or (past_key_values is not None and not audio_prefill):
             outputs = self.language_model(
                 input_ids=input_ids,
                 attention_mask=attention_mask,
@@ -641,6 +644,7 @@ class AmphionASRForConditionalGeneration(AmphionASRPreTrainedModel):
         outputs = self.language_model(
             inputs_embeds=merged_embeds,
             attention_mask=merged_mask,
+            past_key_values=past_key_values,
             labels=merged_labels,
             use_cache=use_cache,
             output_attentions=output_attentions,

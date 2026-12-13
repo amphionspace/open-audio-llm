@@ -58,7 +58,8 @@ def test_audio_llm_forward_smoke(model):
     assert out.logits.shape[0] == 1
 
 
-def test_amphion_labeled_forward_preserves_tuple_output(model):
+@pytest.fixture
+def amphion_model(model):
     from open_audio_llm.integrations.hf import modeling_amphion_asr as amphion
 
     config = amphion.AmphionASRConfig(
@@ -72,17 +73,38 @@ def test_amphion_labeled_forward_preserves_tuple_output(model):
         default_speech_token_id=9, start_text_token_id=6, end_text_token_id=7,
         start_speech_token_id=8, end_speech_token_id=10,
     )
-    exported = amphion.AmphionASRForConditionalGeneration(config).eval()
+    return amphion.AmphionASRForConditionalGeneration(config).eval()
+
+
+def test_amphion_labeled_forward_preserves_tuple_output(amphion_model):
     ids = torch.tensor([[6, 9, 7, 1]])
     batch = {
         "input_ids": ids, "input_features": torch.randn(1, 101, 128),
         "feature_lens": torch.tensor([101]), "labels": ids, "use_cache": False,
     }
-    structured = exported(**batch, return_dict=True)
+    structured = amphion_model(**batch, return_dict=True)
     assert structured.logits.shape[1] == ids.shape[1] - 1 + 14
-    result = exported(**batch, return_dict=False)
+    result = amphion_model(**batch, return_dict=False)
     assert isinstance(result, tuple)
     torch.testing.assert_close(result, (structured.loss, structured.logits))
+
+
+@pytest.mark.parametrize("fixture_name, frames, width, tokens", [
+    ("model", 3, 4, 3), ("amphion_model", 101, 128, 14),
+])
+def test_empty_kv_cache_keeps_audio_during_prefill(request, fixture_name, frames, width, tokens):
+    from transformers import DynamicCache
+
+    network = request.getfixturevalue(fixture_name).eval()
+    cache = DynamicCache()
+    audio = {"input_features": torch.randn(1, frames, width), "feature_lens": torch.tensor([frames])}
+    ids = torch.tensor([[6, 9, 7, 1]])
+    prefill = network(input_ids=ids, **audio, use_cache=True, past_key_values=cache)
+    assert prefill.logits.shape[1] == ids.shape[1] - 1 + tokens
+    assert cache.get_seq_length() == prefill.logits.shape[1]
+    decoded = network(input_ids=ids[:, -1:], **audio, use_cache=True, past_key_values=cache)
+    assert decoded.logits.shape[1] == 1
+    assert cache.get_seq_length() == prefill.logits.shape[1] + 1
 
 
 @pytest.mark.parametrize("audio", [True, False])
