@@ -167,8 +167,9 @@ def qwen3_context(monkeypatch):
         extra_special_tokens={"audio_token": "<audio>", "audio_bos_token": "<bos>", "audio_eos_token": "<eos>"},
     )
 
-    def make_context(native=False, window=50):
-        extractor = Qwen3ASRFeatureExtractor() if native else WhisperFeatureExtractor(feature_size=128)
+    def make_context(native=False, window=50, sampling_rate=16000):
+        extractor_type = Qwen3ASRFeatureExtractor if native else WhisperFeatureExtractor
+        extractor = extractor_type(feature_size=128, sampling_rate=sampling_rate)
         hf_processor = Qwen3ASRProcessor(feature_extractor=extractor, tokenizer=tokenizer)
         monkeypatch.setattr(InputProcessingContext, "get_hf_processor", lambda *args, **kwargs: hf_processor)
         config = MultiModalConfig()
@@ -211,6 +212,33 @@ def test_qwen3_audio_request_options_match_scoped_options(native, qwen3_context)
         inputs = ProcessorInputs(prompt=[2, 2], mm_data_items=items, hf_processor_mm_kwargs=kwargs)
         result = processor.apply(inputs, TimingContext(enabled=False))
         assert result["mm_kwargs"].get_data()["audio_feature_lengths"][0].item() == expected
+
+
+@pytest.mark.parametrize("native", [False, True])
+@pytest.mark.parametrize("sampling_rate", [16000, 24000])
+def test_qwen3_waveform_tail_matches_training_padding(qwen3_context, native, sampling_rate):
+    from vllm.multimodal.processing.context import TimingContext
+    from vllm.multimodal.processing.inputs import ProcessorInputs
+
+    from open_audio_llm.integrations.vllm.plugin.qwen3_asr_embeds import (
+        Qwen3ASREmbedDummyInputsBuilder,
+        Qwen3ASREmbedMultiModalProcessor,
+        Qwen3ASREmbedProcessingInfo,
+    )
+
+    info = Qwen3ASREmbedProcessingInfo(qwen3_context(native, sampling_rate=sampling_rate))
+    processor = Qwen3ASREmbedMultiModalProcessor(info, Qwen3ASREmbedDummyInputsBuilder(info))
+    extractor = info.get_feature_extractor()
+    generator = np.random.default_rng(12)
+    clips = [generator.standard_normal(size, dtype=np.float32) for size in (3200, 16000, 16001, 16159)]
+    items = info.parse_mm_data({"audio": clips}, validate=False)
+    inputs = ProcessorInputs(prompt=[2] * len(clips), mm_data_items=items)
+    result = processor.apply(inputs, TimingContext(enabled=False))
+    reference = extractor(clips, sampling_rate=sampling_rate, padding="max_length", max_length=384 * extractor.hop_length,
+                          truncation=False, return_attention_mask=True, return_tensors="pt")
+    for index, item in enumerate(result["mm_kwargs"]["audio"]):
+        valid = reference["attention_mask"][index].bool()
+        torch.testing.assert_close(item["input_audio_features"].data, reference["input_features"][index][:, valid])
 
 
 @pytest.mark.parametrize("native, frames, tokens", [(False, 20, 3), (True, 50, 7)])
@@ -292,22 +320,26 @@ def test_qwen3_embeds_waveform_slots_match_encoder_windows(qwen3_context, monkey
     assert [slot.length for slot in result["mm_placeholders"]["audio"]] == expected
 
 
-@pytest.mark.parametrize("window, samples, enroll, frames, tokens", [
-    (50, 17000, 10, 107, 16), (48, 34560, 101, 216, 29), (52, 34560, 101, 216, 29),
+@pytest.mark.parametrize("window, rate, samples, enroll, frames, tokens", [
+    (50, 16000, 17000, 10, 107, 16), (50, 24000, 25600, 15, 160, 22),
+    (48, 16000, 34560, 101, 216, 29), (52, 16000, 34560, 101, 216, 29),
 ])
-def test_tsasr_audio_options_preserve_request_split(qwen3_context, monkeypatch, window, samples, enroll, frames, tokens):
+def test_tsasr_audio_options_preserve_request_split(
+    qwen3_context, monkeypatch, window, rate, samples, enroll, frames, tokens,
+):
     from vllm.multimodal.processing.context import TimingContext
     from vllm.multimodal.processing.inputs import ProcessorInputs
 
     from open_audio_llm.tsasr import vllm_backend as backend
 
     monkeypatch.setenv("AMPHION_TSASR_INSERT_SEP", "1")
-    info = backend.Qwen3ASRProcessingInfo(qwen3_context(window=window))
+    info = backend.Qwen3ASRProcessingInfo(qwen3_context(window=window, sampling_rate=rate))
     config = info.get_hf_config().audio_config
     processor = backend.Qwen3ASRMultiModalProcessor(info, backend.Qwen3ASRDummyInputsBuilder(info))
     audio = np.linspace(-1, 1, samples, dtype=np.float32)
     items = info.parse_mm_data({"audio": [audio]}, validate=False)
-    inputs = ProcessorInputs(prompt=[2], mm_data_items=items, hf_processor_mm_kwargs={"enroll_seconds": enroll / 100})
+    seconds = enroll * info.get_feature_extractor().hop_length / rate
+    inputs = ProcessorInputs(prompt=[2], mm_data_items=items, hf_processor_mm_kwargs={"enroll_seconds": seconds})
     result = processor.apply(inputs, TimingContext(enabled=False))
     data = result["mm_kwargs"].get_data()
     assert data["enroll_feature_lengths"].tolist() == [enroll]

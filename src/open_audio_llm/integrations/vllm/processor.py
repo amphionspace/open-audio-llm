@@ -28,26 +28,31 @@ def process_qwen3_waveforms(processor, hf_data, hf_kwargs, process):
         if aligned_limit != limit:
             hf_kwargs = dict(hf_kwargs, audio_kwargs=dict(options, max_length=aligned_limit))
     aligned = [np.pad(clip, (0, -len(clip) % hop)) if len(clip) % hop else clip for clip in audios]
-    shortest = max(min(map(len, aligned)), min_length)
-    if shortest > extractor.n_fft // 2:
-        batch = process(dict(hf_data, audio=aligned), hf_kwargs)
+
+    def clip_kwargs(clip):
+        """Keep the final STFT window in zero padding, as in the training template."""
+        if max(len(clip), min_length) <= extractor.n_fft // 2:
+            width = minimum
+        elif options.get("padding", True) in (True, "longest") and min_length <= len(clip) < extractor.n_samples:
+            tail = extractor.n_fft + (-extractor.n_fft % hop)
+            width = min(len(clip) + tail, extractor.n_samples)
+        else:
+            return hf_kwargs
+        return dict(hf_kwargs, audio_kwargs=dict(options, padding="max_length", max_length=width))
+
+    if len(aligned) == 1 or frame_limit is not None:
+        batch = process(dict(hf_data, audio=aligned), clip_kwargs(aligned[0]))
         if frame_limit is not None:
             for mask in batch["input_features_mask"]:
                 mask[frame_limit:] = 0
         return batch
-
-    options = dict(hf_kwargs.get("audio_kwargs", {}), padding="max_length", max_length=minimum)
-    short_kwargs = dict(hf_kwargs, audio_kwargs=options)
-    if len(aligned) == 1:
-        return process(dict(hf_data, audio=aligned), short_kwargs)
 
     from transformers.feature_extraction_utils import BatchFeature
 
     text = processor._get_hf_mm_text({"audio": 1})
     outputs = {"input_features": [], "input_features_mask": []}
     for clip in aligned:
-        kwargs = short_kwargs if len(clip) <= extractor.n_fft // 2 else hf_kwargs
-        batch = process(dict(hf_data, audio=[clip], text=text), kwargs)
+        batch = process(dict(hf_data, audio=[clip], text=text), clip_kwargs(clip))
         for name, values in outputs.items():
             values.append(batch[name][0])
     return BatchFeature(outputs)
