@@ -35,6 +35,12 @@ from .constants import (
 # Kaldi-compatible Fbank (matches lhotse FbankConfig defaults)
 # ======================================================================
 
+def kaldi_feature_dim(encoder_config) -> int:
+    if isinstance(encoder_config, dict):
+        return encoder_config.get("feature_dim", 80)
+    return getattr(encoder_config, "feature_dim", 80)
+
+
 def kaldi_fbank_extract(
     audio: Union[np.ndarray, torch.Tensor],
     num_mel_bins: int = 80,
@@ -154,10 +160,14 @@ class AmphionASRProcessor(ProcessorMixin):
         )
         if config_path is not None:
             with open(config_path, encoding="utf-8") as config_file:
-                backend = json.load(config_file).get("feature_extractor_type")
+                config = json.load(config_file)
+            backend = config.get("feature_extractor_type")
             if backend == "kaldi_fbank":
                 tokenizer = AutoTokenizer.from_pretrained(pretrained_model_name_or_path, **kwargs)
-                return cls.from_args_and_dict([None, tokenizer], {"feature_extractor_type": backend}, **kwargs)
+                extractor = WhisperFeatureExtractor(
+                    feature_size=kaldi_feature_dim(config.get("audio_encoder_config")), sampling_rate=16000,
+                )
+                return cls.from_args_and_dict([extractor, tokenizer], {"feature_extractor_type": backend}, **kwargs)
         return super().from_pretrained(pretrained_model_name_or_path, **kwargs)
 
     def __init__(
@@ -288,8 +298,9 @@ class AmphionASRProcessor(ProcessorMixin):
         for wav in _audio_waveforms(audio, padding):
             if len(wav) < int(sampling_rate * 0.025):
                 raise ValueError("Audio is too short for a 25 ms Kaldi frame")
-            f = kaldi_fbank_extract(wav, sample_frequency=float(sampling_rate))
-            feats_list.append(f)
+            feats_list.append(kaldi_fbank_extract(
+                wav, num_mel_bins=self.feature_extractor.feature_size, sample_frequency=float(sampling_rate),
+            ))
 
         lens = torch.tensor([f.shape[0] for f in feats_list], dtype=torch.long)
         max_len = int(lens.max().item())

@@ -216,6 +216,31 @@ def test_amphion_whisper_handles_short_audio_without_counting_padding():
         processor._extract_features_single(np.zeros(160, dtype=np.float32), 16000, "kaldi_fbank")
 
 
+@pytest.mark.parametrize("width", [80, 64])
+def test_zipformer_batch_uses_configured_feature_width(width):
+    from open_audio_llm.integrations.hf.configuration_amphion_asr import (
+        AmphionASRConfig,
+    )
+    from open_audio_llm.integrations.hf.processing_amphion_asr import (
+        kaldi_fbank_extract,
+    )
+    from open_audio_llm.integrations.vllm.plugin.legacy_amphion_asr.amphion_asr import (
+        AmphionASRMultiModalProcessor,
+        AmphionASRProcessingInfo,
+    )
+
+    config = AmphionASRConfig(encoder_type="zipformer", audio_encoder_config={"feature_dim": width})
+    processor = object.__new__(AmphionASRMultiModalProcessor)
+    processor.info = AmphionASRProcessingInfo(SimpleNamespace(model_config=SimpleNamespace(hf_config=config)))
+    generator = np.random.default_rng(42)
+    audio = [generator.standard_normal(size, dtype=np.float32) for size in (3200, 16001)]
+    batch = processor._call_hf_processor({"audio": audio}, {})
+    assert batch["audio_lens"].tolist() == [20, 100]
+    assert batch["audio_features"].shape == (2, 100, width)
+    torch.testing.assert_close(batch["audio_features"][0, :20], kaldi_fbank_extract(audio[0], num_mel_bins=width))
+    assert not batch["audio_features"][0, 20:].any()
+
+
 @pytest.mark.parametrize("rate, expected", [(1, [1, 2, 11, 23]), (2, [0, 1, 5, 11])])
 def test_zipformer_prompt_lengths_match_projected_features(rate, expected):
     from open_audio_llm.integrations.vllm.plugin.legacy_amphion_asr.amphion_asr import (
