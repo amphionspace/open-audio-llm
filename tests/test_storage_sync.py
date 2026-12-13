@@ -281,6 +281,63 @@ def test_execution_restores_inputs_and_mirrors_the_record(tmp_path):
     assert json.loads((remote / "status.json").read_text())["storage"] == status["storage"]
 
 
+def test_restore_failure_does_not_remove_a_concurrent_local_copy(tmp_path, monkeypatch):
+    from open_audio_llm import storage
+
+    settings, _ = fake_storage(tmp_path)
+    target = tmp_path / "runs/train/checkpoint-5"
+    path = recipe(tmp_path, settings, restore=[{"path": str(target)}])
+    transfer = storage.transfer
+
+    def fail_download(command):
+        if "pull" not in command:
+            return transfer(command)
+        destination = Path(command[-1])
+        destination.mkdir(parents=True, exist_ok=True)
+        (destination / "partial").touch()
+        target.mkdir(parents=True, exist_ok=True)
+        (target / "local").write_text("keep")
+        raise OSError("download interrupted")
+
+    monkeypatch.setattr(storage, "transfer", fail_download)
+    assert main(["prepare", "--config", str(path)]) == 1
+    assert (target / "local").read_text() == "keep"
+    assert not (target / "partial").exists()
+
+
+def test_overlapping_restores_keep_the_copy_until_the_last_reader_exits(tmp_path, monkeypatch):
+    from contextlib import ExitStack
+    from open_audio_llm import storage
+
+    settings, bucket = fake_storage(tmp_path)
+    target = tmp_path / "runs/train/checkpoint-5"
+    save(bucket / "runs/train", 5)
+    with ExitStack() as first, ExitStack() as second:
+        assert first.enter_context(storage.restored_input(target, settings))
+        monkeypatch.setattr(storage, "pull", lambda *args: pytest.fail("duplicate download"))
+        assert second.enter_context(storage.restored_input(target, settings))
+        first.close()
+        assert (target / "optimizer.pt").read_text() == "optimizer 5"
+    assert not target.exists()
+    save(tmp_path / "runs/train", 5)
+    with storage.restored_input(target, settings) as managed:
+        assert not managed
+    assert (target / "optimizer.pt").is_file()
+
+
+def test_restore_cleanup_leaves_a_replaced_directory_alone(tmp_path):
+    from open_audio_llm.storage import restored_input
+
+    settings, bucket = fake_storage(tmp_path)
+    target = tmp_path / "runs/train/checkpoint-5"
+    save(bucket / "runs/train", 5)
+    with restored_input(target, settings):
+        target.rename(target.with_name("previous"))
+        target.mkdir()
+        (target / "local").touch()
+    assert (target / "local").exists()
+
+
 @pytest.mark.parametrize("kind", ["prepare", "train"])
 def test_storage_sync_uploads_attempt_then_drops_local_checkpoints(tmp_path, kind):
     storage, bucket = fake_storage(tmp_path)

@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import re
+import shutil
 import subprocess
+from contextlib import contextmanager
 from pathlib import Path
 
 # --json transfer results and symlink-safe state directories first shipped in 0.5.0.
@@ -182,6 +185,51 @@ def pull(source, destination, storage):
         [storage["executable"], "--json", "pull", source.rstrip("/") + "/", str(destination)])
     if code != 0:
         raise StorageError(diagnose(storage, source, output, items=items, summary=summary, pulling=True))
+
+
+@contextmanager
+def restored_input(target, storage):
+    """Publish a complete input and keep it available until its last reader exits."""
+    target = Path(target)
+    lease = target.with_name(f".{target.name}.restore.lock")
+    if target.exists() and not lease.exists():
+        yield False
+        return
+    source = remote_path(target, storage)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with os.fdopen(os.open(lease, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600), "r+") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            fcntl.flock(lock, fcntl.LOCK_SH)
+        else:
+            lock.truncate(0)
+        if not target.exists():
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            if not target.exists():
+                staging = target.with_name(f".{target.name}.restore.partial")
+                pull(source, staging, storage)
+                if os.path.lexists(target):
+                    raise FileExistsError(f"Restore target appeared during download: {target}")
+                staging.rename(target)
+                lock.write(str(target.stat().st_ino))
+                lock.flush()
+        fcntl.flock(lock, fcntl.LOCK_SH)
+        lock.seek(0)
+        original = target.lstat()
+        managed = lock.read() == str(original.st_ino)
+        try:
+            yield managed
+        finally:
+            if managed:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    pass
+                else:
+                    if target.exists() and os.path.samestat(original, target.lstat()):
+                        shutil.rmtree(target, ignore_errors=True)
+                    lock.truncate(0)
 
 
 def is_resume_state(path):
