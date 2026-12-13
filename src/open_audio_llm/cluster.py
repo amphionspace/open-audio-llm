@@ -51,7 +51,7 @@ def local_paths(value):
 
 
 def check(config, attempt=None):
-    """Reject jobs that would reference files the container cannot see."""
+    """Check the job layout and paths before submitting to ACP."""
     cluster = config["cluster"]
     missing = [key for key in REQUIRED if key not in cluster]
     if missing:
@@ -60,6 +60,13 @@ def check(config, attempt=None):
         raise ValueError("cluster.kind must be acp")
     if config["task"]["kind"] != "train" or not config["runtime"].get("distributed"):
         raise ValueError("Cluster jobs run distributed training tasks")
+    runtime = config["runtime"]
+    if config["task"].get("module") and "gpus" in runtime:
+        devices = len(runtime["gpus"])
+        processes = runtime["distributed"]["processes"]
+        if devices != processes:
+            raise ValueError(f"ACP torchrun requires one process per GPU. runtime.gpus lists {devices} GPUs "
+                             f"but runtime.distributed.processes is {processes}")
     for section in ("runtime", "tracking", "evaluation"):
         python = config.get(section, {}).get("python")
         if python and not os.path.isabs(python):
