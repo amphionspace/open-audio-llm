@@ -143,6 +143,24 @@ def test_audio_rollout_selects_multimodal_architecture(tmp_path, monkeypatch):
         assert arguments["--truncation_strategy"] == "delete"
 
 
+def test_asr_settings_come_from_the_recipe_and_api_key_stays_inherited(tmp_path, monkeypatch):
+    root = Path(__file__).resolve().parents[1]
+    settings = {
+        "OPEN_AUDIO_LLM_TARGET_SOT": "1",
+        "OPEN_AUDIO_LLM_TARGET_SOT_VLLM": "1",
+        "AMPHION_CONFIDENCE_THRESHOLD": "-0.831",
+    }
+    for name in settings:
+        monkeypatch.setenv(name, "ambient")
+    monkeypatch.setenv("VLLM_API_KEY", "test-only")
+    config = load_config(root / "examples/configs/serve/qwen3-asr.yaml", tmp_path)
+    env = child_environment(config)
+    assert settings.keys().isdisjoint(env)
+    assert env["VLLM_API_KEY"] == "test-only"
+    config["runtime"]["environment"].update(settings)
+    assert settings.items() <= child_environment(config).items()
+
+
 def test_tsasr_configuration_preserves_sep_and_global_attention_without_ambient_overrides(
     monkeypatch,
 ):
