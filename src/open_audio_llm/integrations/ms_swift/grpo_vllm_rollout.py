@@ -256,6 +256,8 @@ class VllmAudioRolloutEngine:
                 logit_bias=self.blocked,
             ))
         outputs = self.llm.generate(prompts, params, use_tqdm=False)
+        if len(outputs) != len(prompts):
+            raise RuntimeError(f"vLLM rollout returned {len(outputs)} outputs for {len(prompts)} prompts")
         pad_token = self.tokenizer.pad_token_id
         results = [None] * len(encoded)
         for output, indices in zip(outputs, groups.values()):
@@ -263,6 +265,10 @@ class VllmAudioRolloutEngine:
             if len(output.prompt_token_ids) != expected:
                 raise ValueError(f"vLLM prompt has {len(output.prompt_token_ids)} tokens, template {expected}")
             for index, completion in zip(indices, output.outputs, strict=True):
+                if completion.finish_reason in {"abort", "error"}:
+                    raise RuntimeError(f"vLLM rollout request {index} ended with {completion.finish_reason}")
+                if completion.logprobs is None or len(completion.logprobs) != len(completion.token_ids):
+                    raise RuntimeError(f"vLLM rollout request {index} has inconsistent token logprobs")
                 # ms-swift's transformers engine drops pad ids (<|endoftext|> doubles as pad and eos).
                 kept = [(t, lp) for t, lp in zip(completion.token_ids, completion.logprobs) if t != pad_token]
                 token_ids = [t for t, _ in kept]
