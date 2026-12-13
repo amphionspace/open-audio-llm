@@ -91,9 +91,8 @@ def extract_wav_mel(feature_extractor, wav, sampling_rate: int | None = None, de
 
     sr = int(sampling_rate or getattr(feature_extractor, "sampling_rate", 16000))
     wav = np.asarray(wav, dtype=np.float32).reshape(-1)
-    hop = int(getattr(feature_extractor, "hop_length", 160))
     if wav.size == 0:
-        wav = np.zeros(hop * 8, dtype=np.float32)
+        raise ValueError("Cannot extract TS-ASR features from empty audio")
     out = feature_extractor(
         [wav],
         sampling_rate=sr,
