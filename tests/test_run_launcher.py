@@ -443,6 +443,37 @@ def test_local_vllm_preflight_checks_target_interpreter(tmp_path, monkeypatch, k
         backend_preflight(config, {})
 
 
+@pytest.mark.parametrize("engine", ["catalog", "swift", None])
+def test_grpo_preflight_uses_actual_rollout_settings(tmp_path, monkeypatch, engine):
+    from open_audio_llm.cli import backend_preflight
+
+    data = tmp_path / "data-effective.yaml"
+    data.write_text("rollout: {engine: vllm}\n" if engine == "catalog" else "train: []\n")
+    config = {
+        "runtime": {"python": sys.executable, "cwd": str(tmp_path)},
+        "task": {
+            "kind": "train", "module": "open_audio_llm.integrations.ms_swift.train",
+            "positional": ["grpo"], "arguments": {"--use_vllm": engine == "swift"},
+        },
+        "data": {"config": str(data)},
+    }
+    if engine is None:
+        monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: pytest.fail("unexpected probe"))
+        assert backend_preflight(config, {}) == {"backend": "not-applicable"}
+        return
+
+    versions = iter(["0.18.0", "0.32.0+cu129"])
+
+    def probe(command, **kwargs):
+        assert command[0] == sys.executable
+        return subprocess.CompletedProcess(command, 0, stdout=next(versions))
+
+    monkeypatch.setattr(subprocess, "run", probe)
+    with pytest.raises(ValueError, match="0.18.0"):
+        backend_preflight(config, {})
+    assert backend_preflight(config, {}) == {"backend": "vllm", "version": "0.32.0+cu129"}
+
+
 def test_http_evaluation_checks_server_without_importing_local_model_runtime(
     tmp_path, monkeypatch
 ):
