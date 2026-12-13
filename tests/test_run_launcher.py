@@ -209,6 +209,7 @@ def test_sot_examples_use_the_previous_stage_artifacts(tmp_path):
     preparation = first_attempt("prepare")["task"]["arguments"]
     training = first_attempt("train")
     assert preparation["--data-root"] == synthesis["task"]["arguments"]["--output"]
+    assert Path(preparation["--metadata-cache"]) == examples.parents[1] / "runs/catalog-metadata-cache"
     prepared = str(Path(preparation["--output"]) / "train-data.yaml")
     assert training["data"]["config"] == training["preflight"][0]["arguments"]["--data_config"] == prepared
 
