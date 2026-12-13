@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 # Absolute: ms-swift also loads this file by path, outside its package.
+from open_audio_llm.integrations.ms_swift import apply_patches
 from open_audio_llm.integrations.ms_swift.rewards.base import (
     char_error_rate,
     hotword_f1,
@@ -14,6 +15,8 @@ from open_audio_llm.integrations.ms_swift.rewards.base import (
     structured_answer_fields,
 )
 from open_audio_llm.integrations.ms_swift.rewards import qwen3_asr
+
+apply_patches()
 
 try:
     from swift.rewards import ORM, orms
