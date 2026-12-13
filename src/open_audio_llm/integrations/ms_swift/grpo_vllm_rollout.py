@@ -285,6 +285,7 @@ class VllmAudioRolloutEngine:
                                     total_tokens=expected + len(token_ids)),
                     prompt_token_ids=list(encoded[index]["input_ids"]),
                 )
+        self.hf_engine._update_metrics(results, metrics)
         return results
 
 
