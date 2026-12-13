@@ -1,6 +1,6 @@
 version: 1
 output: {path: ../../../runs/deploy/compose.vllm.yaml}
-operation: [config]
+operation: [config, --quiet]
 compose:
   name: open-audio-llm-serving
   services:
@@ -14,7 +14,7 @@ compose:
       shm_size: 16g
       environment:
         NVIDIA_DRIVER_CAPABILITIES: compute,utility
-      ports: ['8009:8009']
+      ports: ['127.0.0.1:8009:8009']
       volumes:
         - type: bind
           source: {path: ../../../models/qwen3-asr-1.7b}

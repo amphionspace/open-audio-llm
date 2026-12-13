@@ -43,8 +43,8 @@ docker build \
 docker compose -f compose.asr-models.yaml build
 ```
 
-公共 runtime 使用 Dockerfile 专属 `.dockerignore` 排除 `models/`，不会把两份权重
-重复打入基础层；两个 bundle 镜像各自只复制自己需要的模型。
+公共 runtime 只复制依赖约束、安装元数据、源码和服务配置。构建上下文排除 `.venv` 和
+`third_party/amphionkeys`。模型权重由两个 bundle 镜像分别复制，测试文件只在构建时挂载。
 
 常规 CI 使用训练环境，会跳过依赖 vLLM 的用例。上面的 `RUN_SERVING_TESTS=1` 在构建时
 用镜像中的 vLLM 0.32 检查音频处理、缓存和插件注册。测试在 CPU 上运行，使用临时环境
@@ -96,6 +96,8 @@ time-slicing，清单不会假设 GPU 能隐式共享。
 open-audio-llm serve --config examples/configs/serve/vllm.yaml
 open-audio-llm serve --config examples/configs/serve/tsasr.yaml
 ```
+
+这两个本机示例默认监听 `127.0.0.1`，端口分别为 `8009` 和 `8010`。需要远程访问时，先配置带鉴权的代理或受控网络入口，再按需调整 `--host`。
 
 Qwen3-ASR embedding bypass 在 `serve/vllm.yaml` 中通过 `--enable-mm-embeds` 和对应插件运行时设置开启，仍使用根项目的 `vllm.general_plugins`，无需单独安装插件子目录。原理见 [vLLM Triton Audio Embedding Bypass](../reference/vllm-triton-bypass.md)。
 
@@ -187,3 +189,9 @@ open-audio-llm deploy --config examples/configs/deploy/vllm.yaml
 ```
 
 需要启动时，在部署 YAML 中显式设置 `operation: [up, --build]`。镜像版本、GPU 和模型只读挂载约束沿用原 profile。
+`compose.vllm.yaml` 和生成的 Compose 文件均只在宿主机的 `127.0.0.1:8009` 发布服务。容器内保留 `0.0.0.0` 监听以接收端口转发。
+
+部署配置中的 `environment`、`build.args`、`command` 和 `entrypoint` 不应包含明文凭据。
+服务可用 `environment: [VLLM_API_KEY]` 从宿主机继承密钥，`--dry-run` 预览只显示变量名。
+默认校验和两份示例都使用 `operation: [config, --quiet]`。旧配置如果显式写了 `operation: [config]`，
+请加上 `--quiet`，避免 Docker Compose 将继承的值打印到终端或日志中。

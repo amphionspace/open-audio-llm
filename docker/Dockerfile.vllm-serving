@@ -102,7 +102,9 @@ RUN --mount=type=cache,target=/root/.cache/pip \
       exit 1 \
     '
 
-COPY . /opt/open-audio-llm
+COPY pyproject.toml README.md ./
+COPY src/ ./src/
+COPY examples/configs/serve/ ./examples/configs/serve/
 
 RUN --mount=type=cache,target=/root/.cache/pip \
     python -m pip install ${PIP_FLAGS} -e . --no-deps
@@ -140,7 +142,9 @@ PY
 BASH
 
 ARG RUN_SERVING_TESTS=0
-RUN --mount=type=cache,target=/root/.cache/pip --mount=type=tmpfs,target=/tmp <<'BASH'
+RUN --mount=type=cache,target=/root/.cache/pip --mount=type=tmpfs,target=/tmp \
+    --mount=type=bind,source=tests,target=/opt/open-audio-llm/tests \
+    --mount=type=bind,source=requirements-ci.txt,target=/opt/open-audio-llm/requirements-ci.txt <<'BASH'
 set -eu
 if [ "$RUN_SERVING_TESTS" = 0 ]; then exit 0; fi
 python -m venv --system-site-packages /tmp/serving-tests

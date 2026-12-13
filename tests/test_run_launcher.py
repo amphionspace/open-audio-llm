@@ -277,6 +277,13 @@ def test_asr_settings_come_from_the_recipe_and_api_key_stays_inherited(tmp_path,
     assert settings.items() <= child_environment(config).items()
 
 
+@pytest.mark.parametrize("profile", ["vllm", "tsasr"])
+def test_local_serve_examples_bind_to_loopback(profile, tmp_path):
+    root = Path(__file__).resolve().parents[1]
+    args = command(load_config(root / f"examples/configs/serve/{profile}.yaml", tmp_path))
+    assert args[args.index("--host") + 1] == "127.0.0.1"
+
+
 def test_tsasr_configuration_preserves_sep_and_global_attention_without_ambient_overrides(
     monkeypatch,
 ):
@@ -752,6 +759,46 @@ def test_repeated_arguments_preserve_each_input_flag(tmp_path):
     ]
 
 
+@pytest.mark.parametrize("settings", [
+    {"environment": {"VLLM_API_KEY": "test-private-value"}},
+    {"environment": ["HF_TOKEN=test-private-value"]},
+    {"build": {"args": {"HF_TOKEN": "test-private-value"}}},
+    {"build": {"args": ["HF_TOKEN=test-private-value"]}},
+    {"command": ["--api-key", "test-private-value"]},
+    {"entrypoint": "vllm serve model --hf_token='test-private-value'"},
+])
+def test_deployment_rejects_credentials_before_rendering(tmp_path, capsys, monkeypatch, settings):
+    path = tmp_path / "deploy.yaml"
+    path.write_text(yaml.safe_dump({
+        "version": 1,
+        "output": {"path": "compose.yaml"},
+        "compose": {"services": {"serving": {"gpus": "all", **settings}}},
+    }))
+    monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: pytest.fail("ran Docker"))
+    for extra in (["--dry-run"], []):
+        assert main(["deploy", "--config", str(path), *extra]) == 2
+        output = capsys.readouterr()
+        assert not output.out and "test-private-value" not in output.err
+        assert not (tmp_path / "compose.yaml").exists()
+
+
+def test_deployment_preview_keeps_inherited_credentials_unresolved(tmp_path, monkeypatch, capsys):
+    path = tmp_path / "deploy.yaml"
+    monkeypatch.setenv("VLLM_API_KEY", "test-private-value")
+    service = {"gpus": "all", "environment": ["VLLM_API_KEY", "VLLM_USE_FASTOKENS=1"]}
+    path.write_text(yaml.safe_dump({
+        "version": 1,
+        "output": {"path": "compose.yaml"},
+        "compose": {"services": {"serving": service}},
+    }))
+    assert main(["deploy", "--config", str(path), "--dry-run"]) == 0
+    output = capsys.readouterr()
+    assert "test-private-value" not in output.out + output.err
+    preview = yaml.safe_load(output.out)
+    assert preview["compose"]["services"]["serving"] == service
+    assert preview["command"][-2:] == ["config", "--quiet"]
+
+
 def test_deployment_renders_paths_readonly_models_and_no_environment_overrides(
     monkeypatch,
 ):
@@ -762,7 +809,7 @@ def test_deployment_renders_paths_readonly_models_and_no_environment_overrides(
     monkeypatch.setenv("VLLM_PORT", "1234")
     _, compose = render(root / "examples/configs/deploy/vllm.yaml")
     service = compose["services"]["vllm-serving"]
-    assert service["ports"] == ["8009:8009"]
+    assert service["ports"] == ["127.0.0.1:8009:8009"]
     assert service["volumes"][0]["source"] == str(root / "models/qwen3-asr-1.7b")
     assert service["volumes"][0]["read_only"]
     assert service["gpus"] == "all"
