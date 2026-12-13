@@ -186,7 +186,7 @@ def _data_config_paths(value):
             data = yaml.safe_load(Path(value).read_text())
         except yaml.YAMLError:
             return
-        if isinstance(data, dict) and isinstance(data.get("train"), list):
+        if isinstance(data, dict) and isinstance(data.get("train"), (list, dict)):  # catalog or manifest config
             yield value
 
 
