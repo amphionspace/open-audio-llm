@@ -38,7 +38,6 @@ def read_waveform(path, sampling_rate=16000):
 class TargetSOTVLLM:
     def __init__(self, model_dir, *, max_model_len=16384, gpu_memory_utilization=.7,
                  frontend_device="cpu"):
-        import os
         from importlib.metadata import version
 
         require_vllm_version(version("vllm"))
@@ -58,15 +57,14 @@ class TargetSOTVLLM:
         self.tower.load_state_dict(dict(checkpoint_tensors(model_dir, "thinker.audio_tower.")), strict=True)
         self.tower.to(frontend_device).eval().requires_grad_(False)
         self.processor = Qwen3ASRProcessor.from_pretrained(model_dir)
-        os.environ["OPEN_AUDIO_LLM_TARGET_SOT_VLLM"] = "1"
-        from open_audio_llm.integrations.vllm.plugin import register
+        from open_audio_llm.integrations.vllm.plugin import target_sot_startup
 
-        register()
-        from vllm import LLM
+        with target_sot_startup():
+            from vllm import LLM
 
-        self.engine = LLM(model=model_dir, hf_overrides={"architectures": ["Qwen3ASRTargetSOTForVLLM"]},
-                          enable_mm_embeds=True, limit_mm_per_prompt={"audio": 1},
-                          max_model_len=max_model_len, gpu_memory_utilization=gpu_memory_utilization)
+            self.engine = LLM(model=model_dir, hf_overrides={"architectures": ["Qwen3ASRTargetSOTForVLLM"]},
+                              enable_mm_embeds=True, limit_mm_per_prompt={"audio": 1},
+                              max_model_len=max_model_len, gpu_memory_utilization=gpu_memory_utilization)
         self.max_model_len = max_model_len
         self.backend = "vllm"
 
