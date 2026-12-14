@@ -67,6 +67,9 @@ class DistillArguments(TowerArguments):
     # Intermediate layers that also match the teacher, and the weight of each (block teacher).
     distill_layers: list[int] = field(default_factory=list)
     distill_layer_weight: float = 0.5
+    # Train one tower for these causal chunk sizes (one drawn per step); it then streams
+    # with any of them. Empty: only --audio_tower_chunk_frames, which must be among them.
+    audio_tower_dynamic_chunks: list[int] = field(default_factory=list)
     teacher: str = field(default="block", metadata={
         "help": "block: this tower attending in blocks; released: the released AuT read on the 80 ms "
                 "grid (needs a Qwen3-Omni checkpoint directory and flash-attention)"})
@@ -124,6 +127,12 @@ def load_tower(tower: StreamingAuTTower, weights: str | None) -> StreamingAuTTow
         if missing:
             raise ValueError(f"{sidecar}: lacks {missing}")
         trained = {name: recorded[name] for name in TOWER_SETTINGS}
+        choices = recorded.get("causal_chunk_choices")
+        if choices is not None:  # trained for several chunk sizes: any of them will do
+            if recorded["causal_chunk_frames"] not in choices or tower.causal_chunk_frames not in choices:
+                raise ValueError(f"{weights} was trained for causal chunks {choices}, "
+                                 f"this tower has {tower.causal_chunk_frames}")
+            trained["causal_chunk_frames"] = tower.causal_chunk_frames
         if trained != tower_settings(tower):
             raise ValueError(f"{weights} was trained with {trained}, this tower has {tower_settings(tower)}")
         tower.load_state_dict(load_file(weights), strict=True)
@@ -182,6 +191,16 @@ def build_duplex(args: DuplexArguments, bf16: bool) -> DuplexThinker:
     if args.llm_gradient_checkpointing:
         language_model.gradient_checkpointing_enable()
     return model
+
+
+class ChunkStep(TrainerCallback):
+    """Give a dynamic-chunk distiller the update step it draws its chunk size from."""
+
+    def __init__(self, distiller):
+        self.distiller = distiller
+
+    def on_step_begin(self, args, state, control, **kwargs):
+        self.distiller.update = state.global_step
 
 
 class SamplerEpoch(TrainerCallback):
@@ -343,7 +362,8 @@ def train_distill(argv: list[str]):
         teacher = _tower(stage, "block")
     else:
         raise ValueError(f"--teacher must be block or released, not {stage.teacher!r}")
-    model = EncoderDistiller(teacher, student, tuple(stage.distill_layers), stage.distill_layer_weight)
+    model = EncoderDistiller(teacher, student, tuple(stage.distill_layers), stage.distill_layer_weight,
+                             chunk_choices=tuple(stage.audio_tower_dynamic_chunks), seed=training.seed)
 
     def source(section):
         if section not in data:
@@ -355,7 +375,8 @@ def train_distill(argv: list[str]):
     trainer = StageTrainer(
         model=model, args=training, train_dataset=source("train"), eval_dataset=source("validation"),
         learning_rates={"lora_": stage.ffn_lr},
-        collate_fn=collate_waves, callbacks=_callbacks(stage, training, None),
+        collate_fn=collate_waves,
+        callbacks=_callbacks(stage, training, None) + ([ChunkStep(model)] if model.chunk_choices else []),
     )
     trainer.train(resume_from_checkpoint=training.resume_from_checkpoint)
     trainer.save_model()
@@ -366,8 +387,10 @@ def train_distill(argv: list[str]):
         # settings it has to be loaded with.
         out = Path(training.output_dir)
         save_file(merged_state(student), str(out / "audio_tower.safetensors"))
+        student.causal_chunk_frames = model.chunk
+        choices = {"causal_chunk_choices": sorted(model.chunk_choices)} if model.chunk_choices else {}
         (out / "audio_tower.json").write_text(json.dumps(
-            {**tower_settings(student), "teacher": stage.teacher}, indent=1))
+            {**tower_settings(student), **choices, "teacher": stage.teacher}, indent=1))
 
 
 def main():

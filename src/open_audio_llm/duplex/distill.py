@@ -22,6 +22,8 @@ from __future__ import annotations
 
 import json
 import math
+import os
+import random
 from pathlib import Path
 
 import numpy as np
@@ -190,12 +192,23 @@ class EncoderDistiller(nn.Module):
     """Frozen offline teacher, causal student, frame-wise feature matching.
 
     `layers` adds the same loss on intermediate layer outputs, weighted by `layer_weight`
-    (block teacher only).
+    (block teacher only). `chunk_choices` trains one student for several causal chunk
+    sizes: each training step draws one of them (independently on each rank, see
+    `draw_chunk`); evaluation and everything outside `forward` keep the student's own
+    `causal_chunk_frames`.
     """
 
     def __init__(self, teacher: StreamingAuTTower | ReleasedAuTTeacher, student: StreamingAuTTower,
-                 layers: tuple[int, ...] = (), layer_weight: float = 0.5):
+                 layers: tuple[int, ...] = (), layer_weight: float = 0.5,
+                 chunk_choices: tuple[int, ...] = (), seed: int = 0):
         super().__init__()
+        if chunk_choices and (min(chunk_choices) < 1 or student.causal_chunk_frames not in chunk_choices):
+            raise ValueError(f"chunk choices {chunk_choices} must be positive and include the student's "
+                             f"own {student.causal_chunk_frames}")
+        self.chunk_choices, self.chunk = tuple(chunk_choices), student.causal_chunk_frames
+        self.chunk_seed = f"{seed}:{os.environ.get('RANK', '0')}"
+        self.update: int | None = None  # the trainer's global step (`ChunkStep`); else forwards are counted
+        self.forwards = 0
         if student.attention != "causal":
             raise ValueError("the student attends causally")
         if isinstance(teacher, ReleasedAuTTeacher):
@@ -208,6 +221,12 @@ class EncoderDistiller(nn.Module):
         self.layers, self.layer_weight = tuple(layers), layer_weight
         self.last_metrics: dict = {}
 
+    def draw_chunk(self) -> int:
+        """This step's chunk size, a function of seed, rank and step only: a resumed run draws
+        what an uninterrupted one would, and the micro-batches of one update share it."""
+        step = self.update if self.update is not None else self.forwards
+        return self.chunk_choices[random.Random(f"{self.chunk_seed}:{step}").randrange(len(self.chunk_choices))]
+
     def train(self, mode: bool = True):
         super().train(mode)
         self.teacher.eval()
@@ -217,7 +236,13 @@ class EncoderDistiller(nn.Module):
         """`feature_lens` counts the student's mel frames (whole 80 ms frames); the teacher's
         features may run a few mel frames longer (`teacher_lens`), up to the end of the audio."""
         teacher_lens = feature_lens if teacher_lens is None else teacher_lens
-        output, lengths, taps = self.student.forward_layers(student_features, feature_lens, self.layers)
+        chunk = self.draw_chunk() if self.training and self.chunk_choices else self.chunk
+        self.forwards += 1
+        self.student.causal_chunk_frames = chunk  # read by the attention mask only
+        try:
+            output, lengths, taps = self.student.forward_layers(student_features, feature_lens, self.layers)
+        finally:
+            self.student.causal_chunk_frames = self.chunk
         with torch.no_grad():
             if isinstance(self.teacher, ReleasedAuTTeacher):
                 target, target_taps = self.teacher.forward_frames(teacher_features, teacher_lens, lengths), {}
@@ -230,7 +255,7 @@ class EncoderDistiller(nn.Module):
         target_taps = {layer: tap[:, : output.shape[1]] for layer, tap in target_taps.items()}
         valid = torch.arange(output.shape[1], device=output.device)[None, :] < lengths[:, None]
         loss, cosine = frame_loss(output[valid].float(), target[valid].float())
-        metrics = {"cosine": float(cosine.detach()),
+        metrics = {"cosine": float(cosine.detach()), "chunk": chunk,
                    "norm_ratio": float((output[valid].norm(dim=-1).mean()
                                         / target[valid].norm(dim=-1).mean()).detach())}
         for layer in self.layers:

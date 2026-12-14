@@ -59,7 +59,35 @@ def test_distillation_moves_the_causal_student_towards_the_teacher():
         optimizer.step()
     assert float(loss.detach()) < first
     assert model.last_metrics["cosine"] > first_cosine
-    assert set(model.last_metrics) == {"cosine", "norm_ratio", "cosine_layer2"}
+    assert set(model.last_metrics) == {"cosine", "chunk", "norm_ratio", "cosine_layer2"}
+
+
+def test_dynamic_chunks_draw_a_size_per_training_step_and_evaluate_at_the_students_own():
+    student = prepare_student(tower("causal"), ffn_lora_rank=2)  # causal_chunk_frames 1
+    with pytest.raises(ValueError):  # the student's own size must be one of the choices
+        EncoderDistiller(tower("block"), student, chunk_choices=(2, 3))
+    model = EncoderDistiller(tower("block"), student, chunk_choices=(1, 2, 3, 4))
+    features = torch.randn(1, 20 * MEL_PER_FRAME, 128)
+    batch = {"teacher_features": features, "student_features": features,
+             "feature_lens": torch.tensor([20 * MEL_PER_FRAME])}
+    drawn = set()
+    model.train()
+    with torch.no_grad():
+        for _ in range(40):
+            model(**batch)
+            drawn.add(model.last_metrics["chunk"])
+        assert drawn == {1, 2, 3, 4}
+        assert student.causal_chunk_frames == 1  # outside forward the student keeps its own size
+        model.update = 7  # the trainer's step: every micro-batch of it, and a resumed run, draw alike
+        again = {model.draw_chunk() for _ in range(5)}
+        assert len(again) == 1
+        resumed = EncoderDistiller(tower("block"), prepare_student(tower("causal"), ffn_lora_rank=2),
+                                   chunk_choices=(1, 2, 3, 4))
+        resumed.update = 7
+        assert {resumed.draw_chunk()} == again
+        model.eval()
+        model(**batch)
+    assert model.last_metrics["chunk"] == student.causal_chunk_frames == 1
 
 
 def test_frame_loss_is_d2s_l1_plus_cosine_term():
@@ -229,6 +257,30 @@ def test_a_distilled_tower_loads_only_with_the_settings_it_was_trained_with(tmp_
     ))
     with pytest.raises(ValueError):
         train.load_tower(other, str(path))
+
+
+def test_a_tower_trained_for_several_chunk_sizes_loads_with_each_of_them(tmp_path):
+    from safetensors.torch import save_file
+
+    train = pytest.importorskip("open_audio_llm.duplex.train")
+    student = tower("causal")
+    path = tmp_path / "audio_tower.safetensors"
+    save_file(merged_state(prepare_student(student, ffn_lora_rank=2)), str(path))
+    path.with_suffix(".json").write_text(json.dumps(
+        {**train.tower_settings(student), "causal_chunk_choices": [1, 2, 3]}))
+    for chunk in (1, 2, 3, 4):
+        other = tower("causal")
+        other.causal_chunk_frames = chunk
+        if chunk == 4:
+            with pytest.raises(ValueError):
+                train.load_tower(other, str(path))
+        else:
+            train.load_tower(other, str(path))
+    # a default outside the recorded choices is a broken settings file
+    path.with_suffix(".json").write_text(json.dumps(
+        {**train.tower_settings(student), "causal_chunk_choices": [2, 3]}))
+    with pytest.raises(ValueError):
+        train.load_tower(tower("causal"), str(path))
 
 
 def test_example_configs_agree_on_the_tower_settings():
