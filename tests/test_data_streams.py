@@ -311,6 +311,118 @@ def test_derived_data_config_may_only_take_noise_away(tmp_path):
                                    "noise_sources": [{"dataset_id": "wham"}],
                                    "augmentation": {"noise_prob": 0.5, "noise_exclude_datasets": ["pool"]}}))
     assert ds._carried(stream) is True
-    new.write_text(yaml.safe_dump({"catalog": "c", "train": [{"dataset_id": "d", "version": "v2"}],
+    new.write_text(yaml.safe_dump({"catalog": "c", "train": [{"dataset_id": "d", "version": "v", "weight": 2}],
                                    "noise_sources": [{"dataset_id": "wham"}], "augmentation": {"noise_prob": 0.5}}))
     assert "beyond removing noise" in ds._carried(stream)
+
+
+def _derived(tmp_path, old, new):
+    (tmp_path / "old.yaml").write_text(yaml.safe_dump(old))
+    (tmp_path / "new.yaml").write_text(yaml.safe_dump(new))
+    return ds._derived_problem(tmp_path / "old.yaml", tmp_path / "new.yaml")
+
+
+def test_derived_data_config_may_drop_noise_entries_but_not_repeat_or_empty_them(tmp_path):
+    base = {"catalog": "c", "train": [{"dataset_id": "d", "version": "v", "split": "train"}],
+            "noise_sources": [{"dataset_id": "wham"}, {"dataset_id": "babble"}],
+            "nonspeech_sources": [{"dataset_id": "musan"}, {"dataset_id": "babble"}]}
+    assert _derived(tmp_path, base, base | {"noise_sources": [{"dataset_id": "wham"}],
+                                            "nonspeech_sources": [{"dataset_id": "musan"}]}) is None
+    repeated = base | {"noise_sources": [{"dataset_id": "wham"}, {"dataset_id": "wham"}]}
+    assert "adds noise_sources" in _derived(tmp_path, base, repeated)
+    replaced = base | {"nonspeech_sources": [{"dataset_id": "musan"}, {"dataset_id": "babble", "version": "v2"}]}
+    assert "adds nonspeech_sources" in _derived(tmp_path, base, replaced)
+    assert "drops every nonspeech source" in _derived(tmp_path, base, base | {"nonspeech_sources": []})
+
+
+def test_derived_data_config_may_sample_fewer_records_of_the_same_version(tmp_path):
+    (tmp_path / "ex1").write_text("a\nb\n")
+    (tmp_path / "ex2").write_text("a\nb\nc\n")
+    (tmp_path / "in1").write_text("x\ny\n")
+    (tmp_path / "in2").write_text("x\n")
+    source = {"dataset_id": "d", "version": "v", "split": "train", "weight": 3}
+    old = {"catalog": "c", "train": [source | {"exclude_records": "ex1", "include_records": "in1"}]}
+    fewer = {"catalog": "c", "train": [source | {"exclude_records": str(tmp_path / "ex2"), "include_records": "in2"}]}
+    assert _derived(tmp_path, old, fewer) is None
+    assert "excluded" in _derived(tmp_path, fewer, old)
+    assert "excluded" in _derived(tmp_path, old, {"catalog": "c", "train": [source | {"exclude_records": "ex2"}]})
+    assert "beyond removing noise" in _derived(tmp_path, old, {"catalog": "c", "train": [source | {"weight": 4}]})
+    assert "beyond removing noise" in _derived(tmp_path, old, {"catalog": "c", "train": [source, source]})
+    assert "beyond removing noise" in _derived(tmp_path, {"catalog": "c", "train": [source]},
+                                              {"catalog": "c", "train": [source | {"replay_kl": None}]})
+    assert _derived(tmp_path, {"catalog": "c", "train": [source | {"version": 1}]},  # not the same version
+                    {"catalog": "c", "train": [source | {"version": 1.0}]}) is not None
+    # Truncated sources take the first records left, so excluding one lets another in.
+    capped = {"catalog": "c", "train": [source | {"max_samples": 1, "exclude_records": "ex1"}]}
+    assert "truncates" in _derived(tmp_path, capped, {"catalog": "c", "train": [source | {"max_samples": 1, "exclude_records": "ex2"}]})
+    assert "cannot compare" in _derived(tmp_path, old, {"catalog": "c", "train": [source | {"exclude_records": "missing"}]})
+    # The same relative name in another directory is another list.
+    (tmp_path / "other").mkdir()
+    (tmp_path / "other" / "in1").write_text("z\n")
+    (tmp_path / "other" / "ex1").write_text("a\nb\n")
+    old |= {"catalog": str(tmp_path / "c")}  # the catalog itself must be the same file
+    (tmp_path / "other" / "new.yaml").write_text(yaml.safe_dump(old))
+    (tmp_path / "old.yaml").write_text(yaml.safe_dump(old))
+    assert "excluded" in ds._derived_problem(tmp_path / "old.yaml", tmp_path / "other" / "new.yaml")
+    (tmp_path / "link.yaml").symlink_to(tmp_path / "other" / "new.yaml")  # read relative to the real file, as the trainer does
+    assert "excluded" in ds._derived_problem(tmp_path / "old.yaml", tmp_path / "link.yaml")
+
+
+def test_derived_data_config_may_switch_to_a_registered_subset_version(tmp_path):
+    import gzip
+
+    from audio_data_contract.types import ArtifactRef, DatasetSpec, Split
+
+    def version(name, rows, derived_from=None, change=None, plain=False, languages=("ar",)):
+        sups = [{"id": r, "recording_id": r, "start": 0.0, "duration": 1.0, "channel": 0, "text": r,
+                 "custom": {"clean": {"pass": True}, "hotwords": [r]} | ({"verbatim": True} if derived_from else {})}
+                for r in rows]
+        for s in sups:
+            (change or (lambda s: None))(s)
+        sups += [dict(s, text="X") for s in sups if s["id"] == "dup"]  # listed twice: a later line would win
+        recs = [{"id": r, "sources": [{"type": "file", "channels": [0], "source": f"/a/{r}.wav"}],
+                 "sampling_rate": 16000, "num_samples": 16000, "duration": 1.0} for r in rows]
+        files = {}
+        for kind, items in (("supervisions", sups), ("recordings", recs)):
+            files[kind] = f"{name}-{kind}.jsonl" + ("" if plain else ".gz")
+            with (open if plain else gzip.open)(tmp_path / files[kind], "wt") as f:
+                f.write("".join(json.dumps(i) + "\n" for i in items))
+        return DatasetSpec(dataset_id="d", version=name, languages=languages, tasks=("asr",), derived_from=derived_from,
+                           artifacts=(ArtifactRef("r", "lhotse-recordings", "data", files["recordings"]),
+                                      ArtifactRef("s", "lhotse-supervisions", "data", files["supervisions"])),
+                           splits={"train": Split({"recordings": ("r",), "supervisions": ("s",)})})
+
+    def retext(s):
+        if s["id"] == "b":
+            s["text"] = "B"
+
+    def relabel(s):
+        s["custom"]["task"] = "ts_asr"
+
+    def unclean(s):
+        if s["id"] == "c":
+            s["custom"]["clean"]["pass"] = False
+
+    specs = [version("v1", ["a", "b", "c"], change=unclean), version("v2", ["a", "b"], "d@v1"),
+             version("v3", ["a", "b"], "d@v1", retext), version("v4", ["a"]), version("v5", ["a"], "d@v1", relabel),
+             version("v6", ["a", "c"], "d@v1", plain=True), version("v7", ["a"], "d@v2"),
+             version("v8", ["a", "dup"], "d@v1"), version("v9", ["a"], "d@v1", languages=("ar", "en"))]
+    (tmp_path / "catalog.jsonl").write_text("\n".join(json.dumps(s.to_dict()) for s in specs))
+    (tmp_path / "roots.json").write_text(json.dumps({"data": str(tmp_path)}))
+    (tmp_path / "ex-old").write_text("d@v1:train:b\n")
+    (tmp_path / "ex-new").write_text("d@v2:train:b\n")
+    (tmp_path / "ex-v3").write_text("d@v3:train:b\n")
+    config = lambda v, ex=None: {"catalog": "catalog.jsonl", "roots": "roots.json", "train": [
+        {"dataset_id": "d", "version": v, "split": "train", "require_clean_pass": True} | ({"exclude_records": ex} if ex else {})]}
+    assert _derived(tmp_path, config("v1"), config("v2")) is None  # a derivation verdict (verbatim) may be added
+    assert "samples b" in _derived(tmp_path, config("v1", "ex-old"), config("v2"))  # b was excluded before
+    assert _derived(tmp_path, config("v1", "ex-old"), config("v2", "ex-new")) is None
+    assert "changes record b" in _derived(tmp_path, config("v1"), config("v3"))
+    assert _derived(tmp_path, config("v1"), config("v3", "ex-v3")) is None  # the changed record is excluded
+    assert "not registered as derived" in _derived(tmp_path, config("v1"), config("v4"))
+    assert "changes record a" in _derived(tmp_path, config("v1"), config("v5"))  # a new label the trainer reads
+    assert "samples c" in _derived(tmp_path, config("v1"), config("v6"))  # c failed cleaning before; plain JSONL is read
+    assert _derived(tmp_path, config("v2"), config("v7")) is None  # an annotation both versions carry is compared as is
+    assert "listed twice" in _derived(tmp_path, config("v1"), config("v8"))
+    assert "changes the languages" in _derived(tmp_path, config("v1"), config("v9"))
+    assert "think table" in _derived(tmp_path, config("v1") | {"think": {"files": ["t"]}}, config("v2") | {"think": {"files": ["t"]}})
