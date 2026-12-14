@@ -966,7 +966,7 @@ def main(argv=None):
     render = audit.add_parser("render", help="render a fixed-seed sample as an amphion-data review spec")
     render.add_argument("--generator", required=True, metavar="FILE:FUNCTION")
     render.add_argument("--files", required=True, help="generator files whose hash the audit binds, comma-separated")
-    render.add_argument("--n", type=int, default=40)
+    render.add_argument("--n", type=int, default=124)  # 2 of 124 still bound the error rate below 5%
     render.add_argument("--seed", type=int, default=0)
     render.add_argument("--out", type=Path, required=True)
     audit_check = audit.add_parser("check", help="audit.json from the answers of a person and/or an audio model")

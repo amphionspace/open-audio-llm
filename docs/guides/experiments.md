@@ -150,9 +150,10 @@ evidence: {record: {path: evidence.yaml}}   # 或 {waiver: "为什么这一轮�
   - 直接读取音频清单的训练器可在数据配置中使用 `train: {manifests: [lists/train.jsonl]}`，`validation` 同理。路径相对数据配置所在目录解析，启动前检查文件是否存在。每份训练清单都按来源未声明处理，即使只读取音频，也需要为 `undeclared`、`unknown_audio`、`unknown_text`、`unknown_speaker` 和 `not_for_training` 分别说明理由。该格式不能与 Catalog 或 `catalog_cache` 预检混用。
 - **训练器**：开启在线流前调 `data_streams.approve(name, files)`，配置里没声明、或生成代码和声明的不一致，就直接报错；生成每条样本时用 `check_answer` 按片段重建应有答案（普通识别取全部听得清的保留片段，TS 只取注册人，缺席为空），对不上就报错。
 - **抽样听审**：
-  1. `open-audio-llm data-audit render --generator 文件:函数 --files 生成器文件 --n 40 --out 目录`：按固定种子渲染样本，生成 amphion-data 听审页，答案和音频并排；
+  1. `open-audio-llm data-audit render --generator 文件:函数 --files 生成器文件 --n 124 --out 目录`：按固定种子渲染样本，生成 amphion-data 听审页，答案和音频并排；
   2. 人和音频模型（GPT-6.3）分别作答；
-  3. `data-audit check --dir 目录 --answers 人的答案 --answers 模型的答案`：每条都有答案，且不一致率的单侧 95% 置信上限不超过 5% 才通过（0/59、1/93、2/124…8/300），结果写成 `audit.json`。
+  3. `data-audit check --dir 目录 --answers 人的答案 --answers 模型的答案`：每条都有答案，且计入门槛的错误率单侧 95% 置信上限不超过 5% 才通过（0/59、1/93、2/124…8/300），结果写成 `audit.json`。
+  4. 计入门槛的是会教错行为或判不了的：答案多了不该转的内容（含 TS 转进别人的话）、少了该转的内容（漏转一段听得清的话、有人说话却标空）、整句对不上 / 翻译或改写、听不清 / 不该进训练（没人判得了也不算通过）。“只有零散字词错”（同音字、错别字、拼写、多或少个别词，其余逐字正确）单独计数写进 `audit.json` 的 `minor`，交数据线处理，不挡训练（用户 2026-12-14 定）。TS 答案里有别人的话哪怕一个词、漏了目标的整句，都按严重计。同一条有几份答案时按最严重的算，后传的答案不能把错误降级；要推翻误报，先仲裁成一份答案文件再只传这一份。
 - 用任务 42 的真实情况回放：
   - 不声明直接开对话流，训练器报错；
   - 照实声明后，因为没有听审、真实对话上的效果是 inconclusive 而被拒；
