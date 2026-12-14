@@ -811,6 +811,36 @@ def test_recorder_recognizes_forbidden_without_logging_response(tmp_path, wandb_
     assert not run_tracking.forbidden(ConnectionError("timeout uploading step 403"))
 
 
+def test_wandb_late_log_does_not_move_live_summary_backwards(tmp_path, monkeypatch, wandb_client):
+    from open_audio_llm import run_tracking
+
+    training = tmp_path / "training"
+    training.mkdir()
+    log = training / "logging.jsonl"
+    log.write_text('{"global_step/max_steps":"20/100","loss":0.5}\n')
+    config = {
+        "task": {"kind": "train", "arguments": {"--output_dir": str(training)}},
+        "tracking": {"name": "training", "entity": "team", "project": "test"},
+    }
+    (tmp_path / "effective.yaml").write_text(yaml.safe_dump(config))
+    run = wandb_client.init.return_value
+    summaries = []
+
+    def next_poll(interval):
+        summaries.append((run.summary["global_step"], run.summary["train/loss"]))
+        if len(summaries) == 1:
+            with log.open("a") as stream:
+                stream.write('{"global_step/max_steps":"10/100","loss":1}\n')
+        else:
+            (tmp_path / "tracking-stop.json").write_text('{"exit_code":0}')
+
+    monkeypatch.setattr(run_tracking.time, "sleep", next_poll)
+    run_tracking.main()
+    assert summaries == [(20, 0.5), (20, 0.5)]
+    assert run.summary["launcher/metric_events"] == 2
+    assert run.summary["train/loss"] == 0.5
+
+
 def test_wandb_backfill_keeps_latest_metrics_without_relogging_history(tmp_path, wandb_client):
     from open_audio_llm import run_tracking
 

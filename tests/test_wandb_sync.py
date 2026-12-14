@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from open_audio_llm.scripts.sync_wandb import (
-    aggregate_metrics, collect_events, evaluation_metrics, read_jsonl,
+    TrainingLogTail, aggregate_metrics, collect_events, evaluation_metrics, read_jsonl,
     run_config, upload_events,
 )
 
@@ -26,6 +26,54 @@ def test_partial_log_record_is_read_only_after_writer_finishes(tmp_path):
     with path.open("ab") as stream:
         stream.write(b'2}\n')
     assert read_jsonl(path) == [{"loss": 1}, {"loss": 2}]
+
+
+@pytest.mark.parametrize("rotation", ["truncate", "replace"])
+def test_training_tail_follows_complete_lines_and_reloads_rotated_logs(tmp_path, rotation):
+    training = tmp_path / "training"
+    training.mkdir()
+    log = training / "logging.jsonl"
+    tail = TrainingLogTail()
+    log.write_bytes(b'{"global_step/max_steps":"10/100","loss":2}\n{"global_step/max_steps":')
+    assert set(collect_events(tmp_path, tail=tail)) == {"train:10"}
+    assert collect_events(tmp_path, tail=tail) == {}
+    with log.open("ab") as stream:
+        stream.write(b'"20/100","loss":1}\n')
+    assert set(collect_events(tmp_path, tail=tail)) == {"train:20"}
+    assert set(collect_events(tmp_path)) == {"train:10", "train:20"}
+    if rotation == "replace":
+        log.rename(log.with_suffix(".old"))
+    row = '{"global_step/max_steps":"30/100","loss":0.5}\n'
+    log.write_text(row * (2 if rotation == "replace" else 1))
+    assert set(collect_events(tmp_path, tail=tail)) == {"train:30"}
+
+
+def test_training_tail_matches_out_of_order_ranks_and_releases_complete_windows(tmp_path):
+    training = tmp_path / "training"
+    training.mkdir()
+    tail = TrainingLogTail()
+    first = dict(step=10, updates=10, session="current", world_size=2, rank=0,
+                 audio_seconds=30, samples=3, interval_wall_s=2, batch_fetch_fraction=0.1)
+    leader = training / "performance-rank0.jsonl"
+    other = training / "performance-rank1.jsonl"
+    leader.write_text(json.dumps(first) + "\n")
+    other.write_text(json.dumps(dict(first, rank=1, session="previous")) + "\n" +
+                     json.dumps(dict(first, rank=1, step=20)) + "\n")
+    history = collect_events(tmp_path, tail=tail)
+    assert set(history) == {"performance:10"}
+    with leader.open("a") as stream:
+        stream.write(json.dumps(dict(first, step=20)) + "\n")
+    new = collect_events(tmp_path, tail=tail)
+    assert set(new) == {"performance:20", "global-performance:20"}
+    history.update(new)
+    with other.open("a") as stream:
+        stream.write(json.dumps(dict(first, rank=1)) + "\n")
+    new = collect_events(tmp_path, tail=tail)
+    assert set(new) == {"global-performance:10"}
+    history.update(new)
+    assert history == collect_events(tmp_path)
+    assert not tail.pending
+    assert collect_events(tmp_path, tail=tail) == {}
 
 
 @pytest.mark.parametrize("events", [{}, {"performance:0": {"global_step": 0}}])

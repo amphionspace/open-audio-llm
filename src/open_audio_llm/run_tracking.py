@@ -28,7 +28,7 @@ def numeric_tree(value, prefix=""):
     return result
 
 
-def collect_metrics(config):
+def collect_metrics(config, *, tail=None):
     events = {}
     task = config["task"]
     arguments = task.get("arguments", {})
@@ -40,7 +40,7 @@ def collect_metrics(config):
         if training.name != "training":
             raise ValueError("Tracked training output must end in /training")
         resume = arguments.get("--resume_from_checkpoint")
-        events.update(collect_events(training.parent, resume_from_checkpoint=resume))
+        events.update(collect_events(training.parent, resume_from_checkpoint=resume, tail=tail))
         if (task.get("executable") and not (training / "logging.jsonl").exists()
                 and not (training / "trainer-history.json").exists() and not any(training.glob("checkpoint-*"))):
             for log in sorted(training.glob("*/train.log")):
@@ -168,6 +168,8 @@ def main():
 
 
 def record(attempt):
+    from .scripts.sync_wandb import TrainingLogTail
+
     config = load_effective_config(attempt)
     tracking = config["tracking"]
     import wandb
@@ -214,11 +216,13 @@ def record(attempt):
             if forbidden(error) or attempt_number + 1 == HISTORY_READ_ATTEMPTS:
                 raise
             time.sleep(HISTORY_READ_RETRY_SECONDS)
+    tail = TrainingLogTail()
+    latest_steps = {}
     stop = attempt / "tracking-stop.json"
     try:
         while True:
             final_pass = stop.exists()
-            events = collect_metrics(config)
+            events = collect_metrics(config, tail=None if final_pass else tail)
             previous_count = len(seen)
             for key, values in sorted(
                 events.items(),
@@ -234,7 +238,11 @@ def record(attempt):
                 if signature not in seen:
                     run.log({"sync_event": signature, **values})
                     seen.add(signature)
-                expected.update(values)
+                step = values.get("global_step", 0)
+                for metric, value in values.items():
+                    if final_pass or step >= latest_steps.get(metric, 0):
+                        expected[metric] = value
+                        latest_steps[metric] = step
             if final_pass:
                 code = json.loads(stop.read_text())["exit_code"]
                 break
