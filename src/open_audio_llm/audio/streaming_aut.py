@@ -219,13 +219,16 @@ class StreamingAuTTower(AudioTower):
 
         The frames of a causal chunk read each other, so they come out together when the
         chunk's last frame arrives (n = `causal_chunk_frames`), and n = 0 before that: frame j
-        of a k-frame chunk waits (k - j) * 80 ms.
+        of a k-frame chunk waits (k - j) * 80 ms. All B rows are live streams advancing
+        together; a row that has ended needs its own state, since padding would be read.
         """
         if state.mel is not None and state.mel.shape[1] == self.chunk_frames * MEL_PER_FRAME:
             state.mel = None
-        state.mel = mel if state.mel is None else torch.cat([state.mel, mel], dim=1)
+        # a copy: callers may refill the same buffer for the next 80 ms
+        state.mel = mel.clone() if state.mel is None else torch.cat([state.mel, mel], dim=1)
         index = state.mel.shape[1] // MEL_PER_FRAME - 1
-        x = self._convolve(state.mel)[:, -1:] + self.positions[index].to(mel.dtype)
+        x = self._convolve(state.mel)[:, -1:]
+        x = x + self.positions[index].to(x.dtype)
         state.pending = x if state.pending is None else torch.cat([state.pending, x], dim=1)
         if state.pending.shape[1] < self.causal_chunk_frames:
             return x[:, :0]

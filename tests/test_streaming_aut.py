@@ -156,8 +156,9 @@ def test_chunked_stream_matches_the_parallel_pass(chunk, window):
         expected, _ = model(features, torch.full((2,), frames * MEL_PER_FRAME))
     state = model.new_stream()
     released = []
+    buffer = torch.empty(2, MEL_PER_FRAME, N_MELS)  # refilled every 80 ms, as a capture loop would
     for frame in range(frames):
-        out = model.push(features[:, frame * MEL_PER_FRAME : (frame + 1) * MEL_PER_FRAME], state)
+        out = model.push(buffer.copy_(features[:, frame * MEL_PER_FRAME : (frame + 1) * MEL_PER_FRAME]), state)
         # a chunk's frames come out together, when its last frame arrives
         assert out.shape == (2, chunk if (frame + 1) % chunk == 0 else 0, 32), frame
         released.append(out)
