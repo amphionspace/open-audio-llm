@@ -2,6 +2,7 @@
 # docs/guides/empty-audio.md 12-13 修订），并让已混好背景的两个池子不再二次加噪；其余逐字相同。
 # 12-14：asr_distant_talk_pool 空答案来源加排除名单（数据线 12-14：能听出原话的 2,161 条）。
 # 12-14：加噪源和空目标源里的 babble_noise_train 从 v1-20261017（5–20 人、无混响，登记写明“可能听得清某句话”）换成 v2-20261024（16–24 人、房间混响，听不出内容）。
+# 12-14 第三轮数据修复（数据线 RESULT-round3.md）：会议单人切片（AliMeeting、AISHELL-4、AMI）去掉与别人说话重叠的；AISHELL-2、RAMC 句级和以 AISHELL-2 为目标句的 5 个中文场景池去掉两个引擎都不同意原标的句子；RAMC 长窗口不动。已有排除名单的取并集，放在 task43-stage2-a07/excl-r4/（apply_round3.py）。
 augmentation:
   enrollment_noise_snr_db:
   - 10.0
@@ -338,6 +339,7 @@ train:
   split: zh
   version: hard-20261016-punchw-20261102-final-v4-20261127
   weight: 1.0
+  exclude_records: /workspace/data/datasets/ts_scene_pool/versions/hard-20261016-punchw-20261102-final-v4-20261127/exclude-records-transcript-disagree.txt
 - dataset_id: ts_scene_pool
   online_mix:
     absent_prob: 0.0
@@ -580,7 +582,7 @@ train:
   task: asr
   version: train-punc-v1-20261102-final-v4-20261127
   weight: 1.9091
-  exclude_records: /workspace/data/ts-overlap-20261119/task34-stage3-pt/exclude-laugh-1204/aishell2-exclude.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r4/aishell2@train-punc-v1-20261102-final-v4-20261127-exclude-r4.txt
 - dataset_id: librispeech
   replay_kl: false
   split: train
@@ -592,11 +594,13 @@ train:
   split: train
   version: asr-20261014-punc-20261102-final-v4-20261127
   weight: 1.7847
+  exclude_records: /workspace/data/datasets/alimeeting_sdm/versions/asr-20261014-punc-20261102-final-v4-20261127/exclude-records-overlap-others.txt
 - dataset_id: aishell4
   replay_kl: false
   split: train
   version: asr-20261014-punc-20261102-final-v4-20261127
   weight: 1.1361
+  exclude_records: /workspace/data/datasets/aishell4/versions/asr-20261014-punc-20261102-final-v4-20261127/exclude-records-overlap-others.txt
 - dataset_id: threed_speaker_zh_far_asr
   replay_kl: false
   split: train
@@ -608,6 +612,7 @@ train:
   split: train
   version: asr-20261014-punc-20261102-final-v1-20261120
   weight: 0.3335
+  exclude_records: /workspace/data/datasets/ami_sdm/versions/asr-20261014-punc-20261102-final-v1-20261120/exclude-records-overlap-others.txt
 - dataset_id: magicdata_ramc
   max_duration: 120
   replay_kl: false
@@ -616,7 +621,7 @@ train:
   task: asr
   version: train-punc-v1-20261102-final-v4-20261127
   weight: 0.602
-  exclude_records: /workspace/data/ts-overlap-20261119/task34-stage3-pt/exclude-laugh-1204/magicdata_ramc-exclude.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r4/magicdata_ramc@train-punc-v1-20261102-final-v4-20261127-exclude-r4.txt
 - dataset_id: magicdata_ramc
   replay_kl: false
   split: train
@@ -797,6 +802,7 @@ train:
   split: zh
   version: multi-20261017-punchw-20261102-final-v4-20261127
   weight: 6.75
+  exclude_records: /workspace/data/datasets/ts_scene_pool/versions/multi-20261017-punchw-20261102-final-v4-20261127/exclude-records-transcript-disagree.txt
 - dataset_id: ts_scene_pool
   online_mix:
     absent_prob: 0.0
@@ -1716,6 +1722,7 @@ train:
   split: zh
   version: alt-twins-20261024-punchw-20261102-final-v4-20261127
   weight: 3.8571
+  exclude_records: /workspace/data/datasets/ts_scene_pool/versions/alt-twins-20261024-punchw-20261102-final-v4-20261127/exclude-records-transcript-disagree.txt
 - dataset_id: ts_scene_pool
   online_mix:
     absent_prob: 0.0
@@ -1796,6 +1803,7 @@ train:
   split: zh
   version: solo-20261020-punchw-20261102-final-v4-20261127
   weight: 2.6
+  exclude_records: /workspace/data/datasets/ts_scene_pool/versions/solo-20261020-punchw-20261102-final-v4-20261127/exclude-records-transcript-disagree.txt
 - dataset_id: ts_scene_pool
   online_mix:
     absent_prob: 0.0
@@ -1876,6 +1884,7 @@ train:
   split: zh
   version: handover-20261021-punchw-20261102-final-v4-20261127
   weight: 1.5
+  exclude_records: /workspace/data/datasets/ts_scene_pool/versions/handover-20261021-punchw-20261102-final-v4-20261127/exclude-records-transcript-disagree.txt
 - dataset_id: ts_scene_pool
   online_mix:
     absent_prob: 0.0

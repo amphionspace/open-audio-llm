@@ -105,3 +105,13 @@
 - 计入门槛（124 条最多 2 条）：多转（含 TS 转入别人的话，哪怕一个词）、漏转一段听得清的话或有话标空、整句对不上 / 翻译改写、判断不了。“只有零散字词错”单独计数（`audit.json` 的 `minor`），交数据线，不挡训练。同一条几份答案按最严重的算。
 - GPT-6.3 代码评审提出的“后传答案可把严重错误降级”已修并加测试；“答案只按 ID 认领、不核对属于哪次渲染”是原有问题，未改，渲染目录每轮用新目录名规避。
 - `scripts/gpt_audit_batches.py` 的听审题换成这 6 个选项和定义。共享 main 检出同步前，渲染用 `OAL_SRC=/workspace/workspace/mingdong/repo/oal-audit-severity/src`。
+
+## 第三轮数据修复接进配置（12-14，数据线 `RESULT-round3.md`，登记 audio-data-contract #467）
+- **CE**：MASC 换逐字版 `masc@ar-train-verbatim-20261214`（保留 57%；r7 空音频名单和热词 include 已按新版本换写）；yodas_ar 加切口漏词名单（1,028 条）；6 个阿语场景池去掉 Emilia2 目标句没过逐字核对的记录；AISHELL-2、RAMC 句级去掉两个引擎都不同意原标的句子。
+- **回放**：AliMeeting / AISHELL-4 / AMI 单人切片去掉与别人说话重叠 >0.1 秒的（保留 25.6% / 44.1% / 44.5%）；AISHELL-2、RAMC 句级和以 AISHELL-2 为目标句的 5 个中文场景池去掉源错字句。
+- 已有排除名单的块取并集，文件在 `task43-stage2-a07/excl-r4/`，脚本 `task43-stage2-a07/apply_round3.py`。
+- **数据线的两个待定（`QUESTIONS-round3.md`），交付线定**：
+  1. RAMC 长窗口（allspk-asr / allspk-ts / turn-taking）不按源错字整窗排除。按新的分类别判法，源文本个别错字属“零散字词错”，不挡起训；窗口名单准确率约一半，会去掉 37–65% 的窗口。第四轮听审若在 RAMC 窗口里见到计入门槛的错，再用这三份名单。
+  2. 会议切片维持 0.1 秒门槛。第四轮若在 AISHELL-4 / AMI 单人切片里见到漏转短插话，再整体停用、改用 allspk-asr。
+- **还差**：babble 空目标池名单（数据线 `RESULT-round3-babble.md`）；MASC 逐字版要等 #467 合并、注册表同步后才能渲染。
+- **已知残留**：Emilia2 的答案出自 Qwen3-ASR，核对实际只靠 whisper；CE 029 这类筛不出，第四轮可能再碰到。
