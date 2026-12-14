@@ -794,6 +794,7 @@ def test_wandb_includes_events_written_during_the_last_upload(tmp_path, wandb_cl
     run_tracking.main()
     assert uploaded == [1, 2]
     assert run.summary["launcher/metric_events"] == 2
+    assert run.summary["train/step"] == 2
 
 
 def test_recorder_recognizes_forbidden_without_logging_response(tmp_path, wandb_client, capsys):
@@ -808,7 +809,6 @@ def test_recorder_recognizes_forbidden_without_logging_response(tmp_path, wandb_
     assert stopped.value.code == cli.TRACKER_FORBIDDEN
     assert "private response" not in capsys.readouterr().err
     assert not run_tracking.forbidden(ConnectionError("timeout uploading step 403"))
-    assert run.summary["train/step"] == 2
 
 
 def test_wandb_backfill_keeps_latest_metrics_without_relogging_history(tmp_path, wandb_client):
