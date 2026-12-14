@@ -135,12 +135,12 @@ def attempt_lock(attempt):
 
 @contextmanager
 def idle_task_lock(config_path, directory, selected):
-    from .cluster import job_status, pending_jobs
+    from .cluster import TERMINAL_JOB_STATES, job_status, pending_jobs
 
     previous = pending_jobs(directory, selected)
     for prior in previous:
         job = job_status(config_path, prior)
-        if job["acp_state"] not in {"SUSPENDED", "FAILED", "SUCCEEDED", "DELETED"}:
+        if job["acp_state"] not in TERMINAL_JOB_STATES:
             raise ValueError(f"ACP job {job['job']} for {prior} is {job['acp_state']}. Wait for the job to finish")
     with execution_lock(directory / ".execution.lock"):
         if pending_jobs(directory, selected) != previous:
@@ -924,18 +924,21 @@ def main(argv=None):
     run_parser.add_argument("--task")
     run_parser.add_argument("--resume", type=Path)
     run_parser.add_argument("--dry-run", action="store_true")
-    sync_parser = sub.add_parser("storage").add_subparsers(
-        dest="operation", required=True
-    ).add_parser("sync")
+    storage = sub.add_parser("storage").add_subparsers(dest="operation", required=True)
+    sync_parser = storage.add_parser("sync")
     sync_parser.add_argument("--config", type=Path, required=True)
     sync_parser.add_argument("--attempt", type=Path, required=True)
+    inspect_parser = storage.add_parser("inspect", help="report local disk usage and checkpoint state without writing")
+    inspect_parser.add_argument("--path", type=Path, nargs="+", required=True)
+    inspect_parser.add_argument("--duplicates", action="store_true", help="hash same-size files to identify duplicate content")
     cluster_parser = sub.add_parser("cluster").add_subparsers(
         dest="operation", required=True
     )
     cluster_parser.add_parser("run").add_argument("--attempt", type=Path, required=True)
     status_parser = cluster_parser.add_parser("status", help="show the recorded and live ACP states")
     status_parser.add_argument("--config", type=Path, required=True)
-    status_parser.add_argument("--attempt", type=Path, required=True)
+    status_parser.add_argument("--attempt", type=Path, nargs="+", required=True)
+    status_parser.add_argument("--inspect", action="store_true", help="include stale records and local recovery options")
     guard = sub.add_parser("gpu-guard", help="per-card GPU memory cap of a shared host").add_subparsers(
         dest="operation", required=True
     )
@@ -990,13 +993,23 @@ def main(argv=None):
     options = parser.parse_args(argv)
     try:
         if options.action == "cluster":
-            from .cluster import job_status, run
+            from .cluster import inspect_jobs, job_status, run
 
             if options.operation == "status":
-                print(json.dumps(job_status(options.config, options.attempt), ensure_ascii=False))
+                if options.inspect or len(options.attempt) > 1:
+                    results = inspect_jobs(options.config, options.attempt)
+                    print(json.dumps(results, ensure_ascii=False))
+                    return 2 if any("query_error" in row or "inspection_error" in row for row in results) else 0
+                print(json.dumps(job_status(options.config, options.attempt[0]), ensure_ascii=False))
                 return 0
             return run(options.attempt)
         if options.action == "storage":
+            if options.operation == "inspect":
+                from .run_inspection import inspect_storage
+
+                reports = [inspect_storage(path, duplicates=options.duplicates) for path in options.path]
+                print(json.dumps(reports, ensure_ascii=False))
+                return 0
             return storage_sync(options.config, options.attempt)
         if options.action == "gpu-guard":
             return gpu_guard_command(options)

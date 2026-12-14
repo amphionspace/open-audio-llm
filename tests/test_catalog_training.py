@@ -1019,6 +1019,8 @@ def test_native_grpo_trains_two_steps_with_vllm(catalog_config, tmp_path, world_
     catalog_config["objective"] = {"presence_contrast": True}
     catalog_config["rollout"] = {"engine": "vllm", "gpu_memory_utilization": 0.15, "max_model_len": 1024}
     config.write_text(json.dumps(catalog_config))
+    visible = os.environ.get("CUDA_VISIBLE_DEVICES")
+    devices = visible.split(",")[:world_size] if visible else [str(index) for index in range(world_size)]
     training = subprocess.run([
         sys.executable, "-m", "torch.distributed.run", "--standalone", f"--nproc_per_node={world_size}",
         "--module", "open_audio_llm.integrations.ms_swift.train", "grpo",
@@ -1031,7 +1033,8 @@ def test_native_grpo_trains_two_steps_with_vllm(catalog_config, tmp_path, world_
         "--num_generations", "2", "--max_completion_length", "16", "--max_steps", "2",
         "--dataloader_num_workers", "0", "--save_strategy", "no", "--eval_strategy", "no",
         "--logging_steps", "1", "--report_to", "none", "--add_version", "false", "--output_dir", str(output),
-    ], check=False, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=900)
+    ], env={**os.environ, "CUDA_VISIBLE_DEVICES": ",".join(devices)}, check=False,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=900)
     assert training.returncode == 0, training.stdout[-6000:]
     assert "vLLM rollout: first weight sync loaded" in training.stdout
     assert "Invalid process group specified" not in training.stdout
@@ -1666,9 +1669,12 @@ def test_catalog_full_resume_requires_optimizer_and_scheduler(mode, tmp_path, mo
     arguments(**options, deepspeed="zero2")
     arguments(**options, fsdp="full_shard")
     (tmp_path / "optimizer.pt").touch()
+    with pytest.raises(ValueError, match=r"optimizer\.pt, scheduler\.pt"):
+        arguments(**options)
+    (tmp_path / "optimizer.pt").write_bytes(b"optimizer")
     with pytest.raises(ValueError, match=r"missing scheduler\.pt"):
         arguments(**options)
-    (tmp_path / "scheduler.pt").touch()
+    (tmp_path / "scheduler.pt").write_bytes(b"scheduler")
     arguments(**options)
 
 

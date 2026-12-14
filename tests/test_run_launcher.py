@@ -1282,6 +1282,33 @@ def test_cluster_status_reports_tracking_without_exposing_the_backfill_command(
     assert result["backfill_eligible"] is eligible
 
 
+def test_cluster_batch_reports_stale_jobs_and_keeps_partial_results(tmp_path, monkeypatch, capsys):
+    from open_audio_llm import cluster
+
+    path, _ = cluster_recipe(tmp_path)
+    failed, active, unknown = (tmp_path / name for name in ("001", "002", "003"))
+    checkpoint = failed / "artifacts/training/checkpoint-7"
+    checkpoint.mkdir(parents=True)
+    (checkpoint / "model.safetensors").write_bytes(b"weights")
+    (failed / "effective.yaml").write_text("task: {kind: train, resume_supported: true}\n")
+
+    def query(config, attempt):
+        if attempt == unknown:
+            raise ValueError("private diagnostic")
+        return {"execution": "running", "acp_state": "FAILED" if attempt == failed else "RUNNING"}
+
+    monkeypatch.setattr(cluster, "job_status", query)
+    args = ["cluster", "status", "--config", str(path), "--attempt", str(failed)]
+    assert main([*args, str(active), str(unknown)]) == 2
+    stale, running, missing = json.loads(capsys.readouterr().out)
+    assert stale["stale_record"] and stale["resume_supported"]
+    assert stale["checkpoints"][0]["state"] == "weights_only"
+    assert not running["stale_record"] and "checkpoints" not in running
+    assert missing == {"attempt": str(unknown), "query_error": "ValueError"}
+    assert main([*args, "--inspect"]) == 0
+    assert json.loads(capsys.readouterr().out) == [stale]
+
+
 def test_cluster_status_does_not_reuse_an_older_job_or_print_diagnostics(tmp_path, capsys):
     path, _ = cluster_recipe(tmp_path)
     previous = {"execution": "submitted", "cluster": {

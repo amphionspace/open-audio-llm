@@ -12,6 +12,45 @@ from open_audio_llm.integrations.ms_swift.checkpoint_upload import CheckpointUpl
 from open_audio_llm.run_config import command, load_config
 from open_audio_llm.storage import StorageError, push
 
+
+def test_storage_inspect_counts_unique_local_files_and_checks_shards(tmp_path, capsys):
+    checkpoint = tmp_path / "artifacts/training/checkpoint-2000"
+    checkpoint.mkdir(parents=True)
+    index = {"weight_map": {"a": "a.safetensors", "b": "b.safetensors"}}
+    (checkpoint / "model.safetensors.index.json").write_text(json.dumps(index))
+    (checkpoint / "a.safetensors").write_bytes(b"data")
+    cache = tmp_path / "metadata_cache"
+    cache.mkdir()
+    (cache / "file").write_bytes(b"data")
+    (cache / "link").hardlink_to(cache / "file")
+    (cache / "other").write_bytes(b"same")
+    (tmp_path / "alias").symlink_to(checkpoint, target_is_directory=True)
+    args = ["storage", "inspect", "--path", str(tmp_path)]
+    assert main(args) == 0
+    report, = json.loads(capsys.readouterr().out)
+    assert report["bytes"] == {"caches": 8, "checkpoints": len(json.dumps(index)) + 4, "other": 0}
+    assert report["checkpoints"][0]["state"] == "incomplete"
+    assert "duplicates" not in report
+    (checkpoint / "b.safetensors").write_bytes(b"weights")
+    assert main([*args, "--duplicates"]) == 0
+    report, = json.loads(capsys.readouterr().out)
+    assert report["checkpoints"][0]["state"] == "weights_only"
+    assert [entry["extra_bytes"] for entry in report["duplicates"]] == [4]
+
+
+def test_checkpoint_inspection_distinguishes_training_state_from_weights(tmp_path):
+    from open_audio_llm.run_inspection import checkpoint_info
+
+    for name in ("trained.safetensors", "optimizer.pt", "scheduler.pt", "rng_state_0.pth"):
+        (tmp_path / name).write_bytes(b"binary")
+    state = tmp_path / "trainer_state.json"
+    state.write_text('{"global_step": 2000}')
+    assert checkpoint_info(tmp_path)["state"] == "resume_candidate"
+    state.write_text('{"global_step":')
+    assert checkpoint_info(tmp_path)["missing"] == ["trainer_state.json"]
+    (tmp_path / "global_step2000").mkdir()
+    assert checkpoint_info(tmp_path)["state"] == "distributed_unverified"
+
 # Minimal stand-in for `ab --json` (AmphionBucket 0.5) on a local directory acting
 # as the bucket; FAKE_AB_FAIL selects a failure mode.
 FAKE_AB = r'''

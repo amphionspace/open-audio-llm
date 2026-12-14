@@ -62,7 +62,7 @@ open-audio-llm train --config examples/configs/train/sft-acp.yaml             # 
 
 提交前会检查配置引用的本地文件是否在挂载路径内。配置对象存储时，预览和提交都会检查执行目录是否在 `storage.local_root` 下。从其他 worktree 复制配置后，可先用 `--dry-run` 核对路径。
 
-需要本地 vLLM 的训练任务在实际提交前还会检查共享 Python 环境。提交端只读取 `runtime.python` 对应环境和 `runtime.pythonpath` 中的包元数据。能确定版本且与 0.32.0 不符时，提交会停止。版本不可见或存在多个版本时，由节点在启动训练前核验。`--dry-run` 只预览提交命令。
+需要本地 vLLM 的训练任务在实际提交前还会检查共享 Python 环境。提交端只读取 `runtime.python` 对应环境和 `runtime.pythonpath` 中的包元数据。若没有找到 vLLM，且 `pyvenv.cfg` 启用了 `include-system-site-packages`，还会检查基础环境。能确定版本且与 0.32.0 不符时，提交会停止。版本不可见或存在多个版本时，由节点在启动训练前核验。`--dry-run` 只预览提交命令。
 
 如果 `preflight` 包含 `open_audio_llm.data.catalog_cache`，实际提交前还会检查 `data.config` 中训练和验证索引依赖的清单路径。配置了 `--preflight-report` 和 `replay` 时，也会检查采样窗口能否覆盖每个来源。这些检查只读文件元数据，首次发现问题就停止提交。`--dry-run` 不扫描清单，索引构建和音频解码仍在节点上执行。
 
@@ -93,6 +93,15 @@ open-audio-llm cluster status --config examples/configs/train/sft-acp.yaml \
 包括 rank 0 启动后移入 `history` 的提交记录。输出中 `execution` 是本地执行状态，`acp_state` 是
 平台当前状态。`SUSPENDED` 且 `start_time` 为空表示平台未记录启动时间。查询不会改写记录、
 重启作业或推进下游任务。命令返回 0 表示查询成功，训练是否完成仍以执行记录和产物为准。
+
+一次检查多个同工作空间的执行目录时，`--attempt` 后可以跟多个路径。单目录加 `--inspect` 也会输出同样的 JSON 数组。
+
+```bash
+open-audio-llm cluster status --config examples/configs/train/sft-acp.yaml \
+  --inspect --attempt runs/catalog-sft-acp/tasks/run/attempts/[0-9]*
+```
+
+`stale_record: true` 表示平台作业已终止，本地记录仍在等待或运行。对尚未记录完成的终止作业，`resume_supported` 表示冻结配置是否允许原地恢复，`null` 表示无法读取配置。`checkpoints` 列出本地恢复候选，见[存储检查](experiments.md#本地存储检查)。单条查询或目录检查失败时保留其他结果，返回退出码 2。此命令不会更改本地状态、恢复或重提任务。
 
 即使只查询作业，`sco` 也会在 `sco_home` 下写入客户端运行状态。遇到 `No space left on device` 时，
 先检查这个路径所在的卷和目录配额。`df` 显示卷有余量时，挂载点下面的目录仍可能已满。

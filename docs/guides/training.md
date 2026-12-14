@@ -141,6 +141,8 @@ Qwen3-ASR（`--model_type amphion_asr_1.7b`）用 `--reward_funcs qwen3_asr_accu
 
 新执行自动分配 `attempts/编号`。恢复失败执行必须显式指定已有记录，且任务声明支持恢复；完成记录不会默认重跑。训练的模型/优化器恢复路径写在 YAML 的 `--resume_from_checkpoint` 中，不接受环境或 CLI 覆盖。只保存模型时，须作为新训练初始化，不能宣称恢复优化器。
 
+Python 训练任务启动时，`status.json` 的 `runtime` 记录训练解释器、Python 版本、关键依赖版本、实际解析到的项目路径和脚本摘要。来自 Git 工作树时会尝试记录提交和源码目录是否有改动。安装包可用 `distribution_sha256` 对照安装清单。恢复前的记录保留在 `history` 中。采集失败时记录 `runtime.error`，训练照常进行。
+
 普通 Catalog SFT 和 GRPO 恢复训练时会检查 `trainer_state.json`、`optimizer.pt` 和 `scheduler.pt`。轻量上传的 checkpoint 即使带有步数记录，也可能缺少优化器和调度器。此时请用 `--model` 初始化新训练，或取回完整 checkpoint。DeepSpeed 和 FSDP 沿用各自的恢复流程。
 
 GRPO 在数据、种子、并行度和批次配置不变时，默认接续原来的 prompt 采样顺序和组内位置。未保存的 rollout 会用恢复后的模型重新生成，不保证生成内容逐字相同。显式设置 `--ignore_data_skip true` 时不恢复采样位置。
