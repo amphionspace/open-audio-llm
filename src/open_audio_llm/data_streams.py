@@ -145,7 +145,12 @@ def manifest_files(section, sources):
 def catalog_risks(data_config, *, cache_steps=()):
     """Training risks by source, treating raw manifests as having no declared provenance."""
     path = Path(data_config).resolve()
-    config = yaml.safe_load(path.read_text())
+    try:
+        config = yaml.safe_load(path.read_text())
+    except yaml.YAMLError as exc:
+        raise ValueError(f"Invalid YAML in {path}") from exc
+    if not isinstance(config, dict):
+        raise ValueError(f"Expected a data configuration mapping in {path}")
     if isinstance(config.get("train"), dict):
         if "catalog" in config or cache_steps:
             raise ValueError("Catalog and catalog_cache require a list of catalog training sources")

@@ -1432,6 +1432,28 @@ def test_cluster_train_checks_data_risks_before_submitting(tmp_path, monkeypatch
     assert not (tmp_path / "sco/args").exists()
 
 
+@pytest.mark.parametrize("data", [None, "", "train: ["])
+def test_cluster_resume_preserves_the_attempt_when_data_inputs_are_unreadable(tmp_path, capsys, data):
+    path, config = cluster_recipe(tmp_path)
+    config["task"]["resume_supported"] = True
+    config["data"] = {"config": {"path": "data.yaml"}}
+    path.write_text(yaml.safe_dump(config))
+    attempt = tmp_path / "tasks/prepare/attempts/001"
+    attempt.mkdir(parents=True)
+    (attempt / "effective.yaml").write_text(yaml.safe_dump(load_config(path, attempt)))
+    submission = {"execution": "submitted", "cluster": {"kind": "acp", "job": "pt-old"}}
+    saved = json.dumps({"execution": "failed", "exit_code": 37, "history": [submission]})
+    (attempt / "status.json").write_text(saved)
+    if data is not None:
+        (tmp_path / "data.yaml").write_text(data)
+
+    assert main(["train", "--config", str(path), "--resume", str(attempt)]) == 2
+    error = capsys.readouterr().err
+    assert "Data stream gate" in error and "data.yaml" in error
+    assert (attempt / "status.json").read_text() == saved
+    assert not (tmp_path / "sco/args").exists()
+
+
 def test_cluster_checks_catalog_cache_inputs_before_submitting(tmp_path):
     from audio_data_contract import ArtifactRef, DatasetSpec, Split
 
