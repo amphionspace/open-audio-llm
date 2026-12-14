@@ -276,18 +276,20 @@ def _submission(status):
 
 
 def pending_jobs(directory, resume):
-    """ACP jobs that may still own the task or the selected resume directory."""
-    from .cli import latest_attempt, read_status
+    """An older attempt may have been resumed after the latest attempt ended."""
+    from .cli import read_status
 
-    attempts = {latest_attempt(directory)}
+    attempts = {path for path in directory.glob("[0-9]*") if path.name.isdigit() and path.is_dir()}
     if resume and Path(resume).absolute().parent == directory:
         attempts.add(Path(resume).absolute())
     jobs = {}
-    for attempt in attempts - {None}:
+    for attempt in sorted(attempts):
         status = read_status(attempt)
-        if status.get("execution") in {"submitted", "starting", "running"}:
+        if status.get("execution") in {"submitting", "submitted", "starting", "running"}:
             submission = _submission(status)
             if submission and submission.get("kind") == "acp":
+                if not submission.get("job"):
+                    raise ValueError(f"No ACP job ID recorded for {attempt}. Verify the submission before retrying")
                 jobs[attempt] = submission.get("job")
     return jobs
 
