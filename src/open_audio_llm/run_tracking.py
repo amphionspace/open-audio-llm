@@ -3,17 +3,14 @@
 from __future__ import annotations
 
 import argparse
-import fcntl
 import hashlib
 import json
 import math
 import time
 from pathlib import Path
 
-import yaml
-
-from .cli import TRACKING_PENDING, read_status, write_json
-from .run_config import tracking_run_id
+from .cli import TRACKING_PENDING, attempt_lock, read_status, write_json
+from .run_config import load_effective_config, tracking_run_id
 
 
 def numeric_tree(value, prefix=""):
@@ -32,13 +29,21 @@ def numeric_tree(value, prefix=""):
 def collect_metrics(config):
     events = {}
     task = config["task"]
-    output = task.get("arguments", {}).get("--output_dir")
+    arguments = task.get("arguments", {})
+    output = arguments.get("--output_dir")
     if task["kind"] == "train" and output:
-        from .scripts.sync_wandb import collect_events
+        from .scripts.sync_wandb import collect_events, training_events
 
-        if Path(output).name != "training":
+        training = Path(output)
+        if training.name != "training":
             raise ValueError("Tracked training output must end in /training")
-        events.update(collect_events(Path(output).parent))
+        resume = arguments.get("--resume_from_checkpoint")
+        events.update(collect_events(training.parent, resume_from_checkpoint=resume))
+        if (task.get("executable") and not (training / "logging.jsonl").exists()
+                and not (training / "trainer-history.json").exists() and not any(training.glob("checkpoint-*"))):
+            for log in sorted(training.glob("*/train.log")):
+                if log.is_file() and not log.parent.is_symlink():
+                    events.update(training_events(log.parent, resume, name=log.parent.name))
     for source in config["tracking"].get("metrics", []):
         path = Path(source["file"])
         if not path.exists():
@@ -102,26 +107,48 @@ HISTORY_READ_ATTEMPTS = 5
 HISTORY_READ_RETRY_SECONDS = 60
 
 
+def backfill_eligible(attempt, status):
+    return (attempt / "tracking-stop.json").is_file() and str(status.get("tracking")).startswith(TRACKING_PENDING)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--attempt", type=Path, required=True)
     parser.add_argument("--backfill", action="store_true", help="Update a finished attempt after remote verification")
+    parser.add_argument("--dry-run", action="store_true", help="Preview local events without contacting W&B or writing files")
     options = parser.parse_args()
     attempt = options.attempt
+    if options.dry_run:
+        status = read_status(attempt)
+        try:
+            config = load_effective_config(attempt)
+        except ValueError as exc:
+            parser.error(str(exc))
+        events = collect_metrics(config)
+        steps = [values["global_step"] for key, values in events.items()
+                 if key.startswith("train:") and "global_step" in values]
+        print(json.dumps({
+            "execution": status.get("execution"),
+            "backfill_eligible": backfill_eligible(attempt, status),
+            "metric_events": len(events),
+            "training_events": len(steps),
+            "first_train_step": min(steps, default=None),
+            "last_train_step": max(steps, default=None),
+        }))
+        return
     if not options.backfill:
         record(attempt)
         return
-    with (attempt.parent / ".execution.lock").open("w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with attempt_lock(attempt):
         status = read_status(attempt)
-        if not (attempt / "tracking-stop.json").is_file() or not str(status.get("tracking")).startswith(TRACKING_PENDING):
+        if not backfill_eligible(attempt, status):
             parser.error("Backfill requires a stopped attempt with unverified W&B tracking")
         status["tracking"] = record(attempt)
         write_json(attempt / "status.json", status)
 
 
 def record(attempt):
-    config = yaml.safe_load((attempt / "effective.yaml").read_text())
+    config = load_effective_config(attempt)
     tracking = config["tracking"]
     import wandb
 

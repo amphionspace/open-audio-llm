@@ -7,7 +7,10 @@ Use with:
 
 from __future__ import annotations
 
+from open_audio_llm.integrations.ms_swift import apply_patches
 from open_audio_llm.integrations.ms_swift.template import AudioLLMTemplate
+
+apply_patches()
 
 
 def register():

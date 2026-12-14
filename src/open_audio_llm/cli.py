@@ -13,6 +13,7 @@ import signal
 import subprocess
 import sys
 import time
+from contextlib import ExitStack, contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -36,12 +37,13 @@ from .run_config import (
     child_environment,
     command,
     load_config,
+    load_effective_config,
     load_record_config,
     preview,
     resolve_data_paths,
     with_credentials,
 )
-from .storage import StorageError, preflight_problems, pull, push, remote_path
+from .storage import StorageError, archive_checkpoints, preflight_problems, push, remote_path, restored_input
 
 # W&B is only a record (user, 2026-12-04): a recorder that cannot reach W&B never fails, stops or delays the run. A dead
 # recorder is restarted this often; it resumes the same W&B run and uploads what it has not seen from the saved logs.
@@ -53,10 +55,22 @@ def now():
     return datetime.now(timezone.utc).isoformat()
 
 
+def _write_atomic(path, text):
+    temporary = path.with_name(f"{path.name}.tmp")
+    try:
+        temporary.write_text(text)
+        temporary.replace(path)
+    except OSError:
+        temporary.unlink(missing_ok=True)
+        raise
+
+
 def write_json(path, value):
-    temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n")
-    temporary.replace(path)
+    _write_atomic(path, json.dumps(value, ensure_ascii=False, indent=2) + "\n")
+
+
+def write_yaml(path, value):
+    _write_atomic(path, yaml.safe_dump(value, allow_unicode=True, sort_keys=False))
 
 
 def handoff_summary(delivery):
@@ -108,9 +122,40 @@ def update_readme(path, status):
     path.write_text(content)
 
 
+@contextmanager
+def execution_lock(path):
+    with path.open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+
+
+def attempt_lock(attempt):
+    return execution_lock(attempt.parent / f".{attempt.name}.lock")
+
+
+@contextmanager
+def idle_task_lock(config_path, directory, selected):
+    from .cluster import job_status, pending_jobs
+
+    previous = pending_jobs(directory, selected)
+    for prior in previous:
+        job = job_status(config_path, prior)
+        if job["acp_state"] not in {"SUSPENDED", "FAILED", "SUCCEEDED", "DELETED"}:
+            raise ValueError(f"ACP job {job['job']} for {prior} is {job['acp_state']}. Wait for the job to finish")
+    with execution_lock(directory / ".execution.lock"):
+        if pending_jobs(directory, selected) != previous:
+            raise ValueError("The pending ACP jobs changed during the check. Verify the latest attempt before retrying")
+        yield
+
+
+def latest_attempt(directory):
+    return max((path for path in directory.glob("[0-9]*") if path.name.isdigit()),
+               key=lambda path: int(path.name), default=None)
+
+
 def next_attempt(directory):
-    numbers = [int(p.name) for p in directory.glob("[0-9]*") if p.name.isdigit()]
-    return directory / f"{max(numbers, default=0) + 1:03d}"
+    latest = latest_attempt(directory)
+    return directory / f"{int(latest.name) + 1 if latest else 1:03d}"
 
 
 def read_status(attempt):
@@ -129,7 +174,7 @@ def allocate(config_path, resume=None, dry_run=False):
         status = read_status(attempt)
         if status.get("execution") == "completed":
             raise ValueError("A completed attempt cannot be resumed")
-        config = yaml.safe_load((attempt / "effective.yaml").read_text())
+        config = load_effective_config(attempt)
         check_credentials(config)
         if not config["task"].get("resume_supported"):
             raise ValueError(
@@ -138,6 +183,8 @@ def allocate(config_path, resume=None, dry_run=False):
         config["recording"]["resuming"] = True
     else:
         config = load_config(config_path, attempt)
+    if config.get("storage"):
+        remote_path(attempt, config["storage"])
     if not dry_run:
         directory.mkdir(parents=True, exist_ok=True)
         if not resume:
@@ -150,11 +197,17 @@ def allocate(config_path, resume=None, dry_run=False):
 def sync_attempt(attempt, storage, status, *, checkpoints=()):
     """Mirror the whole execution record; a storage failure never changes the exit code."""
     remote = remote_path(attempt, storage)
+    config = {}
+    if (attempt / "effective.yaml").is_file():
+        config = load_effective_config(attempt, allow_parameters_only=True)
+    if checkpoints:
+        from .scripts.sync_wandb import preserve_trainer_history
+
+        for output in {checkpoint.parent for checkpoint in checkpoints}:
+            preserve_trainer_history(output)
     handoff = status.get("checkpoint_handoff")
     delivery_path = None
     if checkpoints and not (handoff or {}).get("checkpoint_remote"):
-        effective = attempt / "effective.yaml"
-        config = yaml.safe_load(effective.read_text()) if effective.is_file() else {}
         target = config.get("task", {}).get("arguments", {}).get("--checkpoint_handoff")
         if target and Path(target).is_file():
             path = Path(target)
@@ -218,11 +271,32 @@ def sync_attempt(attempt, storage, status, *, checkpoints=()):
     return "problem" not in status["storage"] and not failed
 
 
-def backend_preflight(config, env):
+def needs_local_vllm(config):
     task = config["task"]
     if task.get("backend") == "vllm" and (
         task["kind"] in {"serve", "rollout"} or not task.get("server_url")
     ):
+        return True
+    if (
+        task["kind"] != "train"
+        or task.get("module") != "open_audio_llm.integrations.ms_swift.train"
+        or task.get("positional", [])[:1] != ["grpo"]
+    ):
+        return False
+    arguments = task.get("arguments", {})
+    if str(arguments.get("--use_vllm")).lower() in {"true", "1"} or "--use_vllm" in task.get("flags", []):
+        return True
+    data = config.get("data", {}).get("config") or arguments.get("--data_config")
+    if not data:
+        return False
+    catalog = yaml.safe_load((Path(config["runtime"]["cwd"]) / data).read_text())
+    rollout = catalog.get("rollout") if isinstance(catalog, dict) else None
+    return isinstance(rollout, dict) and rollout.get("engine") == "vllm"
+
+
+def backend_preflight(config, env):
+    task = config["task"]
+    if needs_local_vllm(config):
         process = subprocess.run(
             [
                 config["runtime"]["python"],
@@ -304,7 +378,12 @@ def tracked_command(config, attempt):
 def execute(config, attempt):
     effective = attempt / "effective.yaml"
     env = child_environment(config, effective)
-    effective.write_text(yaml.safe_dump(config, allow_unicode=True, sort_keys=False))
+    log_to_stderr = (
+        config["task"]["kind"] == "serve"
+        and config["recording"].get("process_log") == "stderr"
+    )
+    process_log = attempt / "logs/process.log"
+    write_yaml(effective, config)
     status = {
         "execution": "starting",
         "quality": "未核实",
@@ -327,7 +406,7 @@ def execute(config, attempt):
             {
                 "attempt": str(attempt),
                 "execution": "starting",
-                "log": str(attempt / "logs/process.log"),
+                "log": "stderr" if log_to_stderr else str(process_log),
             },
             ensure_ascii=False,
         ),
@@ -349,6 +428,7 @@ def execute(config, attempt):
     tracker = None
     backfill = None
     storage = config.get("storage")
+    inputs = ExitStack()
     restored = []
     dog = None
     try:
@@ -365,11 +445,9 @@ def execute(config, attempt):
             problems = preflight_problems(storage, attempt)
             if problems:
                 raise ValueError("Object storage is unusable: " + "; ".join(problems))
-        for target in (storage or {}).get("restore", []):
-            if not Path(target).exists():
-                # Restored inputs are a task-scoped copy; object storage stays authoritative.
+        for target in sorted(set((storage or {}).get("restore", []))):
+            if inputs.enter_context(restored_input(target, storage)):
                 restored.append(target)
-                pull(remote_path(target, storage), target, storage)
         if restored:
             status["storage_restored"] = restored
         if not config["recording"].get("resuming"):
@@ -387,16 +465,12 @@ def execute(config, attempt):
                 source_config=str(source), source_sha256=hashlib.sha256(raw).hexdigest()
             )
             frozen = attempt / "data-effective.yaml"
-            frozen.write_text(
-                yaml.safe_dump(selected, allow_unicode=True, sort_keys=False)
-            )
+            write_yaml(frozen, selected)
             data["config"] = str(frozen)
             for step in config.get("preflight", []):
                 if step.get("arguments", {}).get("--data_config") == str(source):
                     step["arguments"]["--data_config"] = str(frozen)
-            effective.write_text(
-                yaml.safe_dump(config, allow_unicode=True, sort_keys=False)
-            )
+            write_yaml(effective, config)
             status["command"] = command(config, effective)
         if config["task"]["kind"] == "train" and (
             data.get("config") or any(stream.get("data_config") for stream in config.get("data_streams") or [])
@@ -475,7 +549,7 @@ def execute(config, attempt):
                 raise subprocess.CalledProcessError(code, process.args)
         if interrupted:
             raise KeyboardInterrupt()
-        with (attempt / "logs/process.log").open("a") as log:
+        with (nullcontext(sys.stderr) if log_to_stderr else process_log.open("a")) as log:
             process = subprocess.Popen(
                 command(config, effective),
                 env=env,
@@ -572,8 +646,7 @@ def execute(config, attempt):
         for sig, handler in original.items():
             signal.signal(sig, handler)
         unregister(os.getpid(), config["runtime"].get("gpus", []))
-        for target in restored:
-            shutil.rmtree(target, ignore_errors=True)
+        inputs.close()
         write_json(attempt / "status.json", status)
         update_readme(attempt / "README.md", status)
         if storage:
@@ -606,14 +679,25 @@ def run_recipe(path, resume=None, dry_run=False):
     raw = yaml.safe_load(path.read_text())
     directory = Path(absolute(raw["recording"]["attempts_dir"]["path"], path.parent))
     directory.mkdir(parents=True, exist_ok=True)
-    with (directory / ".execution.lock").open("w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with idle_task_lock(path, directory, resume):
         config, attempt = allocate(path, resume, dry_run)
-        if "cluster" in config:
-            from .cluster import submit
+        with attempt_lock(attempt):
+            if "cluster" in config:
+                from .cluster import submit
+                from .data_streams import data_risk_problems
 
-            return submit(config, attempt)
-        return execute(config, attempt)
+                # The node runs the launcher of runtime.pythonpath, which may predate the data gates: check the data
+                # risks here, where the catalogs are readable, before anything is submitted.
+                problems = data_risk_problems(config, before_submission=True)
+                if problems:
+                    error = "Data stream gate: " + "; ".join(problems)
+                    if resume:
+                        raise ValueError(error)
+                    write_json(attempt / "status.json", {"execution": "failed", "error": error, "ended": now()})
+                    print(error, file=sys.stderr)
+                    return 2
+                return submit(config, attempt)
+            return execute(config, attempt)
 
 
 def experiment(options):
@@ -635,8 +719,9 @@ def experiment(options):
         directory = Path(
             absolute(raw["recording"]["attempts_dir"]["path"], recipe.parent)
         )
-        statuses = [read_status(p) for p in sorted(directory.glob("[0-9]*"))]
-        finished = bool(statuses and statuses[-1].get("execution") == "completed")
+        last_attempt = max(directory.glob("[0-9]*"), default=None)
+        latest = read_status(last_attempt) if last_attempt else {}
+        finished = latest.get("execution") == "completed"
         if finished:
             completed.add(task["id"])
         if options.task and task["id"] != options.task:
@@ -646,12 +731,16 @@ def experiment(options):
             continue
         if not set(task.get("depends_on", [])) <= completed:
             raise ValueError(f"{task['id']}: dependencies have not completed")
-        if not options.task and statuses and not options.dry_run:
-            state = statuses[-1].get("execution")
+        if not options.task and last_attempt and not options.dry_run:
+            state = latest.get("execution")
             if state in pending_states:
-                raise ValueError(
-                    f"{task['id']}: 上次执行记录为 {state}，请先核实任务状态，完成后再运行实验"
-                )
+                message = f"{task['id']}: 上次执行记录为 {state}，请先核实任务状态，完成后再运行实验"
+                if raw.get("cluster", {}).get("kind") == "acp" and state != "submitting":
+                    message += "\n" + shlex.join([
+                        "open-audio-llm", "cluster", "status", "--config", str(recipe),
+                        "--attempt", str(last_attempt),
+                    ])
+                raise ValueError(message)
             raise ValueError(
                 f"{task['id']}: select --task for a new attempt or --task and --resume to resume"
             )
@@ -706,18 +795,14 @@ def storage_sync(config_path, attempt):
     storage = load_record_config(config_path, attempt).get("storage")
     if not storage:
         raise ValueError("The config has no storage section")
-    with (directory / ".execution.lock").open("w") as lock:
-        # run_recipe holds this lock for the whole execution.
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with idle_task_lock(config_path, directory, attempt), attempt_lock(attempt):
         status = read_status(attempt)
-        checkpoints = [
-            path for path in sorted(attempt.glob("artifacts/**/checkpoint-[0-9]*"))
-            if path.is_dir() and not path.is_symlink()
-        ]
+        checkpoints = archive_checkpoints(attempt)
         if not sync_attempt(attempt, storage, status, checkpoints=checkpoints):
             return 1
-        for checkpoint in checkpoints:
-            shutil.rmtree(checkpoint)
+        for checkpoint, original in checkpoints.items():
+            if checkpoint.exists() and os.path.samestat(original, checkpoint.lstat()):
+                shutil.rmtree(checkpoint)
     print(json.dumps({"attempt": str(attempt), "storage": status["storage"]}, ensure_ascii=False))
     return 0
 
@@ -755,6 +840,8 @@ def evidence_command(options):
 
     def load(spec):
         name, run = spec.split("=", 1)
+        if run.startswith("scores:"):  # per-item scores of a white-box or custom analysis
+            return name, evidence.load_scores(run[len("scores:"):])
         return name, evidence.load_run(run, options.select, options.cluster_key)
 
     if options.operation == "profile":
@@ -785,8 +872,7 @@ def evidence_command(options):
         for spec in options.contrast:
             name, rest = spec.split("=", 1)
             base_run, cand_run, expect = rest.split(",")
-            contrasts.append((name, evidence.load_run(base_run, options.select, options.cluster_key),
-                              evidence.load_run(cand_run, options.select, options.cluster_key), expect))
+            contrasts.append((name, load(f"b={base_run}")[1], load(f"c={cand_run}")[1], expect))
         result = evidence.calibrate(contrasts, options.metric)
     else:
         (bname, base) = load(options.base)
@@ -828,11 +914,13 @@ def main(argv=None):
     ).add_parser("sync")
     sync_parser.add_argument("--config", type=Path, required=True)
     sync_parser.add_argument("--attempt", type=Path, required=True)
-    # Runs inside a submitted cluster job; the attempt was allocated at submission.
     cluster_parser = sub.add_parser("cluster").add_subparsers(
         dest="operation", required=True
-    ).add_parser("run")
-    cluster_parser.add_argument("--attempt", type=Path, required=True)
+    )
+    cluster_parser.add_parser("run").add_argument("--attempt", type=Path, required=True)
+    status_parser = cluster_parser.add_parser("status", help="show the recorded and live ACP states")
+    status_parser.add_argument("--config", type=Path, required=True)
+    status_parser.add_argument("--attempt", type=Path, required=True)
     guard = sub.add_parser("gpu-guard", help="per-card GPU memory cap of a shared host").add_subparsers(
         dest="operation", required=True
     )
@@ -859,14 +947,14 @@ def main(argv=None):
     prof.add_argument("--out", type=Path, required=True)
     calib = evidence.add_parser("calibrate", help="does a proxy set reproduce the problem's known contrasts?")
     calib.add_argument("--contrast", action="append", required=True,
-                       metavar="NAME=BASE_RUN,CAND_RUN,increase|decrease")
+                       metavar="NAME=BASE_RUN,CAND_RUN,increase|decrease (a run may be scores:FILE.jsonl)")
     calib.add_argument("--out", type=Path, required=True)
     eff = evidence.add_parser("effect", help="differences vs a base run with recording-clustered intervals")
     eff.add_argument("--base", required=True, metavar="NAME=RUN_DIR")
     runs_option(eff, "--run", required=True)
     eff.add_argument("--out", type=Path, required=True)
     for p in (prof, calib, eff):
-        p.add_argument("--metric", default="error_rate", choices=["error_rate", "inserted_rate", "inserted", "nonempty"])
+        p.add_argument("--metric", default="error_rate", choices=["error_rate", "inserted_rate", "inserted", "nonempty", "value"])
         p.add_argument("--select", help="keep samples whose id or source contains this")
         p.add_argument("--cluster-key", help="record field naming the source recording, e.g. labels.scenario")
         p.add_argument("--roots", default="/workspace/data/registry/roots.json", help="roots.json for audio paths")
@@ -887,8 +975,11 @@ def main(argv=None):
     options = parser.parse_args(argv)
     try:
         if options.action == "cluster":
-            from .cluster import run
+            from .cluster import job_status, run
 
+            if options.operation == "status":
+                print(json.dumps(job_status(options.config, options.attempt), ensure_ascii=False))
+                return 0
             return run(options.attempt)
         if options.action == "storage":
             return storage_sync(options.config, options.attempt)
@@ -921,7 +1012,7 @@ def main(argv=None):
         KeyError,
         OSError,
         yaml.YAMLError,
-        subprocess.CalledProcessError,
+        subprocess.SubprocessError,
     ) as exc:
         print(str(exc), file=sys.stderr)
         return 2

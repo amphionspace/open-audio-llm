@@ -19,6 +19,7 @@ AmphionSPEC 不能只靠 checkpoint 交给原生 vLLM。启动时还必须设置
 自包含镜像已经设置该变量并安装当前仓库，不会在构建时 clone AmphionASR。
 
 AmphionSPEC 和 Qwen3-ASR 镜像均基于 `open-audio-llm/vllm-serving:0.32.0`。
+`docker compose -f compose.vllm.yaml build` 和 `examples/configs/deploy/vllm.yaml` 生成的 Compose 配置也使用这个镜像名。升级旧的 `:local` 环境时请重新构建。
 使用当前分支的 `docker/Dockerfile.vllm-serving` 重新构建，确保包含新版音频处理插件。
 
 Qwen3-ASR 使用 vLLM 0.32 的原生模型实现，不启用 Amphion plugin、热词召回、k2、
@@ -70,6 +71,10 @@ docker compose -f compose.asr-models.yaml up
 
 - Qwen3-ASR：`http://127.0.0.1:8011`
 - AmphionSPEC：`http://127.0.0.1:9001`
+
+容器服务配置使用 `recording.process_log: stderr`，vLLM 的启动信息和错误由容器日志收集。
+用 `docker compose -f compose.asr-models.yaml logs -f` 或 `kubectl -n audiollm logs deployment/qwen3-asr` 查看。
+启动器的 JSON 状态仍写到 stdout。本机服务配置默认将日志保存在执行目录的 `logs/process.log`。
 
 Compose 端口仅绑定本机回环地址，服务未配置 API 鉴权。需要远程访问时，先配置
 带鉴权的代理或受控网络入口，再显式调整端口发布；Kubernetes Service 默认为集群内访问。
@@ -190,6 +195,10 @@ open-audio-llm deploy --config examples/configs/deploy/vllm.yaml
 
 需要启动时，在部署 YAML 中显式设置 `operation: [up, --build]`。镜像版本、GPU 和模型只读挂载约束沿用原 profile。
 `compose.vllm.yaml` 和生成的 Compose 文件均只在宿主机的 `127.0.0.1:8009` 发布服务。容器内保留 `0.0.0.0` 监听以接收端口转发。
+
+将模型挂载到容器内的 `/models` 或其子目录时，长写法需设置 `read_only: true`，短写法需指定 `:ro`，例如 `/srv/weights:/models/main:ro`。
+
+部署 YAML 中的镜像名、模型路径等配置需要写明实际值。启动器会拒绝 Compose 的 `$VAR` 和 `${VAR}` 插值，避免宿主机环境改变部署内容。需要由容器内的 shell 展开变量时，可用 `$$HOSTNAME` 这样的转义写法。
 
 部署配置中的 `environment`、`build.args`、`command` 和 `entrypoint` 不应包含明文凭据。
 服务可用 `environment: [VLLM_API_KEY]` 从宿主机继承密钥，`--dry-run` 预览只显示变量名。

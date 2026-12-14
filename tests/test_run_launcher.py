@@ -1,3 +1,4 @@
+import errno
 import json
 import shlex
 import signal
@@ -196,6 +197,34 @@ def test_inference_does_not_fall_back_to_transformers(tmp_path, kind):
     config["task"].update(kind=kind, backend="transformers")
     path.write_text(yaml.safe_dump(config))
     assert main([kind, "--config", str(path), "--dry-run"]) == 2
+
+
+@pytest.mark.parametrize("profile", ["container", "qwen3-asr", "amphion-spec", "amphion-spec-compose", "vllm", "tsasr"])
+def test_serve_logs_reach_container_stderr_or_local_file(tmp_path, monkeypatch, capfd, profile):
+    source = Path(__file__).resolve().parents[1] / f"examples/configs/serve/{profile}.yaml"
+    config = yaml.safe_load(source.read_text())
+    config["runtime"].update(cwd={"path": "."}, gpus=[])
+    config["recording"]["attempts_dir"] = {"path": "attempts"}
+    path = tmp_path / "serve.yaml"
+    path.write_text(yaml.safe_dump(config))
+    worker = [sys.executable, "-c", "import sys; print('starting'); sys.exit('invalid port')"]
+    monkeypatch.setattr("open_audio_llm.cli.command", lambda *args: worker)
+    monkeypatch.setattr("open_audio_llm.cli.backend_preflight", lambda *args: {})
+
+    assert main(["serve", "--config", str(path)]) == 1
+    output = capfd.readouterr()
+    start, end = map(json.loads, output.out.splitlines())
+    assert end["exit_code"] == 1
+    log = tmp_path / "attempts/001/logs/process.log"
+    if profile in {"vllm", "tsasr"}:
+        assert start["log"] == str(log)
+        assert not output.err
+        messages = log.read_text()
+    else:
+        assert start["log"] == "stderr"
+        assert not log.exists()
+        messages = output.err
+    assert "starting" in messages and "invalid port" in messages
 
 
 def test_sot_examples_use_the_previous_stage_artifacts(tmp_path):
@@ -414,6 +443,37 @@ def test_local_vllm_preflight_checks_target_interpreter(tmp_path, monkeypatch, k
         backend_preflight(config, {})
 
 
+@pytest.mark.parametrize("engine", ["catalog", "swift", None])
+def test_grpo_preflight_uses_actual_rollout_settings(tmp_path, monkeypatch, engine):
+    from open_audio_llm.cli import backend_preflight
+
+    data = tmp_path / "data-effective.yaml"
+    data.write_text("rollout: {engine: vllm}\n" if engine == "catalog" else "train: []\n")
+    config = {
+        "runtime": {"python": sys.executable, "cwd": str(tmp_path)},
+        "task": {
+            "kind": "train", "module": "open_audio_llm.integrations.ms_swift.train",
+            "positional": ["grpo"], "arguments": {"--use_vllm": engine == "swift"},
+        },
+        "data": {"config": str(data)},
+    }
+    if engine is None:
+        monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: pytest.fail("unexpected probe"))
+        assert backend_preflight(config, {}) == {"backend": "not-applicable"}
+        return
+
+    versions = iter(["0.18.0", "0.32.0+cu129"])
+
+    def probe(command, **kwargs):
+        assert command[0] == sys.executable
+        return subprocess.CompletedProcess(command, 0, stdout=next(versions))
+
+    monkeypatch.setattr(subprocess, "run", probe)
+    with pytest.raises(ValueError, match="0.18.0"):
+        backend_preflight(config, {})
+    assert backend_preflight(config, {}) == {"backend": "vllm", "version": "0.32.0+cu129"}
+
+
 def test_http_evaluation_checks_server_without_importing_local_model_runtime(
     tmp_path, monkeypatch
 ):
@@ -519,6 +579,21 @@ def test_preflight_and_worker_keep_paths_from_the_source_data_recipe(tmp_path):
     assert frozen["interference_sources"][0]["lookalike_table"] == str(source.parent / "matches.json")
 
 
+def test_freezing_manifest_inputs_keeps_the_original_data_directory(tmp_path):
+    path, config = recipe(tmp_path)
+    source = tmp_path / "inputs/data.yaml"
+    source.parent.mkdir()
+    source.write_text("train: {manifests: [speech.jsonl], seconds: 30}\nvalidation: {manifests: [dev.jsonl]}\n")
+    config["data"] = {"config": {"path": "inputs/data.yaml"}}
+    path.write_text(yaml.safe_dump(config))
+    assert main(["prepare", "--config", str(path)]) == 0
+    snapshot = tmp_path / "tasks/prepare/attempts/001/data-effective.yaml"
+    assert yaml.safe_load(snapshot.read_text()) == {
+        "train": {"manifests": [str(source.parent / "speech.jsonl")], "seconds": 30},
+        "validation": {"manifests": [str(source.parent / "dev.jsonl")]},
+    }
+
+
 def test_missing_data_input_is_recorded_as_failed_startup(tmp_path):
     path, config = recipe(tmp_path)
     config["data"] = {"config": {"path": "missing.yaml"}}
@@ -529,6 +604,24 @@ def test_missing_data_input_is_recorded_as_failed_startup(tmp_path):
     )
     assert status["execution"] == "failed"
     assert "FileNotFoundError" in status["error"]
+
+
+@pytest.mark.parametrize("snapshot", ["", "cluster:\n  a", "version: 1\nparameters: {}\n"])
+def test_invalid_saved_task_stops_resume_and_acp_execution(tmp_path, capsys, snapshot):
+    path, _ = recipe(tmp_path)
+    attempt = tmp_path / "tasks/prepare/attempts/001"
+    attempt.mkdir(parents=True)
+    (attempt / "effective.yaml").write_text(snapshot)
+    status = attempt / "status.json"
+    status.write_text('{"execution": "submitted"}')
+    for args in (
+        ["prepare", "--config", str(path), "--resume", str(attempt), "--dry-run"],
+        ["cluster", "run", "--attempt", str(attempt)],
+    ):
+        assert main(args) == 2
+        assert str(attempt / "effective.yaml") in capsys.readouterr().err
+    assert json.loads(status.read_text()) == {"execution": "submitted"}
+    assert (attempt / "effective.yaml").read_text() == snapshot
 
 
 def test_resume_requires_explicit_failed_attempt_and_keeps_history(tmp_path):
@@ -703,6 +796,40 @@ def test_wandb_backfill_keeps_latest_metrics_without_relogging_history(tmp_path,
         assert verified["train/loss"] == 1
 
 
+def test_wandb_preview_reads_local_steps_without_contacting_wandb_or_writing(tmp_path, monkeypatch, capsys, wandb_client):
+    from open_audio_llm import run_tracking
+    from open_audio_llm.cli import TRACKING_PENDING
+
+    attempt = tmp_path / "001"
+    training = attempt / "training"
+    training.mkdir(parents=True)
+    config = {"task": {"kind": "train", "arguments": {"--output_dir": str(training)}}, "tracking": {}}
+    (attempt / "effective.yaml").write_text(yaml.safe_dump(config))
+    status = {"execution": "running", "tracking": TRACKING_PENDING + "private-command"}
+    (attempt / "status.json").write_text(json.dumps(status))
+    monkeypatch.setattr(sys, "argv", ["recorder", "--attempt", str(attempt), "--backfill", "--dry-run"])
+    run_tracking.main()
+    assert json.loads(capsys.readouterr().out) == {
+        "execution": "running", "backfill_eligible": False, "metric_events": 0,
+        "training_events": 0, "first_train_step": None, "last_train_step": None,
+    }
+    checkpoint = training / "checkpoint-20"
+    checkpoint.mkdir()
+    (checkpoint / "trainer_state.json").write_text(json.dumps({"log_history": [
+        {"step": 10, "loss": 1}, {"step": 20, "loss": 0.5}, {"step": 20, "eval_loss": 0.6},
+    ]}))
+    (attempt / "tracking-stop.json").write_text('{"exit_code": 0}')
+    (attempt / "status.json").write_text(json.dumps({**status, "execution": "completed"}))
+    before = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
+    run_tracking.main()
+    assert json.loads(capsys.readouterr().out) == {
+        "execution": "completed", "backfill_eligible": True, "metric_events": 3,
+        "training_events": 2, "first_train_step": 10, "last_train_step": 20,
+    }
+    assert {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()} == before
+    assert not wandb_client.mock_calls
+
+
 def test_manual_wandb_backfill_updates_only_verified_tracking(tmp_path, monkeypatch, wandb_client):
     from open_audio_llm import run_tracking
     from open_audio_llm.cli import TRACKING_PENDING
@@ -727,6 +854,35 @@ def test_manual_wandb_backfill_updates_only_verified_tracking(tmp_path, monkeypa
     run_tracking.main()
     verified = json.loads((tmp_path / "wandb-verification.json").read_text())
     assert json.loads(path.read_text()) == {**status, "tracking": verified}
+
+
+def test_wandb_backfill_locks_only_its_own_attempt(tmp_path, monkeypatch):
+    from open_audio_llm import run_tracking
+    from open_audio_llm.cli import TRACKING_PENDING
+
+    path, config = recipe(tmp_path)
+    config["task"]["resume_supported"] = True
+    path.write_text(yaml.safe_dump(config))
+    attempt = tmp_path / "tasks/prepare/attempts/001"
+    attempt.mkdir(parents=True)
+    (attempt / "effective.yaml").write_text(yaml.safe_dump(load_config(path, attempt)))
+    (attempt / "tracking-stop.json").write_text('{"exit_code": 1}')
+    status = {"execution": "failed", "exit_code": 1, "tracking": TRACKING_PENDING + "retry"}
+    (attempt / "status.json").write_text(json.dumps(status))
+
+    def during_backfill(current):
+        assert current == attempt
+        with pytest.raises(BlockingIOError):
+            run_tracking.main()
+        assert main(["prepare", "--config", str(path), "--resume", str(attempt)]) == 2
+        assert main(["prepare", "--config", str(path)]) == 0
+        return {"state": "failed"}
+
+    monkeypatch.setattr(sys, "argv", ["recorder", "--attempt", str(attempt), "--backfill"])
+    monkeypatch.setattr(run_tracking, "record", during_backfill)
+    run_tracking.main()
+    assert (attempt.parent / "002/artifacts/observed.json").is_file()
+    assert not (attempt / "artifacts/observed.json").exists()
 
 
 def test_wandb_verification_checks_real_remote_values():
@@ -849,10 +1005,26 @@ def test_deployment_rejects_credentials_before_rendering(tmp_path, capsys, monke
         assert not (tmp_path / "compose.yaml").exists()
 
 
+@pytest.mark.parametrize("tag", ["$RUNTIME_TAG", "${RUNTIME_TAG}", "$$$RUNTIME_TAG"])
+def test_deployment_rejects_interpolated_runtime_tags(tmp_path, capsys, monkeypatch, tag):
+    path = tmp_path / "deploy.yaml"
+    path.write_text(yaml.safe_dump({
+        "version": 1,
+        "output": {"path": "compose.yaml"},
+        "compose": {"services": {"serving": {"gpus": "all", "image": f"runtime:{tag}"}}},
+    }))
+    monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: pytest.fail("unexpected Compose invocation"))
+    for extra in (["--dry-run"], []):
+        assert main(["deploy", "--config", str(path), *extra]) == 2
+        assert "interpolation" in capsys.readouterr().err
+        assert not (tmp_path / "compose.yaml").exists()
+
+
 def test_deployment_preview_keeps_inherited_credentials_unresolved(tmp_path, monkeypatch, capsys):
     path = tmp_path / "deploy.yaml"
     monkeypatch.setenv("VLLM_API_KEY", "test-private-value")
-    service = {"gpus": "all", "environment": ["VLLM_API_KEY", "VLLM_USE_FASTOKENS=1"]}
+    service = {"gpus": "all", "environment": ["VLLM_API_KEY", "VLLM_USE_FASTOKENS=1"],
+               "command": ["sh", "-c", "echo $$HOSTNAME"]}
     path.write_text(yaml.safe_dump({
         "version": 1,
         "output": {"path": "compose.yaml"},
@@ -864,6 +1036,31 @@ def test_deployment_preview_keeps_inherited_credentials_unresolved(tmp_path, mon
     preview = yaml.safe_load(output.out)
     assert preview["compose"]["services"]["serving"] == service
     assert preview["command"][-2:] == ["config", "--quiet"]
+
+
+@pytest.mark.parametrize("volume, allowed", [
+    ({"type": "bind", "source": "./weights", "target": "/models"}, False),
+    ({"type": "bind", "source": "./weights", "target": "/models", "read_only": True}, True),
+    ("./weights:/models/main:ro,z", True),
+    ("./weights:/models/main:ro,rw", False),
+    ("./weights:/models", False),
+    ("./weights:/data/../models/main", False),
+    ("./cache:/models-cache:rw", True),
+])
+def test_deployment_protects_model_mounts_in_both_compose_forms(tmp_path, capsys, volume, allowed):
+    path = tmp_path / "deploy.yaml"
+    path.write_text(yaml.safe_dump({
+        "version": 1, "output": {"path": "compose.yaml"},
+        "compose": {"services": {"serving": {"gpus": "all", "volumes": [volume]}}},
+    }))
+    result = main(["deploy", "--config", str(path), "--dry-run"])
+    output = capsys.readouterr()
+    if allowed:
+        assert result == 0
+        assert yaml.safe_load(output.out)["compose"]["services"]["serving"]["volumes"] == [volume]
+    else:
+        assert result == 2
+        assert "Model mounts must remain read-only" in output.err
 
 
 def test_deployment_renders_paths_readonly_models_and_no_environment_overrides(
@@ -979,10 +1176,103 @@ def test_experiment_waits_for_cluster_completion(
         return
     assert state in error and "--task" not in error
     attempts = tmp_path / "tasks/prepare/attempts"
+    assert shlex.split(error.splitlines()[-1]) == [
+        "open-audio-llm", "cluster", "status", "--config", str(upstream),
+        "--attempt", str(attempts / "001"),
+    ]
     assert not (attempts / "002").exists()
     (attempts / "001/status.json").write_text(json.dumps({"execution": "completed"}))
     assert main(args) == 0
     assert (followup / "tasks/prepare/attempts/001/artifacts/observed.json").is_file()
+
+
+@pytest.mark.parametrize("execution", ["submitted", "running"])
+def test_cluster_status_compares_the_latest_submission_without_writing(tmp_path, capsys, execution):
+    path, _ = cluster_recipe(tmp_path)
+    attempt = tmp_path / "001"
+    attempt.mkdir()
+    submission = {"execution": "submitted", "cluster": {
+        "kind": "acp", "workspace": "workspace-test", "job": "pt-test1234",
+    }}
+    status = submission if execution == "submitted" else {"execution": execution, "history": [submission]}
+    record = attempt / "status.json"
+    record.write_text(json.dumps(status))
+    remote = {"name": "pt-test1234", "workspace_name": "workspace-test", "state": "SUSPENDED",
+              "suspend_time": "2026-10-09T15:05:47Z", "roles": [{"startup_script": "private"}]}
+    (tmp_path / "sco/bin/sco").write_text(
+        '#!/bin/sh\nset -eu\n[ "$SCO_ACCESS_KEY_SECRET" = "sk-test" ]\n'
+        'printf "%s\\n" "$@" > "$SCO_HOME/args"\n'
+        f"echo '{json.dumps(remote)}'\n"
+    )
+    assert main(["cluster", "status", "--config", str(path), "--attempt", str(attempt)]) == 0
+    assert json.loads(capsys.readouterr().out) == {
+        "execution": execution, "acp_state": "SUSPENDED", "job": "pt-test1234",
+        "workspace": "workspace-test", "start_time": None, "suspend_time": remote["suspend_time"],
+    }
+    assert (tmp_path / "sco/args").read_text().splitlines() == [
+        "acp", "jobs", "describe", "--workspace-name=workspace-test", "pt-test1234", "--format=json",
+    ]
+    assert list(attempt.iterdir()) == [record]
+    assert record.read_text() == json.dumps(status)
+
+
+@pytest.mark.parametrize("execution, verified, eligible", [
+    ("running", False, False), ("completed", False, True), ("completed", True, False),
+])
+def test_cluster_status_reports_tracking_without_exposing_the_backfill_command(
+    tmp_path, capsys, execution, verified, eligible,
+):
+    from open_audio_llm.cli import TRACKING_PENDING
+
+    path, _ = cluster_recipe(tmp_path)
+    attempt = tmp_path / "001"
+    attempt.mkdir()
+    submission = {"execution": "submitted", "cluster": {
+        "kind": "acp", "workspace": "workspace-test", "job": "pt-test1234",
+    }}
+    tracking = {"verified_unix": 123, "verified_metrics": {"private": 1}} if verified else TRACKING_PENDING + "private"
+    status = {"execution": execution, "history": [submission], "tracking": tracking}
+    (attempt / "status.json").write_text(json.dumps(status))
+    if execution == "completed":
+        (attempt / "tracking-stop.json").write_text('{"exit_code": 0}')
+    remote = {"name": "pt-test1234", "workspace_name": "workspace-test",
+              "state": "SUCCEEDED" if execution == "completed" else "RUNNING"}
+    (tmp_path / "sco/bin/sco").write_text(f"#!/bin/sh\necho '{json.dumps(remote)}'\n")
+    assert main(["cluster", "status", "--config", str(path), "--attempt", str(attempt)]) == 0
+    output = capsys.readouterr().out
+    assert "private" not in output
+    result = json.loads(output)
+    assert result["wandb_verified"] is verified
+    assert result["backfill_eligible"] is eligible
+
+
+def test_cluster_status_does_not_reuse_an_older_job_or_print_diagnostics(tmp_path, capsys):
+    path, _ = cluster_recipe(tmp_path)
+    previous = {"execution": "submitted", "cluster": {
+        "kind": "acp", "workspace": "workspace-test", "job": "pt-old",
+    }}
+    status = {"execution": "failed", "cluster": {"kind": "acp"}, "history": [previous]}
+    record = tmp_path / "status.json"
+    record.write_text(json.dumps(status))
+    args = ["cluster", "status", "--config", str(path), "--attempt", str(tmp_path)]
+    assert main(args) == 2
+    assert "No ACP job" in capsys.readouterr().err
+    assert not (tmp_path / "sco/args").exists()
+
+    record.write_text(json.dumps(previous))
+    (tmp_path / "sco/bin/sco").write_text('#!/bin/sh\necho "$SCO_ACCESS_KEY_SECRET" >&2\nexit 1\n')
+    assert main(args) == 2
+    output = capsys.readouterr()
+    assert not output.out and "sk-test" not in output.err
+
+    (tmp_path / "sco/bin/sco").write_text(
+        '#!/bin/sh\necho "code=write_state_failed $SCO_ACCESS_KEY_SECRET: no space left on device" >&2\nexit 1\n'
+    )
+    assert main(args) == 2
+    output = capsys.readouterr()
+    assert "sco_home" in output.err and "quota" in output.err
+    assert not output.out and "sk-test" not in output.err
+    assert json.loads(record.read_text()) == previous
 
 
 def test_cluster_train_submits_job_and_records_it(tmp_path):
@@ -1004,6 +1294,224 @@ def test_cluster_train_submits_job_and_records_it(tmp_path):
     assert "sk-test" not in "".join(args)
 
 
+@pytest.mark.parametrize("entry", ["train", "experiment", "resume"])
+def test_cluster_rechecks_an_active_attempt_before_resubmitting(tmp_path, capsys, entry):
+    path, config = cluster_recipe(tmp_path)
+    config["task"]["resume_supported"] = True
+    path.write_text(yaml.safe_dump(config))
+    args = ["train", "--config", str(path)]
+    assert main(args) == 0
+    attempt = tmp_path / "tasks/prepare/attempts/001"
+    record = attempt / "status.json"
+    state = "QUEUEING"
+    if entry == "experiment":
+        manifest = tmp_path / "experiment.yaml"
+        manifest.write_text(yaml.safe_dump({"tasks": [{"id": "train", "config": path.name}]}))
+        args = ["experiment", "run", "--config", str(manifest), "--task", "train"]
+        record.write_text(json.dumps({"execution": "running", "history": [json.loads(record.read_text())]}))
+        state = "RUNNING"
+    if entry == "resume":
+        args += ["--resume", str(attempt)]
+    saved = record.read_bytes()
+    remote = {"name": "pt-test1234", "workspace_name": "workspace-test", "state": state}
+    (tmp_path / "sco/bin/sco").write_text(
+        '#!/bin/sh\n' 'printf "%s\\n" "$@" > "$SCO_HOME/args"\n'
+        f"echo '{json.dumps(remote)}'\n"
+    )
+    assert main([*args, "--dry-run"]) == 0
+    assert (tmp_path / "sco/args").read_text().splitlines()[2] == "create"
+    assert main(args) == 2
+    error = capsys.readouterr().err
+    assert "pt-test1234" in error and state in error
+    assert (tmp_path / "sco/args").read_text().splitlines()[2] == "describe"
+    assert record.read_bytes() == saved
+    assert not (attempt.parent / "002").exists()
+
+
+def test_pending_acp_resume_needs_the_workspace_even_if_the_recipe_changed(tmp_path, capsys):
+    path, config = cluster_recipe(tmp_path)
+    config["task"]["resume_supported"] = True
+    path.write_text(yaml.safe_dump(config))
+    args = ["train", "--config", str(path)]
+    assert main(args) == 0
+    attempt = tmp_path / "tasks/prepare/attempts/001"
+    saved = (attempt / "status.json").read_bytes()
+    del config["cluster"]
+    path.write_text(yaml.safe_dump(config))
+    assert main([*args, "--resume", str(attempt)]) == 2
+    assert "workspace" in capsys.readouterr().err
+    assert (attempt / "status.json").read_bytes() == saved
+
+
+def test_cluster_allows_new_attempt_after_suspension(tmp_path, monkeypatch):
+    from open_audio_llm import cluster
+
+    path, _ = cluster_recipe(tmp_path)
+    args = ["train", "--config", str(path)]
+    assert main(args) == 0
+    attempts = tmp_path / "tasks/prepare/attempts"
+    previous = (attempts / "001/status.json").read_bytes()
+    monkeypatch.setattr(cluster, "job_status", lambda path, attempt: {"job": "pt-test1234", "acp_state": "SUSPENDED"})
+    assert main(args) == 0
+    assert json.loads((attempts / "002/status.json").read_text())["execution"] == "submitted"
+    assert (attempts / "001/status.json").read_bytes() == previous
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_cluster_stops_when_the_previous_job_cannot_be_confirmed(tmp_path, monkeypatch, changed):
+    from open_audio_llm import cluster
+
+    path, _ = cluster_recipe(tmp_path)
+    args = ["train", "--config", str(path)]
+    assert main(args) == 0
+
+    def describe(config_path, attempt):
+        if not changed:
+            raise subprocess.TimeoutExpired("sco", 30)
+        record = attempt / "status.json"
+        status = json.loads(record.read_text())
+        status["cluster"]["job"] = "pt-new-job"
+        record.write_text(json.dumps(status))
+        return {"job": "pt-test1234", "acp_state": "SUSPENDED"}
+
+    monkeypatch.setattr(cluster, "job_status", describe)
+    assert main(args) == 2
+    assert not (tmp_path / "tasks/prepare/attempts/002").exists()
+
+
+@pytest.mark.parametrize("extra", [["--dry-run"], []])
+def test_cluster_rejects_an_attempt_outside_storage_before_submission(tmp_path, capsys, extra):
+    path, config = cluster_recipe(tmp_path)
+    config["storage"] = {
+        "executable": {"path": "bin/ab"},
+        "remote": "whai:open-audio-llm",
+        "local_root": {"path": "other-worktree"},
+    }
+    path.write_text(yaml.safe_dump(config))
+    assert main(["train", "--config", str(path), *extra]) == 2
+    assert "outside storage.local_root" in capsys.readouterr().err
+    assert not (tmp_path / "sco/args").exists()
+    assert not (tmp_path / "tasks/prepare/attempts/001").exists()
+
+
+@pytest.mark.parametrize("versions", [("0.18.0",), ("0.32.0+cu129",), (), ("0.18.0", "0.32.0")])
+def test_cluster_checks_shared_grpo_runtime_without_executing_it(tmp_path, monkeypatch, versions):
+    from open_audio_llm import cluster
+
+    path, config = cluster_recipe(tmp_path)
+    python = tmp_path / "training-env/bin/python"
+    python.parent.mkdir(parents=True)
+    python.write_text(f'#!/bin/sh\ntouch "{tmp_path}/executed"\nexit 1\n')
+    python.chmod(0o755)
+    for version in versions:
+        metadata = tmp_path / f"training-env/lib/python3.11/site-packages/vllm-{version}.dist-info"
+        metadata.mkdir(parents=True)
+        (metadata / "METADATA").write_text(f"Name: vllm\nVersion: {version}\n")
+    config["runtime"]["python"] = str(python)
+    config["task"].update(positional=["grpo"], arguments={"--use_vllm": True})
+    path.write_text(yaml.safe_dump(config))
+    monkeypatch.setattr(cluster, "refresh_sco", lambda cluster: False)
+    assert main(["train", "--config", str(path), "--dry-run"]) == 0
+    rejected = versions == ("0.18.0",)
+    assert main(["train", "--config", str(path)]) == (1 if rejected else 0)
+    assert not (tmp_path / "executed").exists()
+    assert (tmp_path / "sco/args").exists() == (not rejected)
+    if rejected:
+        status = json.loads((tmp_path / "tasks/prepare/attempts/001/status.json").read_text())
+        assert status["execution"] == "failed" and "0.18.0" in status["error"]
+
+
+def test_cluster_train_checks_data_risks_before_submitting(tmp_path, monkeypatch):
+    path, _ = cluster_recipe(tmp_path)
+    import open_audio_llm.data_streams as ds
+
+    monkeypatch.setattr(ds, "data_risk_problems", lambda config, **kwargs: ["data.config: data risk machine_text not accepted"])
+    assert main(["train", "--config", str(path)]) == 2
+    status = json.loads((tmp_path / "tasks/prepare/attempts/001/status.json").read_text())
+    assert status["execution"] == "failed" and "machine_text" in status["error"]
+    assert not (tmp_path / "sco/args").exists()
+
+
+@pytest.mark.parametrize("data", [None, "", "train: ["])
+def test_cluster_resume_preserves_the_attempt_when_data_inputs_are_unreadable(tmp_path, capsys, data):
+    path, config = cluster_recipe(tmp_path)
+    config["task"]["resume_supported"] = True
+    config["data"] = {"config": {"path": "data.yaml"}}
+    path.write_text(yaml.safe_dump(config))
+    attempt = tmp_path / "tasks/prepare/attempts/001"
+    attempt.mkdir(parents=True)
+    (attempt / "effective.yaml").write_text(yaml.safe_dump(load_config(path, attempt)))
+    submission = {"execution": "submitted", "cluster": {"kind": "acp", "job": "pt-old"}}
+    saved = json.dumps({"execution": "failed", "exit_code": 37, "history": [submission]})
+    (attempt / "status.json").write_text(saved)
+    if data is not None:
+        (tmp_path / "data.yaml").write_text(data)
+
+    assert main(["train", "--config", str(path), "--resume", str(attempt)]) == 2
+    error = capsys.readouterr().err
+    assert "Data stream gate" in error and "data.yaml" in error
+    assert (attempt / "status.json").read_text() == saved
+    assert not (tmp_path / "sco/args").exists()
+
+
+def test_cluster_checks_catalog_cache_inputs_before_submitting(tmp_path):
+    from audio_data_contract import ArtifactRef, DatasetSpec, Split
+
+    path, config = cluster_recipe(tmp_path)
+    config["data"] = {"config": {"path": "data.yaml"}}
+    config["preflight"] = [{
+        "kind": "prepare", "module": "open_audio_llm.data.catalog_cache",
+        "arguments": {"--preflight-report": {"path": "{attempt}/report.json"}},
+    }]
+    config["data_risks_accepted"] = {
+        risk: "Only test submission with a fixture" for risk in
+        ("undeclared", "unknown_audio", "unknown_text", "unknown_speaker", "not_for_training")
+    }
+    path.write_text(yaml.safe_dump(config))
+    spec = DatasetSpec(
+        dataset_id="speech", version="1", languages=("en",), tasks=("asr",),
+        artifacts=tuple(ArtifactRef(name, "lhotse-cuts", "data", f"{name}.jsonl")
+                        for name in ("train", "dev", "unused")),
+        splits={"train": Split({"cuts": ("train",), "alternate": ("unused",)}),
+                "dev": Split({"cuts": ("dev",)})},
+    )
+    (tmp_path / "catalog.jsonl").write_text(json.dumps(spec.to_dict()))
+    (tmp_path / "roots.json").write_text(json.dumps({"data": str(tmp_path)}))
+    source = {"dataset_id": "speech", "version": "1", "split": "train", "weight": 1}
+    data = {
+        "catalog": "catalog.jsonl", "roots": "roots.json", "metadata_cache": "cache",
+        "train": [source, {**source, "weight": 99}], "validation": [{**source, "split": "dev"}],
+        "replay": {"epoch_samples": 100, "window_samples": 10},
+    }
+    attempts = tmp_path / "tasks/prepare/attempts"
+    for number, error in enumerate(("replay.window_samples", "train.jsonl", "dev.jsonl"), 1):
+        (tmp_path / "data.yaml").write_text(yaml.safe_dump(data))
+        assert main(["train", "--config", str(path)]) == 2
+        status = json.loads((attempts / f"{number:03d}/status.json").read_text())
+        assert status["execution"] == "failed" and error in status["error"]
+        assert not (tmp_path / "sco/args").exists()
+        if number == 1:
+            data["replay"]["window_samples"] = 100
+        else:
+            (tmp_path / error).touch()
+    assert main(["train", "--config", str(path)]) == 0
+    assert (tmp_path / "sco/args").exists()
+    assert not (tmp_path / "cache").exists()
+
+
+@pytest.mark.parametrize("extra", [["--dry-run"], []])
+def test_cluster_rejects_inconsistent_torchrun_gpu_count_before_submission(tmp_path, capsys, extra):
+    path, config = cluster_recipe(tmp_path)
+    config["runtime"]["gpus"] = list(range(8))
+    config["runtime"]["distributed"]["processes"] = 1
+    path.write_text(yaml.safe_dump(config))
+    assert main(["train", "--config", str(path), *extra]) == 2
+    error = capsys.readouterr().err
+    assert "runtime.gpus" in error and "8" in error and "runtime.distributed.processes" in error
+    assert not (tmp_path / "sco/args").exists()
+    assert not (tmp_path / "tasks/prepare/attempts/001").exists()
+
+
 def test_cluster_rejects_paths_the_container_cannot_see(tmp_path):
     path, config = cluster_recipe(tmp_path)
     mounts = config["cluster"]["mounts"]
@@ -1016,6 +1524,33 @@ def test_cluster_rejects_paths_the_container_cannot_see(tmp_path):
     path.write_text(yaml.safe_dump(config))
     with pytest.raises(ValueError, match="absolute path"):
         load_config(path)
+
+
+def test_cluster_rank_zero_preserves_submitted_config_on_short_write(tmp_path, monkeypatch):
+    from open_audio_llm import cluster
+
+    path, _ = cluster_recipe(tmp_path)
+    attempt = tmp_path / "tasks/prepare/attempts/001"
+    attempt.mkdir(parents=True)
+    effective = attempt / "effective.yaml"
+    submitted = yaml.safe_dump(load_config(path, attempt))
+    effective.write_text(submitted)
+    monkeypatch.setattr(cluster, "placement", lambda: {
+        "nodes": 2, "devices": 2, "node_rank": 0, "master_addr": "10.0.0.1", "port": 23456,
+    })
+    write_text = Path.write_text
+
+    def short_write(path, text, *args, **kwargs):
+        if "master_addr" in text:
+            write_text(path, text[:12])
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return write_text(path, text, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", short_write)
+    with pytest.raises(OSError, match="No space left on device"):
+        cluster.run(attempt)
+    assert effective.read_text() == submitted
+    assert not list(attempt.glob("*.tmp"))
 
 
 @pytest.mark.parametrize("nodes, devices, error", [(1, 2, "nodes"), (2, 4, "GPUs")])

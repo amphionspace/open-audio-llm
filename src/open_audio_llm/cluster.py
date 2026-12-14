@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import re
@@ -15,7 +14,7 @@ from pathlib import Path
 
 import yaml
 
-from .run_config import child_environment, command
+from .run_config import child_environment, command, load_effective_config, resolve_values
 
 # sco accepts the shared SenseCore key from AmphionKeys under its own names.
 SCO_CREDENTIALS = {
@@ -26,6 +25,7 @@ REQUIRED = ("sco_home", "credentials", "workspace", "aec2", "image", "worker_spe
             "nodes", "mounts")
 # The registry serves only its latest release; sco installed from an older one fails every acp call.
 SCO_REGISTRY = "https://sco.sensecore.cn/registry"
+SCO_INSTALL_TIMEOUT = 600
 JOB_PREFIX = "AmphionASR-"
 # Jobs submitted before 2026-10-25 carry the old prefix and still count as this project's.
 LEGACY_JOB_PREFIX = "ASR-"
@@ -52,7 +52,7 @@ def local_paths(value):
 
 
 def check(config, attempt=None):
-    """Reject jobs that would reference files the container cannot see."""
+    """Check the job layout and paths before submitting to ACP."""
     cluster = config["cluster"]
     missing = [key for key in REQUIRED if key not in cluster]
     if missing:
@@ -61,6 +61,13 @@ def check(config, attempt=None):
         raise ValueError("cluster.kind must be acp")
     if config["task"]["kind"] != "train" or not config["runtime"].get("distributed"):
         raise ValueError("Cluster jobs run distributed training tasks")
+    runtime = config["runtime"]
+    if config["task"].get("module") and "gpus" in runtime:
+        devices = len(runtime["gpus"])
+        processes = runtime["distributed"]["processes"]
+        if devices != processes:
+            raise ValueError(f"ACP torchrun requires one process per GPU. runtime.gpus lists {devices} GPUs "
+                             f"but runtime.distributed.processes is {processes}")
     for section in ("runtime", "tracking", "evaluation"):
         python = config.get(section, {}).get("python")
         if python and not os.path.isabs(python):
@@ -143,39 +150,68 @@ def fetch_text(url, timeout=60):
         return response.read().decode()
 
 
+def _installed_sco_version(home):
+    lock = home / ".install.lock"
+    deadline = time.monotonic() + SCO_INSTALL_TIMEOUT
+    while lock.is_dir():
+        if time.monotonic() >= deadline:
+            raise TimeoutError(f"Timed out waiting for the SCO installer to release {lock}")
+        time.sleep(1)
+    try:
+        return str(yaml.safe_load((home / ".data/product.yaml").read_text())["registry_version"])
+    except (OSError, KeyError, TypeError, yaml.YAMLError):
+        return None
+
+
 def refresh_sco(cluster):
     """Reinstall sco when the registry has moved on from the installed release.
 
     The registry keeps only its latest version, so after a rotation every `sco acp` call fails with
     "Failed to prepare runtime for the selected region: 404 page not found" (2026-10-16, 20260830 -> 20260930).
-    The official installer is transactional and keeps the profile. Returns whether it ran.
+    The official installer is transactional and keeps the profile. Returns whether this caller upgraded sco.
     """
     home = Path(cluster["sco_home"])
     try:
         latest = str(yaml.safe_load(fetch_text(f"{SCO_REGISTRY}/versions.yaml"))["versions"][0]["version"])
     except (OSError, KeyError, IndexError, TypeError, yaml.YAMLError):
         return False  # registry unreachable: sco reports its own error
-    try:
-        installed = str(yaml.safe_load((home / ".data/product.yaml").read_text())["registry_version"])
-    except (OSError, KeyError, TypeError, yaml.YAMLError):
-        return False  # nothing installed here: leave the missing-sco error to the caller
-    if installed == latest:
+    installed = _installed_sco_version(home)
+    if installed is None or installed == latest:
         return False
     env = dict(os.environ, SCO_HOME=str(home), SCO_DATA_HOME=f"{home}/.data")
     process = subprocess.run(["sh", "-s"], input=fetch_text(f"{SCO_REGISTRY}/install.sh"), env=env,
-                             capture_output=True, text=True, timeout=600, check=False)
+                             capture_output=True, text=True, timeout=SCO_INSTALL_TIMEOUT, check=False)
     if process.returncode:
-        raise RuntimeError(f"sco {installed} -> {latest} reinstall failed: {(process.stdout + process.stderr)[-500:]}")
+        output = process.stdout + process.stderr
+        if "Another SCO installation is already in progress" in output and _installed_sco_version(home) == latest:
+            return False
+        raise RuntimeError(f"sco {installed} -> {latest} reinstall failed: {output[-500:]}")
     return True
+
+
+def check_shared_vllm(runtime):
+    """Check unambiguous shared installations without running worker code on the submit host."""
+    from importlib.metadata import distributions
+
+    from .integrations.vllm import require_vllm_version
+
+    python = Path(runtime["python"])
+    if not python.is_file():
+        return
+    paths = [str(path) for path in python.parent.parent.glob("lib/python*/site-packages")]
+    paths.extend(runtime.get("pythonpath", []))
+    versions = {dist.version for dist in distributions(name="vllm", path=paths)}
+    versions.discard(None)
+    if len(versions) == 1:
+        require_vllm_version(versions.pop())
 
 
 def submit(config, attempt):
     """Create the ACP job; the job's rank 0 launcher records the execution."""
-    from .cli import now, read_status, update_readme, write_json
+    from .cli import needs_local_vllm, now, read_status, update_readme, write_json, write_yaml
 
     previous = read_status(attempt)
-    effective = attempt / "effective.yaml"
-    effective.write_text(yaml.safe_dump(config, allow_unicode=True, sort_keys=False))
+    write_yaml(attempt / "effective.yaml", config)
     cluster = config["cluster"]
     status = {
         "execution": "submitting",
@@ -191,6 +227,8 @@ def submit(config, attempt):
     write_json(attempt / "status.json", status)
     try:
         check(config, attempt)
+        if needs_local_vllm(config):
+            check_shared_vllm(config["runtime"])
         refresh_sco(cluster)
         process = subprocess.run(submit_command(config, attempt),
                                  env=sco_environment(cluster), capture_output=True,
@@ -215,6 +253,79 @@ def submit(config, attempt):
     return code
 
 
+def _submission(status):
+    submission = status.get("cluster")
+    if submission is None and status.get("history"):
+        previous = status["history"][-1]
+        if previous.get("execution") == "submitted":
+            submission = previous.get("cluster")
+    return submission
+
+
+def pending_jobs(directory, resume):
+    """ACP jobs that may still own the task or the selected resume directory."""
+    from .cli import latest_attempt, read_status
+
+    attempts = {latest_attempt(directory)}
+    if resume and Path(resume).absolute().parent == directory:
+        attempts.add(Path(resume).absolute())
+    jobs = {}
+    for attempt in attempts - {None}:
+        status = read_status(attempt)
+        if status.get("execution") in {"submitted", "starting", "running"}:
+            submission = _submission(status)
+            if submission and submission.get("kind") == "acp":
+                jobs[attempt] = submission.get("job")
+    return jobs
+
+
+def job_status(config_path, attempt):
+    from .cli import read_status
+
+    status = read_status(attempt)
+    submission = _submission(status)
+    if not submission or submission.get("kind") != "acp" or not submission.get("job"):
+        raise ValueError("No ACP job recorded for this attempt")
+    job = submission["job"]
+    workspace = submission["workspace"]
+    cluster = resolve_values(yaml.safe_load(config_path.read_text()).get("cluster") or {}, config_path.absolute().parent)
+    if cluster.get("kind") != "acp" or cluster.get("workspace") != workspace:
+        raise ValueError(f"Use a config matching the recorded ACP workspace to check job {job}")
+    if not isinstance(job, str) or not job.startswith("pt-"):
+        raise ValueError("Invalid ACP training job ID")
+    try:
+        process = subprocess.run(
+            [str(Path(cluster["sco_home"]) / "bin/sco"), "acp", "jobs", "describe",
+             f"--workspace-name={workspace}", job, "--format=json"],
+            env=sco_environment(cluster), capture_output=True, text=True, timeout=30, check=True,
+        )
+    except subprocess.CalledProcessError as exc:
+        diagnostic = f"{exc.stdout}\n{exc.stderr}".lower()
+        if "code=write_state_failed" in diagnostic and "no space left on device" in diagnostic:
+            raise ValueError(
+                "sco could not write its runtime state (No space left on device). "
+                "Check free space and directory quota for sco_home. ACP job status is unknown."
+            ) from None
+        raise
+    remote = json.loads(process.stdout)
+    if not isinstance(remote, dict) or remote.get("name") != job or remote.get("workspace_name") != workspace:
+        raise ValueError("ACP returned a different job or workspace")
+    if not isinstance(remote.get("state"), str) or not remote["state"].strip():
+        raise ValueError("ACP returned no job state")
+    result = {
+        "job": job, "workspace": workspace, "execution": status["execution"],
+        "acp_state": remote["state"], "start_time": remote.get("start_time"),
+        "suspend_time": remote.get("suspend_time"),
+    }
+    if "tracking" in status:
+        from .run_tracking import backfill_eligible
+
+        tracking = status["tracking"]
+        result["wandb_verified"] = isinstance(tracking, dict) and "verified_unix" in tracking
+        result["backfill_eligible"] = backfill_eligible(attempt, status)
+    return result
+
+
 def placement():
     """Node layout injected by ACP into every worker of a PyTorch job."""
     return {
@@ -228,11 +339,19 @@ def placement():
 
 def run(attempt):
     """Job entry point: rank 0 records the attempt, other nodes join its torchrun."""
-    from .cli import execute, now, read_status, update_readme, write_json
+    from .cli import (
+        attempt_lock,
+        execute,
+        execution_lock,
+        now,
+        read_status,
+        update_readme,
+        write_json,
+    )
 
     attempt = Path(attempt).absolute()
     effective = attempt / "effective.yaml"
-    config = yaml.safe_load(effective.read_text())
+    config = load_effective_config(attempt)
     layout = placement()
     distributed = config["runtime"]["distributed"]
     layout_error = None
@@ -243,8 +362,7 @@ def run(attempt):
     del layout["devices"]
     done = attempt / DONE_MARKER
     if layout["node_rank"] == 0:
-        with (attempt.parent / ".execution.lock").open("w") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with execution_lock(attempt.parent / ".execution.lock"), attempt_lock(attempt):
             if layout_error:
                 status = read_status(attempt)
                 if status.get("execution") == "submitted":
@@ -270,7 +388,7 @@ def run(attempt):
             break
         time.sleep(2)
     else:
-        config = yaml.safe_load(effective.read_text())
+        config = load_effective_config(attempt)
         config["runtime"]["distributed"].update(layout)
         code = subprocess.run(command(config, effective), env=child_environment(config, effective),
                               cwd=config["runtime"]["cwd"], check=False).returncode

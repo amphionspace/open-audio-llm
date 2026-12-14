@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import re
+import shutil
 import subprocess
+import time
+from contextlib import contextmanager
 from pathlib import Path
+from uuid import uuid4
 
 # --json transfer results and symlink-safe state directories first shipped in 0.5.0.
 MIN_AB_VERSION = (0, 5, 0)
@@ -42,6 +47,36 @@ def regular_files(path):
         not os.path.islink(os.path.join(root, name))
         for root, _, names in os.walk(path) for name in names
     )
+
+
+def archive_checkpoints(attempt):
+    """Check the whole upload before overwriting any objects or pruning checkpoints."""
+    def fail(error):
+        raise error
+
+    checkpoints = {}
+    cleanup_dirs = set()
+    for root, directories, files in os.walk(attempt, onerror=fail):
+        parent = Path(root)
+        if (directories or files) and (parent in checkpoints or any(path in checkpoints for path in parent.parents)):
+            cleanup_dirs.add(parent)
+        for name in directories:
+            path = parent / name
+            if path.is_symlink():
+                continue
+            if name.startswith(".") and name.endswith((".restore.active", ".restore.partial")):
+                raise ValueError(f"Cannot archive a checkpoint during an active or incomplete restore: {path}")
+            if parent.is_relative_to(attempt / "artifacts") and re.fullmatch(r"checkpoint-\d+", name):
+                checkpoints[path] = path.stat()
+                cleanup_dirs.add(parent)
+        for name in files:
+            path = parent / name
+            if not path.is_symlink() and not os.access(path, os.R_OK):
+                raise PermissionError(f"Cannot read file for storage sync: {path}")
+    for directory in sorted(cleanup_dirs):
+        if not os.access(directory, os.W_OK | os.X_OK):
+            raise PermissionError(f"Cannot remove checkpoint entries in {directory}. Storage sync did not start.")
+    return checkpoints
 
 
 def preflight_problems(storage, local):
@@ -182,6 +217,72 @@ def pull(source, destination, storage):
         [storage["executable"], "--json", "pull", source.rstrip("/") + "/", str(destination)])
     if code != 0:
         raise StorageError(diagnose(storage, source, output, items=items, summary=summary, pulling=True))
+
+
+def _join_restore(target, storage, active):
+    """Register a reader on the shared filesystem, where flock can be host-local."""
+    deadline = time.monotonic() + 300
+    token = uuid4().hex
+    while True:
+        try:
+            original = target.lstat()
+            if not active.exists() and os.path.samestat(original, target.lstat()):
+                return None
+            reader = active / str(original.st_ino) / token
+            reader.mkdir()
+            return original, reader
+        except FileNotFoundError:
+            pass
+        source = remote_path(target, storage)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            active.mkdir()
+        except FileExistsError:
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"Timed out waiting for checkpoint restore: {active}") from None
+            time.sleep(0.2)
+            continue
+        if os.path.lexists(target):
+            active.rmdir()
+            continue
+        try:
+            staging = target.with_name(f".{target.name}.restore.partial")
+            pull(source, staging, storage)
+            if os.path.lexists(target):
+                raise FileExistsError(f"Restore target appeared during download: {target}")
+            original = staging.lstat()
+            reader = active / str(original.st_ino) / token
+            reader.mkdir(parents=True)
+            staging.rename(target)
+            return original, reader
+        except BaseException:
+            shutil.rmtree(active, ignore_errors=True)
+            raise
+
+
+@contextmanager
+def restored_input(target, storage):
+    """Only the reader that atomically removes the empty reader directory may clean up."""
+    target = Path(target)
+    active = target.with_name(f".{target.name}.restore.active")
+    registration = _join_restore(target, storage, active)
+    if registration is None:
+        yield False
+        return
+    original, reader = registration
+    try:
+        yield True
+    finally:
+        reader.rmdir()
+        try:
+            reader.parent.rmdir()
+        except OSError as exc:
+            if exc.errno not in {errno.ENOTEMPTY, errno.EEXIST, errno.ENOENT}:
+                raise
+        else:
+            if target.exists() and os.path.samestat(original, target.lstat()):
+                shutil.rmtree(target, ignore_errors=True)
+            active.rmdir()
 
 
 def is_resume_state(path):

@@ -57,22 +57,36 @@ YAML 只使用 PyYAML，无多层继承。`runtime` 指定解释器、工作目�
 
 使用项目的 ms-swift 训练入口且 `--output_dir` 为 `{attempt}/artifacts/training` 时，启动器默认设置 `--add_version: false`。每次执行已有独立编号，W&B 记录器直接从该目录读取 `logging.jsonl` 和 `performance-rank0.jsonl`。显式开启 `--add_version` 会让 ms-swift 再建版本子目录，记录器无法从默认位置读取这些日志。
 
+原生 Transformers `Trainer` 没有生成 `logging.jsonl` 时，记录器读取最新写完的 `checkpoint-<步数>/trainer_state.json` 中的 `log_history`。曲线会在保存 checkpoint 后更新，尚未保存的步骤无法从中补录。训练结束自动上传或手动 `storage sync` 清理本地 checkpoint 前，启动器在各训练输出目录保留 `trainer-history.json`，方便之后离线预览和补录。通过 `--resume_from_checkpoint` 从其他执行目录的 `checkpoint-<步数>` 恢复时，只同步恢复点之后的记录。在同一训练目录内恢复时保留完整历史。
+
+用 `task.executable` 在一次执行中启动多路训练时，每路可以写入 `training/<名称>/`，并在该目录保留 `train.log`。当 `training/` 顶层没有 `logging.jsonl` 或 `checkpoint-*` 时，记录器按这些一级子目录分别读取训练历史。`train.log` 只用于识别目录，指标仍来自结构化日志或 checkpoint。不同路在相同步数的指标分别保存在 `train/<名称>/` 和 `validation/<名称>/` 下，预览的 `training_events` 是各路训练事件数之和。
+
 训练与评测必须启用 W&B。CPU 记录器加载配置指定的凭据文件，核验远端 run URL、启动指标、结束指标和远端状态。凭据不写入 YAML、Git 或预览输出。默认 entity/project 为 `1016097967-amphion/open-audio-llm`。启动与结束核验结果分别保存在 `wandb-start-verification.json` 和 `wandb-verification.json`。
 
 记录器在后台核验 W&B 启动状态，CPU 预检查和主任务无需等待远端响应。记录器无法启动、提前退出或启动核验超时时，主任务继续执行，保留自己的退出码。主任务运行期间，启动器每隔 10 分钟尝试重启已退出或未能启动的记录器。
 
 如果结束时仍未核实，请检查 `logs/wandb.log` 和启动器报错，修复后按 `status.json` 的 `tracking` 字段中的命令补录。带 `--backfill` 的命令读取 `tracking-stop.json` 中的主任务退出码，远端核验通过后更新本地 `status.json` 的 `tracking` 字段。补录失败时保留原命令，方便重试。
 
+旧执行保存的命令可能指向旧工作树。可以在更新后的仓库根目录用记录器环境离线预览，训练中也能运行。
+
+```bash
+PYTHONPATH="$PWD/src" python -m open_audio_llm.run_tracking --attempt "$ATTEMPT" --backfill --dry-run
+```
+
+预览仅读取本地文件。`metric_events` 是可读取的事件总数，`training_events` 和 `first_train_step`、`last_train_step` 显示训练曲线覆盖范围。已保存训练日志或 checkpoint 却显示 0 条训练事件时，先核对代码版本和输出目录。`backfill_eligible` 表示本地已记录退出码且 W&B 尚未核实，远端连通性和已有事件仍需正式补录时确认。需要使用新版记录器补录时，在同一环境加载可信的 W&B 凭据，保留上述 `PYTHONPATH` 并去掉 `--dry-run`。
+
 训练 checkpoint 和执行记录同步到对象存储 `whai:open-audio-llm`（SenseCore AOSS，内网），远端路径与 `storage.local_root` 下的本地路径一致，例如 `whai:open-audio-llm/runs/<实验>/tasks/<任务>/attempts/<编号>/`。在任务 YAML 写 `storage`（`executable` 指向 AmphionBucket 的 `ab`、`remote`、`local_root`）即启用，示例训练、合并和评测配置默认开启：
 
 - 训练：每次保存后由 rank 0 在后台上传权重，中间 checkpoint 不传优化器、调度器、RNG 和 DeepSpeed `global_step*` 状态；训练结束时最后一个 checkpoint 连同这些状态完整上传。`ab` 核验全部文件后才删除本地副本；训练中保留最新和最佳 checkpoint 供中断续训和 `load_best_model_at_end`。本地清理由上传器负责，启用时不能设置 `save_total_limit`。上传记录写在训练输出目录的 `storage-uploads.json`，失败的 checkpoint 保留在本地。
 - 交付位置：配置了 `--checkpoint_handoff` 的训练结束后，交付 checkpoint 的 `checkpoint_remote`（未上传时为本地路径）写入 `status.json` 的 `checkpoint_handoff`，并显示在执行 README 的状态块中。
 - 执行结束：整个执行记录（配置、状态、日志、评测结果等）以覆盖方式镜像到远端，结果写入 `status.json` 的 `storage`。同步失败不改变执行退出码。
-- 输入：`storage.restore` 列出的路径若本地不存在，执行前从远端拉回，结束后删除。实验评测按 producer 选中的训练 checkpoint 自动加入该列表。
+- `storage.restore` 列出的路径若本地不存在，启动器先下载到目标旁的隐藏临时目录，下载成功后才将完整目录放到配置路径。下载中断时保留临时文件供重试。多个任务可以共用恢复的副本，最后一个使用者退出后清理。原本就在本地的输入会保留。实验评测按 producer 选中的训练 checkpoint 自动加入该列表。
+- ACP 上的任务通过共享目录 `.<checkpoint 名>.restore.active` 登记使用者。等待其他任务发布副本超过 5 分钟时，启动器会报告这个目录。强制终止任务可能留下登记记录，阻止重试或自动清理。先检查所有使用该路径的任务是否已结束，确认没有使用者后再处理残留记录。
 - 需要 AmphionBucket ≥ 0.5.0：从 GitLab 包仓库（项目 34）安装到独立环境，例如 `uv tool install amphionbucket==0.5.0 --index-url <包仓库>`。凭证在运行时读取，放在 `~/.config/amphion-bucket/credentials.ini`（权限 600）或 `AMPHION_BUCKET_<PROFILE>_ACCESS_KEY/SECRET_KEY`，不写进 YAML；`ab credentials` 可查看来源。
 - 启动前检查：任务开始前确认 `ab` 可执行、版本 ≥ 0.5.0、目标桶有凭证、执行目录位于 `local_root` 内，任何一项不满足都在训练前失败，不等到第一次上传。
 - 失败定位：任何上传或拉取失败都会自动按顺序检查：本地路径、`ab` 是否可执行且支持 `--json`、是否配置该桶、该桶是否有凭证、远端冲突或未确认文件、桶能否访问、远端数据是否存在，得出 `cause`、说明和 `ab` 原始输出。原因写入 `storage-uploads.json`、`status.json` 的 `storage`、执行 README 和结束输出，并打印到 stderr。
 - 补传用 `open-audio-llm storage sync --config <任务 YAML> --attempt <执行目录>`。如果交付的 checkpoint 此前只保存在本地，补传会根据 `effective.yaml` 找到执行目录内的交付文件，写入已核验的远端地址，并同步更新 `status.json` 和执行 README。全部同步成功后才删除本地 checkpoint。补传失败时保留本地副本，可重跑同一命令。执行仍持有锁时拒绝补传。
+- 手动补传前会检查整个执行目录。遇到不可读文件、损坏的 `effective.yaml` 或正在使用、尚未完成的恢复副本时，命令会在上传前停止。ACP 生成的权重可能只有节点上的运行用户可读。补传账户需要能读取全部产物，并有权在 checkpoint 的父目录和各级非空子目录中删除文件或目录。上传期间被替换的 checkpoint 目录会保留。
 
 本项目要部署的 checkpoint 用 vLLM 推理、评测和比较，启动前检查配置后端与目标解释器中的 vLLM；HTTP 评测检查服务 `/version`，客户端无需安装模型运行时。示例实验核验实际引擎 `backend` 和类来源并保存 runtime 证据。第三方基线（含 AntSpeaker）使用官方推荐推理方式并固定版本，在独立进程中运行，后端记入快照；存疑项隔离，不恢复人工听审。
 
@@ -130,12 +144,15 @@ evidence: {record: {path: evidence.yaml}}   # 或 {waiver: "为什么这一轮�
 - **启动检查**（流的声明在 `run_config.load_config` 查；数据来源风险在训练器启动前对冻结的数据配置查）：
   - 在线流、拼接 / TTS / 模拟构造、非人工文本的流，必须带通过的抽样听审 `audit`，而且听审绑定的生成器哈希就是当前代码；
   - 拼接 / TTS / 模拟构造的流，还必须带 `real_benefit`：在**非模拟**集上 `open-audio-llm evidence effect` 判为 supported 的收益；集子的来源由 audio-data-contract 判定，未声明的不算真实；
+  - 训练器自己读的数据配置（写在任务参数里的 CE / 回放配置等）必须在 `data_streams` 里声明，漏一个就拒绝；
+  - 原样沿用自已完成训练的流写 `carried_from: {path: 那次执行的 effective.yaml}`（须用同一份数据配置或生成器），免去“真实数据收益”证明，但听审照样要做；新加的合成流不能这样免。
   - `data.config` 和各流 `data_config` 的来源风险（未声明、合成音频、机器文本等，`provenance_of(...).training_risks()`）要在 `data_risks_accepted` / `risks_accepted` 里逐项写理由。
+  - 直接读取音频清单的训练器可在数据配置中使用 `train: {manifests: [lists/train.jsonl]}`，`validation` 同理。路径相对数据配置所在目录解析，启动前检查文件是否存在。每份训练清单都按来源未声明处理，即使只读取音频，也需要为 `undeclared`、`unknown_audio`、`unknown_text`、`unknown_speaker` 和 `not_for_training` 分别说明理由。该格式不能与 Catalog 或 `catalog_cache` 预检混用。
 - **训练器**：开启在线流前调 `data_streams.approve(name, files)`，配置里没声明、或生成代码和声明的不一致，就直接报错；生成每条样本时用 `check_answer` 按片段重建应有答案（普通识别取全部听得清的保留片段，TS 只取注册人，缺席为空），对不上就报错。
 - **抽样听审**：
   1. `open-audio-llm data-audit render --generator 文件:函数 --files 生成器文件 --n 40 --out 目录`：按固定种子渲染样本，生成 amphion-data 听审页，答案和音频并排；
   2. 人和音频模型（GPT-6.3）分别作答；
-  3. `data-audit check --dir 目录 --answers 人的答案 --answers 模型的答案`：至少 30 条、每条都有答案、不一致不超过 5% 才通过，结果写成 `audit.json`。
+  3. `data-audit check --dir 目录 --answers 人的答案 --answers 模型的答案`：每条都有答案，且不一致率的单侧 95% 置信上限不超过 5% 才通过（0/59、1/93、2/124…8/300），结果写成 `audit.json`。
 - 用任务 42 的真实情况回放：
   - 不声明直接开对话流，训练器报错；
   - 照实声明后，因为没有听审、真实对话上的效果是 inconclusive 而被拒；

@@ -121,23 +121,79 @@ def evaluation_metrics(summary, task):
     return values
 
 
-def collect_events(root):
-    events = {}
-    for row in read_jsonl(root / "training/logging.jsonl"):
-        if "global_step/max_steps" not in row:
+def latest_trainer_history(training):
+    saved = training / "trainer-history.json"
+    history = json.loads(saved.read_bytes()) if saved.is_file() else {}
+    checkpoints = [path for path in training.glob("checkpoint-*") if re.fullmatch(r"checkpoint-\d+", path.name)]
+    for checkpoint in sorted(checkpoints, key=lambda path: int(path.name.split("-")[1]), reverse=True):
+        step = int(checkpoint.name.split("-")[1])
+        if step < history.get("global_step", -1):
+            break
+        source = checkpoint / "trainer_state.json"
+        if checkpoint.is_symlink() or source.is_symlink():
             continue
-        step = int(row["global_step/max_steps"].split("/")[0])
+        try:
+            state = json.loads(source.read_bytes())
+        except (FileNotFoundError, json.JSONDecodeError):
+            continue
+        if "log_history" in state:
+            return {"global_step": step, "log_history": state["log_history"]}
+    return history
+
+
+def preserve_trainer_history(training):
+    if (training / "logging.jsonl").exists():
+        return
+    history = latest_trainer_history(training)
+    if history:
+        target = training / "trainer-history.json"
+        temporary = target.with_suffix(".tmp")
+        temporary.write_text(json.dumps(history) + "\n")
+        temporary.replace(target)
+
+
+def training_rows(training, resume_from_checkpoint):
+    """Read the live Swift log or the newest complete Transformers Trainer history."""
+    log = training / "logging.jsonl"
+    if log.exists():
+        for row in read_jsonl(log):
+            if "global_step/max_steps" in row:
+                yield int(row["global_step/max_steps"].split("/")[0]), row
+        return
+
+    previous_step = -1
+    if isinstance(resume_from_checkpoint, str):
+        source = Path(resume_from_checkpoint)
+        match = re.fullmatch(r"checkpoint-(\d+)", source.name)
+        if match and source.parent.resolve() != training.resolve():
+            previous_step = int(match[1])
+    for row in latest_trainer_history(training).get("log_history", []):
+        if row["step"] > previous_step:
+            yield row["step"], row
+
+
+def training_events(training, resume_from_checkpoint, *, name=None):
+    events = {}
+    metric_prefix = f"{name}/" if name else ""
+    event_prefix = f"{name}:" if name else ""
+    for step, row in training_rows(training, resume_from_checkpoint):
         if "loss" in row:
             kind = "train"
-            values = {f"train/{key}": value for key, value in row.items()
-                      if key in TRAIN_KEYS or key.startswith(TRAIN_PREFIXES)}
+            keys = TRAIN_KEYS if "global_step/max_steps" in row else (*TRAIN_KEYS, "cosine", "norm_ratio")
+            values = {f"train/{metric_prefix}{key}": value for key, value in row.items()
+                      if key in keys or key.startswith(TRAIN_PREFIXES)}
         elif "eval_loss" in row:
             kind = "validation"
-            values = {f"validation/{key.removeprefix('eval_')}": value
+            values = {f"validation/{metric_prefix}{key.removeprefix('eval_')}": value
                       for key, value in row.items() if key.startswith("eval_")}
         else:
             continue
-        events[f"{kind}:{step}"] = {"global_step": step, **numeric(values)}
+        events[f"{kind}:{event_prefix}{step}"] = {"global_step": step, **numeric(values)}
+    return events
+
+
+def collect_events(root, *, resume_from_checkpoint=None):
+    events = training_events(root / "training", resume_from_checkpoint)
     for row in read_jsonl(root / "training/performance-rank0.jsonl"):
         step = row["step"]
         values = {f"perf/rank0/{key}": value for key, value in row.items()

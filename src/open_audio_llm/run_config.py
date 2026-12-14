@@ -82,7 +82,13 @@ def resolve_data_paths(config, base):
             raise ValueError("think takes files (a list of think.jsonl.gz paths) and probabilities")
         think["files"] = [absolute(value, base) for value in think["files"]]
     for section in ("train", "validation", "evaluation"):
-        for source in config.get(section, []):
+        sources = config.get(section, [])
+        if isinstance(sources, dict):
+            from .data_streams import manifest_files
+
+            sources["manifests"] = [absolute(name, base) for name in manifest_files(section, sources)]
+            continue
+        for source in sources:
             resolve_fields(source, ("sot_alignment_index", "exclude_records", "include_records"))
     for section in ("noise_sources", "rir_sources", "interference_sources"):
         for source in config.get(section, []):
@@ -135,6 +141,22 @@ def check_credentials(config):
         check_environment_credentials(config.get(section, {}).get("environment", {}))
     for task in (config["task"], *config.get("preflight", [])):
         check_argument_credentials(task_arguments(task, task.get("arguments", {})))
+
+
+def load_effective_config(attempt, *, allow_parameters_only=False):
+    """Read the frozen task without re-resolving the current recipe."""
+    path = attempt / "effective.yaml"
+    try:
+        config = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (UnicodeDecodeError, yaml.YAMLError):
+        config = None
+    if isinstance(config, dict):
+        task = config.get("task")
+        if isinstance(task, dict) and task.get("kind"):
+            return config
+        if allow_parameters_only and "task" not in config and isinstance(config.get("parameters"), dict):
+            return config
+    raise ValueError(f"{path} is empty or invalid. Recover the saved task configuration before retrying.")
 
 
 def load_config(path, attempt=None):

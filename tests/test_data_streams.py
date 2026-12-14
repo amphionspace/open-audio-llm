@@ -8,7 +8,7 @@ from open_audio_llm import data_streams as ds
 from open_audio_llm.cli import main
 
 
-def generator(tmp_path, n=30):
+def generator(tmp_path, n=60):
     path = tmp_path / "gen.py"
     path.write_text(
         "import numpy as np\n"
@@ -22,7 +22,7 @@ def generator(tmp_path, n=30):
 
 def audit(tmp_path, gen, bad=0):
     out = tmp_path / "audit"
-    ds.render_audit(f"{gen}:samples", [gen], 30, 0, out)
+    ds.render_audit(f"{gen}:samples", [gen], 60, 0, out)  # 0 of 60 bounds the error rate below 5%
     items = [i["id"] for i in json.loads((out / "review-spec.json").read_text())["items"]]
     answers = {i: {"choice": ds.AUDIT_CHOICES[1 if k < bad else 0]} for k, i in enumerate(items)}
     (tmp_path / "answers.json").write_text(json.dumps({"answers": answers}))
@@ -49,10 +49,10 @@ def test_online_synthetic_stream_needs_audit_and_real_evidence(tmp_path):
     assert result["pass"]
     effect = tmp_path / "effect.json"
     effect.write_text(json.dumps({"kind": "effect", "differences": {"x": {"verdict": "supported"}},
-                                  "synthetic_sources": ["police_scene_bench@v1-20261028"]}))
+                                  "sources": ["police_scene_bench@v1-20261028"], "synthetic_sources": ["police_scene_bench@v1-20261028"]}))
     s = stream(gen, audit={"path": str(out / "audit.json")}, real_benefit={"path": str(effect)})
     assert any("on synthetic sets" in p for p in ds.stream_problems(s))
-    effect.write_text(json.dumps({"kind": "effect", "differences": {"x": {"verdict": "supported"}}, "synthetic_sources": []}))
+    effect.write_text(json.dumps({"kind": "effect", "differences": {"x": {"verdict": "supported"}}, "sources": ["real_dialog@v1"], "synthetic_sources": []}))
     assert ds.stream_problems(s) == []
     gen.write_text(gen.read_text() + "# changed\n")
     assert any("changed since declared" in p for p in ds.stream_problems(s))
@@ -60,7 +60,7 @@ def test_online_synthetic_stream_needs_audit_and_real_evidence(tmp_path):
 
 def test_failed_listening_audit_blocks(tmp_path):
     gen = generator(tmp_path)
-    out, result = audit(tmp_path, gen, bad=2)  # 2 of 30 wrong > 5%
+    out, result = audit(tmp_path, gen, bad=2)  # 2 of 60 wrong: upper bound above 5%
     assert not result["pass"]
     assert any("audit failed" in p for p in ds.stream_problems(stream(gen, audit={"path": str(out / "audit.json")})))
 
@@ -69,7 +69,7 @@ def test_training_uses_audited_streams_from_the_execution_record(tmp_path, capsy
     gen = generator(tmp_path)
     audit(tmp_path, gen)
     effect = tmp_path / "effect.json"
-    effect.write_text(json.dumps({"kind": "effect", "differences": {"x": {"verdict": "supported"}}, "synthetic_sources": []}))
+    effect.write_text(json.dumps({"kind": "effect", "differences": {"x": {"verdict": "supported"}}, "sources": ["real_dialog@v1"], "synthetic_sources": []}))
     worker = tmp_path / "worker.py"
     worker.write_text(f"import os, pathlib\npathlib.Path('source').write_text(os.environ[{ds.ENV!r}])\n")
     path = tmp_path / "recipe.yaml"
@@ -124,9 +124,89 @@ def test_generated_answers_are_rebuilt_from_their_segments():
 def test_data_risks_need_a_reason(monkeypatch, tmp_path):
     data = tmp_path / "data.yaml"
     data.write_text("catalog: c\ntrain: []\n")
-    monkeypatch.setattr(ds, "catalog_risks", lambda path: {"machine_text": ["emilia2@ar-train-v1-20261128"]})
+    monkeypatch.setattr(ds, "catalog_risks", lambda path, **kwargs: {"machine_text": ["emilia2@ar-train-v1-20261128"]})
     config = {"task": {"kind": "train"}, "data": {"config": str(data)}}
     assert ds.launch_problems(config) == []  # loading a recipe does not read catalogs
     assert "machine_text" in ds.data_risk_problems(config)[0]
     config["data_risks_accepted"] = {"machine_text": "阿语 Emilia2 机器转写，双引擎清洗后使用"}
     assert ds.data_risk_problems(config) == []
+
+
+def test_manifest_inputs_need_every_undeclared_risk_for_each_stream(tmp_path, monkeypatch):
+    monkeypatch.setitem(sys.modules, "audio_data_contract", None)
+    data = tmp_path / "distill.yaml"
+    data.write_text("train: {manifests: [speech.jsonl, noise.jsonl], seconds: 30}\nvalidation: {manifests: [dev.jsonl]}\n")
+    for name in ("speech.jsonl", "noise.jsonl", "dev.jsonl"):
+        (tmp_path / name).touch()
+    risks = {"undeclared", "unknown_audio", "unknown_text", "unknown_speaker", "not_for_training"}
+    assert ds.catalog_risks(data) == {risk: ["speech.jsonl", "noise.jsonl"] for risk in risks}
+    config = {"task": {"kind": "train"}, "data": {"config": str(data)}}
+    reasons = {risk: "Reviewed the sources for this training task" for risk in risks}
+    config["data_risks_accepted"] = {**reasons, "unknown_text": "short"}
+    problems = ds.data_risk_problems(config, before_submission=True)
+    assert len(problems) == 1 and "unknown_text" in problems[0] and "2 sources" in problems[0]
+    config["data_risks_accepted"] = reasons
+    config["data_streams"] = [{"name": "extra", "data_config": str(data)}]
+    assert len(ds.data_risk_problems(config)) == len(risks)
+    config["data_streams"][0]["risks_accepted"] = reasons
+    assert ds.data_risk_problems(config) == []
+    config["preflight"] = [{"module": "open_audio_llm.data.catalog_cache"}]
+    assert "catalog_cache" in ds.data_risk_problems(config, before_submission=True)[0]
+    (tmp_path / "dev.jsonl").unlink()
+    assert "dev.jsonl" in ds.data_risk_problems(config)[0]
+
+
+@pytest.mark.parametrize("manifests", [[], "not-a-list.jsonl", [None]])
+def test_invalid_manifest_lists_are_rejected(tmp_path, manifests):
+    data = tmp_path / "distill.yaml"
+    data.write_text(yaml.safe_dump({"train": {"manifests": manifests}}))
+    with pytest.raises(ValueError, match="train.manifests"):
+        ds.catalog_risks(data)
+
+
+def test_trainer_data_configs_must_be_declared_and_carried_streams_skip_only_the_gain_proof(tmp_path):
+    data = tmp_path / "ce.yaml"
+    data.write_text("catalog: c\ntrain:\n- {dataset_id: d, version: v}\n")
+    config = {"task": {"kind": "train"}, "parameters": {"ce_data": str(data)}}
+    assert "no data_streams entry declares" in ds.launch_problems(config)[0]
+    previous = tmp_path / "attempts/001"
+    previous.mkdir(parents=True)
+    (previous / "effective.yaml").write_text(f"parameters:\n  ce_data: {data}\n")
+    (previous / "status.json").write_text(json.dumps({"execution": "completed"}))
+    stream = {"name": "ce", "online": False, "construction": ["real_recording", "simulated_mix"],
+              "text_source": "human_final", "answer": "other", "data_config": str(data),
+              "carried_from": {"path": str(previous / "effective.yaml")}}
+    config["data_streams"] = [stream]
+    problems = ds.launch_problems(config)
+    assert problems and all("listening audit" in p for p in problems)  # audit still needed, no real-gain proof
+    stream["carried_from"] = str(previous / "effective.yaml")  # as run_config resolves {path: ...}
+    assert all("listening audit" in p for p in ds.launch_problems(config))
+    del stream["carried_from"]
+    assert any("gain on real data" in p for p in ds.launch_problems(config))
+
+
+def test_audit_needs_an_upper_bound_below_five_percent():
+    assert ds.upper_bound(0, 59) <= 0.05 < ds.upper_bound(0, 58)
+    assert ds.upper_bound(1, 93) <= 0.05 < ds.upper_bound(1, 92)
+    assert ds.upper_bound(8, 300) <= 0.05 < ds.upper_bound(9, 300)
+
+
+def test_derived_data_config_may_only_take_noise_away(tmp_path):
+    old = tmp_path / "ce-r7.yaml"
+    old.write_text(yaml.safe_dump({"catalog": "c", "train": [{"dataset_id": "d", "version": "v"}],
+                                   "noise_sources": [{"dataset_id": "wham"}, {"dataset_id": "farfield_speech_noise_1spk"}],
+                                   "augmentation": {"noise_prob": 0.5}}))
+    previous = tmp_path / "attempts/001"
+    previous.mkdir(parents=True)
+    (previous / "effective.yaml").write_text(f"parameters:\n  ce_data: {old}\n")
+    (previous / "status.json").write_text(json.dumps({"execution": "completed"}))
+    new = tmp_path / "ce-t43.yaml"
+    stream = {"name": "ce", "online": False, "construction": "simulated_mix", "text_source": "human", "answer": "other",
+              "data_config": str(new), "derived_from": str(old), "carried_from": str(previous / "effective.yaml")}
+    new.write_text(yaml.safe_dump({"catalog": "c", "train": [{"dataset_id": "d", "version": "v"}],
+                                   "noise_sources": [{"dataset_id": "wham"}],
+                                   "augmentation": {"noise_prob": 0.5, "noise_exclude_datasets": ["pool"]}}))
+    assert ds._carried(stream) is True
+    new.write_text(yaml.safe_dump({"catalog": "c", "train": [{"dataset_id": "d", "version": "v2"}],
+                                   "noise_sources": [{"dataset_id": "wham"}], "augmentation": {"noise_prob": 0.5}}))
+    assert "beyond removing noise" in ds._carried(stream)

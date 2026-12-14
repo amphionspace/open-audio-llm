@@ -121,10 +121,13 @@ from open_audio_llm.integrations.hf.qwen3_audio import (
     qwen3_cu_seqlens,
     qwen3_output_lengths as _get_feat_extract_output_lengths,
 )
+from open_audio_llm.integrations.ms_swift import apply_patches
 from open_audio_llm.integrations.ms_swift.template import (
     whisper_window_samples,
 )
 from open_audio_llm.tsasr.concat_audio import mono_waveform
+
+apply_patches()
 
 # ---------------------------------------------------------------------------
 # Audio token count helpers (mirrors Qwen3ASRProcessor logic)

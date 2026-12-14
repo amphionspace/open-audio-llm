@@ -18,6 +18,9 @@ from swift.pipelines.train.sft import SwiftSft
 from transformers import TrainerCallback
 
 from open_audio_llm.data.catalog_dataset import CatalogSwiftDataset, read_data_config
+from open_audio_llm.integrations.ms_swift import apply_patches
+
+apply_patches()
 
 
 class CatalogArgumentsMixin:

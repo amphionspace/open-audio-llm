@@ -29,6 +29,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import math
 import os
 import sys
 import time
@@ -41,8 +42,9 @@ TEXT_SOURCES = {"human", "human_final", "machine", "model_output", "tts_script",
 ANSWERS = {"asr_all", "ts_target", "asr_hotwords", "other"}
 SYNTHETIC = {"concatenated", "tts", "simulated_mix", "unknown"}
 TRUSTED_TEXT = {"human", "human_final", "none"}
+UNDECLARED_RISKS = ("undeclared", "unknown_audio", "unknown_text", "unknown_speaker", "not_for_training")
 ENV = "OPEN_AUDIO_LLM_DATA_STREAMS"
-MIN_HEARD = 30
+MIN_HEARD = 59  # 0 of 59 is the smallest audit whose 95% upper bound is below 5%
 MAX_BAD = 0.05
 AUDIT_CHOICES = ["答案与音频一致", "答案多了不该转的内容", "答案少了该转的内容", "文字有错", "听不清 / 不该进训练"]
 
@@ -104,13 +106,18 @@ def stream_problems(stream):
             problems.append(f"data stream {name}: listening audit failed ({audit.get('summary')})")
         elif sha and audit.get("generator_sha256") != sha:
             problems.append(f"data stream {name}: the audit heard another version of the generator")
-    if construction & {"concatenated", "tts", "simulated_mix"}:
+    carried = _carried(stream)
+    if isinstance(carried, str):
+        problems.append(f"data stream {name}: {carried}")
+    if construction & {"concatenated", "tts", "simulated_mix"} and carried is not True:
         effect, problem = _load(stream.get("real_benefit"), "effect")
         if problem:
             problems.append(f"data stream {name}: a synthetic stream needs evidence of a gain on real data "
                             f"(open-audio-llm evidence effect on a non-synthetic set; {problem})")
         elif not any(d.get("verdict") == "supported" for d in effect.get("differences", {}).values()):
             problems.append(f"data stream {name}: its real-data effect is not supported")
+        elif not effect.get("sources"):
+            problems.append(f"data stream {name}: the real-data evidence names no evaluation sets")
         elif effect.get("synthetic_sources") is None:
             problems.append(f"data stream {name}: the real-data evidence has no provenance check of its sets")
         elif effect["synthetic_sources"]:
@@ -119,33 +126,123 @@ def stream_problems(stream):
     return problems
 
 
-def _risk_problems(data_config, accepted, what):
+def _risk_problems(data_config, accepted, what, *, cache_steps=()):
     try:
-        risks = catalog_risks(data_config)
+        risks = catalog_risks(data_config, cache_steps=cache_steps)
     except (ImportError, RuntimeError, OSError, KeyError, ValueError) as exc:
-        return [f"{what}: cannot load catalog inputs ({exc})"]
+        return [f"{what}: cannot load data inputs ({exc})"]
     accepted = accepted or {}
     return [f"{what}: data risk {risk} ({len(src)} sources, e.g. {', '.join(src[:3])}) is not accepted with a reason"
             for risk, src in sorted(risks.items()) if len(str(accepted.get(risk) or "").strip()) < 10]
 
 
-def catalog_risks(data_config):
-    """{risk: [dataset@version ...]} of the train sources of a data config (audio-data-contract provenance)."""
+def manifest_files(section, sources):
+    files = sources.get("manifests") if isinstance(sources, dict) else None
+    if not isinstance(files, list) or not files or not all(isinstance(name, str) and name.strip() for name in files):
+        raise ValueError(f"{section}.manifests must be a non-empty list of paths")
+    return files
+
+
+def catalog_risks(data_config, *, cache_steps=()):
+    """Training risks by source, treating raw manifests as having no declared provenance."""
+    path = Path(data_config).resolve()
+    try:
+        config = yaml.safe_load(path.read_text())
+    except yaml.YAMLError as exc:
+        raise ValueError(f"Invalid YAML in {path}") from exc
+    if not isinstance(config, dict):
+        raise ValueError(f"Expected a data configuration mapping in {path}")
+    if isinstance(config.get("train"), dict):
+        if "catalog" in config or cache_steps:
+            raise ValueError("Catalog and catalog_cache require a list of catalog training sources")
+        for section in ("train", "validation"):
+            if section in config:
+                for name in manifest_files(section, config[section]):
+                    manifest = path.parent / Path(name).expanduser()
+                    if not manifest.is_file():
+                        raise ValueError(f"Missing {section} manifest: {manifest}")
+        return {risk: config["train"]["manifests"] for risk in UNDECLARED_RISKS}
+
     import audio_data_contract as adc
 
     if not hasattr(adc, "provenance_of"):
         raise RuntimeError("audio-data-contract has no provenance_of (needs amphionspace/audio-data-contract#462)")
-    path = Path(data_config)
-    config = yaml.safe_load(path.read_text())
-    if config.get("roots"):
-        adc.load_roots(path.parent / config["roots"])
+    roots = adc.load_roots(path.parent / config["roots"]) if config.get("roots") else None
     catalog = adc.load_catalog(path.parent / config["catalog"])
+    if cache_steps:
+        from .data.catalog_inputs import manifest_paths, replay_quotas
+
+        if roots is None or not config.get("metadata_cache"):
+            raise ValueError(f"Set roots and metadata_cache in {path}")
+        if config.get("replay") is not None and any(step.get("arguments", {}).get("--preflight-report") for step in cache_steps):
+            replay_quotas(config["replay"], config["train"], drop_last=config.get("batching", {}).get("drop_last", False))
+        for source in config["train"] + config.get("validation", []):
+            for manifest in manifest_paths(catalog, roots, source):
+                manifest.stat()
     risks = {}
     for item in config.get("train", []):
         key = f"{item['dataset_id']}@{item['version']}"
         for risk in adc.provenance_of(catalog, item["dataset_id"], item["version"], split=item.get("split")).training_risks():
             risks.setdefault(risk, []).append(key)
     return risks
+
+
+def _carried(stream):
+    """True when the stream is carried over unchanged from an earlier completed training (``carried_from``: its
+    effective.yaml uses the same data config or generator): a new synthetic stream must show a real-data gain, a stream
+    that already trained earlier rounds keeps its listening audit but not that proof. Otherwise None or a problem."""
+    source = stream.get("carried_from")
+    source = source.get("path") if isinstance(source, dict) else source  # {path: ...} is resolved to a string
+    if not source:
+        return None
+    p = Path(source)
+    if not p.is_file():
+        return f"carried_from {p} does not exist"
+    status = p.parent / "status.json"
+    if not status.is_file() or json.loads(status.read_text()).get("execution") != "completed":
+        return f"carried_from {p} is not a completed execution record"
+    text = p.read_text()
+    base = stream.get("derived_from")  # an earlier data config this one changes only by taking noise away
+    marks = [base or stream.get("data_config"), (stream.get("generator") or {}).get("sha256")]
+    if not any(m and str(m) in text for m in marks):
+        return f"carried_from {p} does not use this stream's data config or generator"
+    if base:
+        return _derived_problem(base, stream.get("data_config")) or True
+    return True
+
+
+def _derived_problem(old_path, new_path):
+    """A derived data config may only drop noise sources or exclude more datasets from noise; anything else
+    (data, weights, other augmentation) makes it a new stream."""
+    old, new = (yaml.safe_load(Path(p).read_text()) for p in (old_path, new_path))
+    key = lambda x: json.dumps(x, sort_keys=True)
+    if not {key(x) for x in new.get("noise_sources") or []} <= {key(x) for x in old.get("noise_sources") or []}:
+        return f"{new_path} adds noise sources to {old_path}"
+    old_aug, new_aug = dict(old.get("augmentation") or {}), dict(new.get("augmentation") or {})
+    excluded_old = set(old_aug.pop("noise_exclude_datasets", []) or [])
+    if not excluded_old <= set(new_aug.pop("noise_exclude_datasets", []) or []):
+        return f"{new_path} un-excludes datasets from noise"
+    rest = lambda c, a: {k: v for k, v in c.items() if k not in ("noise_sources", "augmentation")} | {"aug": a}
+    if key(rest(old, old_aug)) != key(rest(new, new_aug)):
+        return f"{new_path} differs from {old_path} beyond removing noise"
+    return None
+
+
+def _data_config_paths(value):
+    """String values that are YAML data configs (a mapping with a "train" list): what a trainer will read."""
+    if isinstance(value, dict):
+        for v in value.values():
+            yield from _data_config_paths(v)
+    elif isinstance(value, list):
+        for v in value:
+            yield from _data_config_paths(v)
+    elif isinstance(value, str) and value.endswith((".yaml", ".yml")) and Path(value).is_file():
+        try:
+            data = yaml.safe_load(Path(value).read_text())
+        except yaml.YAMLError:
+            return
+        if isinstance(data, dict) and isinstance(data.get("train"), (list, dict)):  # catalog or manifest config
+            yield value
 
 
 def launch_problems(config):
@@ -159,16 +256,24 @@ def launch_problems(config):
         if stream.get("name") in names:
             problems.append(f"data stream {stream['name']} is declared twice")
         names.add(stream.get("name"))
+    # A trainer's own data configs (passed as task parameters or arguments) are loss-producing streams too.
+    declared = {str(Path(s["data_config"]).resolve()) for s in config.get("data_streams") or [] if s.get("data_config")}
+    own = {str(Path(p).resolve()) for p in _data_config_paths([config.get("parameters"), config["task"].get("arguments")])}
+    own.discard(str(Path((config.get("data") or {}).get("config") or "/nonexistent").resolve()))
+    for path in sorted(own - declared):
+        problems.append(f"the trainer reads data config {path}, which no data_streams entry declares")
     return problems
 
 
-def data_risk_problems(config):
+def data_risk_problems(config, *, before_submission=False):
     """Accepted provenance risks of data.config and of every stream's data_config. The launcher runs this right before
     the trainer starts (on the frozen data config, where the catalog is readable), not when a recipe is only loaded."""
     if config["task"].get("kind") != "train":
         return []
     data = (config.get("data") or {}).get("config")
-    problems = _risk_problems(data, config.get("data_risks_accepted"), "data.config") if data else []
+    cache_steps = [step for step in config.get("preflight", [])
+                   if step.get("module") == "open_audio_llm.data.catalog_cache"] if before_submission else []
+    problems = _risk_problems(data, config.get("data_risks_accepted"), "data.config", cache_steps=cache_steps) if data else []
     for stream in config.get("data_streams") or []:
         if stream.get("data_config"):
             problems += _risk_problems(stream["data_config"], stream.get("risks_accepted"), f"data stream {stream.get('name')}")
@@ -246,6 +351,20 @@ def render_audit(spec, files, n, seed, out):
     return out / "review-spec.json"
 
 
+def upper_bound(bad, n, confidence=0.95):
+    """One-sided Clopper-Pearson upper bound of an error rate from `bad` errors in `n` samples."""
+    if n == 0:
+        return 1.0
+    if bad >= n:
+        return 1.0
+    low, high = bad / n, 1.0
+    for _ in range(60):  # P(X <= bad | n, p) decreases in p: find where it reaches 1 - confidence
+        mid = (low + high) / 2
+        cdf = sum(math.comb(n, k) * mid ** k * (1 - mid) ** (n - k) for k in range(bad + 1))
+        low, high = (mid, high) if cdf > 1 - confidence else (low, mid)
+    return high
+
+
 def check_audit(out, answers, max_bad=MAX_BAD, min_heard=MIN_HEARD):
     """stream-audit result from the answers (amphion-data review answers.json, or {id: {"choice"}}) of the render."""
     out = Path(out)
@@ -258,10 +377,14 @@ def check_audit(out, answers, max_bad=MAX_BAD, min_heard=MIN_HEARD):
         heard.update({k: v["choice"] for k, v in data.items() if isinstance(v, dict) and v.get("choice")})
     judged = [heard[i] for i in items if i in heard]
     bad = sum(c != AUDIT_CHOICES[0] for c in judged)
-    passed = len(items) >= min_heard and len(judged) == len(items) and bad <= max_bad * len(judged)
+    # The error rate must be shown below max_bad, not merely observed below it: the one-sided 95% upper bound
+    # (Clopper-Pearson) of bad / heard has to be <= max_bad (0 of 59, 1 of 93, 2 of 124, ... 8 of ~300).
+    upper = upper_bound(bad, len(judged))
+    passed = len(items) >= min_heard and len(judged) == len(items) and upper <= max_bad
     result = {"kind": "stream-audit", "pass": passed, "generator_sha256": meta["generator_sha256"],
-              "n_items": len(items), "n_heard": len(judged), "bad": bad,
-              "summary": f"{len(judged)}/{len(items)} heard, {bad} not matching"}
+              "n_items": len(items), "n_heard": len(judged), "bad": bad, "upper_bound_95": round(upper, 4),
+              "summary": f"{len(judged)}/{len(items)} heard, {bad} not matching, "
+                         f"95% upper bound {upper:.1%} (needs <= {max_bad:.0%})"}
     (out / "audit.json").write_text(json.dumps(result, ensure_ascii=False, indent=1))
     return result
 
