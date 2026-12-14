@@ -61,6 +61,7 @@ from .ts_online import (
     degrade_enrollment,
     degrade_mixture,
     nonspeech_window,
+    point_at_speaker,
     set_level,
     slot_level,
 )
@@ -385,6 +386,8 @@ class CatalogSwiftDataset(OnlineAudioDataset):
         self.clean_teacher = bool(training and not grpo and (
             objective.get("clean_teacher_kl_weight") or objective.get("clean_teacher_feature_weight")))
         self._clean = None
+        # The enrolled speech of the enrollment slot being built, followed through its augmentation (point_at_speaker).
+        self._enrolled = None
         # Twin enrollments for the paired look-alike loss (integrations.ms_swift.paired_lookalike).
         self.paired_lookalike = config.get("objective", {}).get("paired_lookalike") if training and not grpo else None
         if self.paired_lookalike is not None:
@@ -929,7 +932,7 @@ class CatalogSwiftDataset(OnlineAudioDataset):
                         and "window_utts" in metadata and "target_speaker" in metadata):
                     # Noise and direct-path reverberation keep the window's timeline.
                     self._window_activity(resolved.record, len(audio), 0)
-                audio = augment_waveform(
+                augmented = augment_waveform(
                     audio,
                     self.sampling_rate,
                     rng,
@@ -938,7 +941,15 @@ class CatalogSwiftDataset(OnlineAudioDataset):
                         choose_from_groups(r, self.noise_groups, self.noise_weights), sr
                     ),
                     rir_loader=self._rir_loader(),
+                    # An online enrollment's speech was followed through its mixing; any other is its own speech.
+                    reference=(self._enrolled if online else audio) if slot.name == "enrollment" else None,
                 )
+                if slot.name == "enrollment":
+                    # Noise and reverberation of the slot are judged with the rest of what was added.
+                    audio = point_at_speaker(*augmented, self.sampling_rate)
+                    self._enrolled = None
+                else:
+                    audio = augmented
             if online:
                 unleveled = audio
                 audio = set_level(rng, audio, slot_level(
@@ -1154,13 +1165,20 @@ class CatalogSwiftDataset(OnlineAudioDataset):
                 start = twin_rng.randrange(len(audio) - length + 1)
                 audio = audio[start:start + length]
                 config = OnlineMixConfig(**meta["online_mix"])
-                audio = degrade_enrollment(twin_rng, audio, config, self._nonspeech_loader(floor=True), rate)
-                audio = augment_waveform(
+                audio, speech = degrade_enrollment(twin_rng, audio, config, self._nonspeech_loader(floor=True), rate,
+                                                   speech=audio)
+                audio, speech = augment_waveform(
                     audio, rate, twin_rng, augmentation,
                     noise_loader=lambda r, sr: load_mono(choose_from_groups(r, self.noise_groups, self.noise_weights), sr),
-                    rir_loader=self._rir_loader())
+                    rir_loader=self._rir_loader(), reference=speech)
+                before = float(np.sqrt(np.mean(audio**2)))
                 audio = set_level(twin_rng, audio, slot_level(config, None, "enrollment"))
-                audio = np.pad(audio[:length], (0, max(0, length - len(audio))))  # speed perturbation
+                speech = speech * (float(np.sqrt(np.mean(audio**2))) / before) if before > 0 else speech
+                # Cut both to the enrollment's length (speed perturbation) before judging what is left of the twin.
+                audio, speech = (np.pad(x[:length], (0, max(0, length - len(x)))) for x in (audio, speech))
+                if not np.any(speech):
+                    continue  # nothing of the look-alike speaker would be left
+                audio = point_at_speaker(audio, speech, rate)
                 return np.ascontiguousarray(limit_peak(audio), dtype=np.float32)
         return None
 
@@ -1235,8 +1253,9 @@ class CatalogSwiftDataset(OnlineAudioDataset):
         if name == "enrollment":
             audio = self._tts_enrollment(record, audio, rng)
             audio = crop_enrollment(rng, audio, config, self.sampling_rate)
+            enrolled = audio  # the enrolled speech alone: whatever is added below must stay under it
             audio = contaminate_enrollment(rng, audio, config, speech, self.sampling_rate)
-            audio = degrade_enrollment(rng, audio, config, floor, self.sampling_rate)
+            audio, self._enrolled = degrade_enrollment(rng, audio, config, floor, self.sampling_rate, speech=enrolled)
             self._mix_info["enrollment"] = {"seconds": round(len(audio) / rate, 3),
                                             "contamination": [t["clip"] for t in trace]}
             return audio, self.augmentation
@@ -1303,6 +1322,7 @@ class CatalogSwiftDataset(OnlineAudioDataset):
         self._mix_info = {}
         self._twin = None
         self._clean = None
+        self._enrolled = None
         sample = super().__getitem__(idx)
         if self._twin is not None:
             from .qwen3_asr import MEL_HOP_SECONDS
