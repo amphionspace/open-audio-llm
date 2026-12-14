@@ -51,6 +51,9 @@ class DuplexConfig(AudioLLMConfig):
         yield_hidden_drop_span: float = 0.5,
         # Positions per chunk when projecting hidden states to the vocabulary.
         lm_loss_chunk: int = 512,
+        # Token id a per-layer-embedding LM (Qwen4's hashed n-grams) reads at audio slots,
+        # where the input is an audio vector rather than a token; None for other LMs.
+        ple_audio_token_id: int | None = None,
         **kwargs,
     ):
         super().__init__(**kwargs)
@@ -77,6 +80,7 @@ class DuplexConfig(AudioLLMConfig):
         self.yield_hidden_drop_frame = yield_hidden_drop_frame
         self.yield_hidden_drop_span = yield_hidden_drop_span
         self.lm_loss_chunk = lm_loss_chunk
+        self.ple_audio_token_id = ple_audio_token_id
         self.architectures = kwargs.get("architectures", ["DuplexThinker"])
         self.auto_map = {
             "AutoConfig": "duplex.configuration_duplex.DuplexConfig",

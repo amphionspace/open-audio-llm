@@ -19,6 +19,7 @@ from open_audio_llm.registry import audio_tower_registry, connector_registry
 
 importlib.import_module("open_audio_llm.audio.base")
 importlib.import_module("open_audio_llm.audio.streaming_aut")
+importlib.import_module("open_audio_llm.connectors.ln_linear")
 importlib.import_module("open_audio_llm.connectors.ln_mlp")
 importlib.import_module("open_audio_llm.connectors.mlp_downsample")
 
@@ -75,6 +76,11 @@ class DuplexThinker(PreTrainedModel):
                 text_config = AutoConfig.for_model(**text_config)
             language_model = AutoModelForCausalLM.from_config(text_config)
         self.language_model = language_model
+        lm_config = getattr(language_model.config, "text_config", language_model.config)
+        if getattr(lm_config, "ple_layer_ids", None) and config.ple_audio_token_id is None:
+            # Given only inputs_embeds, the LM would look the ids up by exact match against its
+            # embedding table, which audio vectors never satisfy.
+            raise ValueError("this language model has per-layer embeddings: set ple_audio_token_id")
         hidden = _hidden_size(self.language_model.config)
         audio_dim = int(self.audio_tower.output_dim)
         self.fusion = UserChannelFusion(
@@ -119,6 +125,13 @@ class DuplexThinker(PreTrainedModel):
         enc, enc_lens = self.audio_tower(input_features.to(tower_dtype), feature_lens)
         user, _ = self.connector(enc, enc_lens)
         return enc, user
+
+    def ple_inputs(self, input_ids, closed) -> dict:
+        """Token ids for a per-layer-embedding LM: the slot's input token, the audio
+        placeholder where the slot carries the user's audio."""
+        if self.config.ple_audio_token_id is None:
+            return {}
+        return {"ple_input_ids": torch.where(closed, self.config.ple_audio_token_id, input_ids)}
 
     def fuse(self, input_ids, user, closed, after_yield, history=None):
         text = self.get_input_embeddings()(input_ids)
@@ -226,7 +239,8 @@ class DuplexThinker(PreTrainedModel):
 
         inputs_embeds, _ = self.fuse(input_ids, user, closed, after_yield)
         hidden = self.decoder()(
-            inputs_embeds=inputs_embeds, attention_mask=attention_mask, return_dict=True
+            inputs_embeds=inputs_embeds, attention_mask=attention_mask, return_dict=True,
+            **self.ple_inputs(input_ids, closed),
         ).last_hidden_state
 
         frame_hidden = hidden[rows, frame_slots.clamp_min(0)]
@@ -308,7 +322,8 @@ class DuplexStream:
         keep = model.fusion.window_frames - 1
         self.fusion_history = torch.cat([self.fusion_history, z], dim=1)[:, -keep:]
         out = model.decoder()(
-            inputs_embeds=x, past_key_values=self.past, use_cache=True, return_dict=True
+            inputs_embeds=x, past_key_values=self.past, use_cache=True, return_dict=True,
+            **model.ple_inputs(ids, flag(closed)),
         )
         self.past = out.past_key_values
         hidden = out.last_hidden_state[0, -1]

@@ -11,7 +11,8 @@ reply opens.
 `source` is any map-style dataset whose items carry `messages` (the user turn's text is
 the instruction, the last message is the answer) and `audios` (one 16 kHz clip: an array,
 or WAV bytes as Catalog training items carry), such as `CatalogSwiftDataset` built without
-`encode`.
+`encode`. Catalog items (they carry `task`) must be plain ASR; their answer is reduced to the
+transcription.
 """
 
 from __future__ import annotations
@@ -48,6 +49,27 @@ def _text_of(content) -> str:
     return "".join(part.get("text", "") for part in content if part.get("type") == "text").strip()
 
 
+def _answer_of(sample: dict) -> str:
+    """The supervised answer: Catalog ASR items (they carry `task`) are reduced to the plain
+    transcription, dropping the Language and Hotwords lines `build_answer` puts before it."""
+    message = sample["messages"][-1]
+    if "task" not in sample:
+        return _text_of(message["content"])
+    if sample["task"] != "asr":
+        raise ValueError(f"S1 alignment takes plain ASR items, got task {sample['task']!r}")
+    answer = message["content"]
+    if message["role"] != "assistant" or not isinstance(answer, str):
+        raise ValueError("Catalog ASR items end with the assistant's text answer")
+    head, found, transcription = answer.partition("\nTranscription: ")
+    lines = head.split("\n")
+    if not found or len(lines) != 2 or not lines[0].startswith("Language: ") \
+            or not lines[1].startswith("Hotwords: "):
+        raise ValueError(f"unexpected ASR answer layout: {answer[:80]!r}")
+    if not transcription.strip():
+        raise ValueError("empty transcription: S1 would supervise only the end token")
+    return transcription.strip()
+
+
 class AlignmentDataset(Dataset):
     def __init__(self, source, tokenizer, *, pad_id: int, turn_start_id: int, turn_end_id: int,
                  frames: np.ndarray):
@@ -75,7 +97,7 @@ class AlignmentDataset(Dataset):
         user = next(m for m in sample["messages"] if m["role"] == "user")
         prompt = self.tokenizer.encode(f"<|im_start|>system\n{_text_of(user['content'])}<|im_end|>",
                                        add_special_tokens=False)
-        answer = self.tokenizer.encode(_text_of(sample["messages"][-1]["content"]), add_special_tokens=False)
+        answer = self.tokenizer.encode(_answer_of(sample), add_special_tokens=False)
         samples, _ = _clip_samples(sample["audios"][0], 16000)
         wave = torch.from_numpy(np.asarray(samples, dtype=np.float32))
         frames = wave.shape[0] // FRAME_SAMPLES

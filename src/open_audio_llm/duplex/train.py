@@ -11,6 +11,7 @@ language model is read from `--text_model` again on resume and on export.
 from __future__ import annotations
 
 import json
+import os
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -79,6 +80,8 @@ class DistillArguments(TowerArguments):
 @dataclass
 class DuplexArguments(TowerArguments):
     text_model: str | None = field(default=None, metadata={"help": "causal LM directory"})
+    tokenizer: str | None = field(default=None, metadata={
+        "help": "tokenizer directory, default --text_model (Qwen4: <text_model>/tokenizer-compat)"})
     # Tensors to start from: an aligned `audio_llm` checkpoint (connector) or an earlier
     # duplex run's trained.safetensors.
     init_from: str | None = None
@@ -94,6 +97,8 @@ class DuplexArguments(TowerArguments):
     # S1: train only the connector on Catalog samples (`duplex.align`); --data_config is then
     # a Catalog data config and no LoRA is added.
     align: bool = False
+    # ln_mlp (AmphionLive-1.0's projector) or ln_linear (the S1 single-layer control).
+    connector_type: str = "ln_mlp"
     llm_gradient_checkpointing: bool = True
 
 
@@ -152,23 +157,93 @@ def trained_state(model: torch.nn.Module) -> dict[str, torch.Tensor]:
     return {name: p.detach().cpu() for name, p in model.named_parameters() if p.requires_grad}
 
 
-def build_duplex(args: DuplexArguments, bf16: bool) -> DuplexThinker:
-    from transformers import AutoModelForCausalLM, AutoTokenizer
+def _ngram_device_map(text_config, tables: list[str], device) -> dict:
+    """Place the n-gram tables on the CPU and every other module or tensor on `device`, with no
+    key covering a table: accelerate moves a GPU-mapped parent's whole subtree to the GPU before
+    it offloads the children, which for Qwen4 would put the 38 GiB table on the card first."""
+    from accelerate import init_empty_weights
+    from transformers import AutoModelForCausalLM
 
-    tokenizer = AutoTokenizer.from_pretrained(args.text_model)
-    special = {name: tokenizer.convert_tokens_to_ids(token) for name, token in (
-        ("frame_pad_token_id", "<|endoftext|>"), ("turn_start_token_id", "<|im_start|>"),
-        ("turn_end_token_id", "<|im_end|>"))}
+    with init_empty_weights():
+        skeleton = AutoModelForCausalLM.from_config(text_config)
+    ancestors = {".".join(table.split(".")[:depth]) for table in tables for depth in range(len(table.split(".")))}
+    device_map = dict.fromkeys(tables, "cpu")
+    for path in sorted(ancestors):
+        module = skeleton.get_submodule(path)
+        prefix = f"{path}." if path else ""
+        for name, _ in module.named_children():
+            if f"{prefix}{name}" not in ancestors and f"{prefix}{name}" not in device_map:
+                device_map[f"{prefix}{name}"] = device
+        for name, _ in [*module.named_parameters(recurse=False), *module.named_buffers(recurse=False)]:
+            device_map[f"{prefix}{name}"] = device
+    return device_map
+
+
+def _detach_ngram_tables(language_model: torch.nn.Module, device) -> None:
+    """Keep the frozen n-gram tables in host memory and out of the module tree.
+
+    Loaded with `_ngram_device_map`, the tables are offloaded: a meta tensor plus a hook that
+    would copy the whole table to the GPU on every call. Removing the hooks puts the host copy
+    back in place; rows are then looked up on the CPU (the n-gram module moves ids to the
+    table's device and the rows back). Outside the module tree, moving the model to a GPU,
+    DDP's start-up broadcast and checkpoints all leave the tables alone.
+    """
+    from accelerate.hooks import remove_hook_from_module
+
+    remove_hook_from_module(language_model, recurse=True)
+    found = 0
+    for module in language_model.modules():
+        table = module._modules.get("ngram_embedding")
+        if table is None:
+            continue
+        if table.weight.device.type != "cpu":
+            raise RuntimeError(f"n-gram table came back on {table.weight.device}, expected the CPU")
+        table.requires_grad_(False)
+        del module._modules["ngram_embedding"]
+        object.__setattr__(module, "ngram_embedding", table)  # plain attribute, not a sub-module
+        found += 1
+    if not found:
+        raise ValueError("per-layer embeddings configured but no ngram_embedding module found")
+    # The placement is gone with the hooks; a stale multi-device map would make accelerate
+    # refuse DDP.
+    for module in language_model.modules():
+        module.__dict__.pop("hf_device_map", None)
+    elsewhere = [name for name, tensor in [*language_model.named_parameters(), *language_model.named_buffers()]
+                 if tensor.device != torch.device(device)]
+    if elsewhere:
+        raise RuntimeError(f"tensors off {device} after loading: {elsewhere[:5]}")
+
+
+def build_duplex(args: DuplexArguments, bf16: bool) -> DuplexThinker:
+    from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer
+
+    tokenizer = AutoTokenizer.from_pretrained(args.tokenizer or args.text_model)
+    tokens = [("frame_pad_token_id", "<|endoftext|>"), ("turn_start_token_id", "<|im_start|>"),
+              ("turn_end_token_id", "<|im_end|>")]
+    text_config = AutoConfig.from_pretrained(args.text_model)
+    ple_layers = getattr(getattr(text_config, "text_config", text_config), "ple_layer_ids", None)
+    if ple_layers:
+        tokens.append(("ple_audio_token_id", "<|audio_pad|>"))
+    special = {name: tokenizer.convert_tokens_to_ids(token) for name, token in tokens}
     if None in special.values() or tokenizer.unk_token_id in special.values():
-        raise ValueError(f"{args.text_model}: tokenizer lacks the chat control tokens")
+        raise ValueError(f"{args.text_model}: tokenizer lacks the control tokens {[t for _, t in tokens]}")
+    load, device = {}, None
+    if ple_layers:
+        # Qwen4's hashed n-gram tables (38 GiB) stay in host memory; the rest (65 GiB) goes
+        # straight to this process's GPU, as there is not host memory for one full copy per rank.
+        device = torch.device("cuda", int(os.environ.get("LOCAL_RANK", 0)))
+        tables = [f"model.layers.{layer - 1}.ple.ple_embedding.ngram_embedding" for layer in ple_layers]
+        load["device_map"] = _ngram_device_map(getattr(text_config, "text_config", text_config), tables, device)
     language_model = AutoModelForCausalLM.from_pretrained(
-        args.text_model, torch_dtype=torch.bfloat16 if bf16 else torch.float32)
+        args.text_model, torch_dtype=torch.bfloat16 if bf16 else torch.float32, **load)
+    if ple_layers:
+        _detach_ngram_tables(language_model, device)
     hidden = language_model.get_input_embeddings().weight.shape[1]
     tower_config = _tower_config(args, "causal")
     tower_dim = StreamingAuTTower(AudioTowerConfig(**{**tower_config, "encoder_layers": 0})).output_dim
     config = DuplexConfig(
         audio_tower_config=tower_config,
-        connector_config={"type": "ln_mlp", "input_dim": tower_dim, "output_dim": hidden},
+        connector_config={"type": args.connector_type, "input_dim": tower_dim, "output_dim": hidden},
         text_config=language_model.config,
         **special,
     )
@@ -186,9 +261,15 @@ def build_duplex(args: DuplexArguments, bf16: bool) -> DuplexThinker:
         if args.audio_tower_weights and any(key.startswith("audio_tower.") for key in state):
             raise ValueError(f"{args.init_from} also holds audio tower tensors; give the tower "
                              "through --audio_tower_weights or --init_from, not both")
-        unexpected = model.load_state_dict(state, strict=False).unexpected_keys
-        if unexpected:
-            raise ValueError(f"{args.init_from}: unexpected tensors {unexpected[:5]}")
+        result = model.load_state_dict(state, strict=False)
+        if result.unexpected_keys:
+            raise ValueError(f"{args.init_from}: unexpected tensors {result.unexpected_keys[:5]} "
+                             "(another --connector_type?)")
+        missing = [key for key in result.missing_keys if key.startswith("connector.")]
+        if missing:
+            # Every stage after S1 starts from an aligned connector; a missing one would stay random.
+            raise ValueError(f"{args.init_from}: connector lacks {missing[:5]} (another --connector_type, "
+                             "or not a duplex checkpoint?)")
     if args.align and args.connector_lr <= 0:
         raise ValueError("--align trains only the connector: set --connector_lr")
     if args.align and not (args.audio_tower_weights and Path(args.audio_tower_weights).is_file()):
@@ -296,7 +377,13 @@ class StageTrainer(Trainer):
         from safetensors.torch import load_file
 
         state = load_file(str(Path(resume_from_checkpoint) / TRAINED))
-        (model or self.model).load_state_dict(state, strict=False)
+        model = model or self.model
+        expected = {name for name, p in model.named_parameters() if p.requires_grad}
+        if set(state) != expected:
+            # e.g. resuming an ln_linear run without --connector_type ln_linear
+            raise ValueError(f"{resume_from_checkpoint}: trained tensors differ from this run's; "
+                             f"missing {sorted(expected - set(state))[:5]}, extra {sorted(set(state) - expected)[:5]}")
+        model.load_state_dict(state, strict=False)
 
 
 def _rank_and_world() -> tuple[int, int]:
@@ -307,8 +394,17 @@ def _rank_and_world() -> tuple[int, int]:
     return int(os.environ.get("RANK", "0")), int(os.environ.get("WORLD_SIZE", "1"))
 
 
+class GpuPeak(TrainerCallback):
+    """Print the CUDA peak of each node's first rank at every log, to size frame budgets."""
+
+    def on_log(self, args, state, control, logs=None, **kwargs):
+        if torch.cuda.is_available() and state.is_local_process_zero:
+            print(f"gpu_peak_gib step {state.global_step} {torch.cuda.max_memory_allocated() / 2**30:.2f}",
+                  flush=True)
+
+
 def _callbacks(stage: TowerArguments, training: TrainingArguments, sampler, dataset=None):
-    callbacks = [SamplerEpoch(sampler, dataset)]
+    callbacks = [SamplerEpoch(sampler, dataset), GpuPeak()]
     if stage.storage_sync:
         if training.save_total_limit:
             raise ValueError("storage_sync removes uploaded checkpoints itself; unset save_total_limit")
@@ -354,7 +450,7 @@ def _alignment_set(stage: DuplexArguments, section: str):
     if short.any():
         raise ValueError(f"{int(short.sum())} clips may be shorter than one 80 ms frame after "
                          "speed perturbation: raise min_duration")
-    tokenizer = AutoTokenizer.from_pretrained(stage.text_model)
+    tokenizer = AutoTokenizer.from_pretrained(stage.tokenizer or stage.text_model)
     ids = {name: tokenizer.convert_tokens_to_ids(token) for name, token in (
         ("pad_id", "<|endoftext|>"), ("turn_start_id", "<|im_start|>"), ("turn_end_id", "<|im_end|>"))}
     return AlignmentDataset(source, tokenizer, frames=frames, **ids)
