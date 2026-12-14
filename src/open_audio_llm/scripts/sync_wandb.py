@@ -192,13 +192,52 @@ def training_events(training, resume_from_checkpoint, *, name=None):
     return events
 
 
-def collect_events(root, *, resume_from_checkpoint=None):
-    events = training_events(root / "training", resume_from_checkpoint)
-    for row in read_jsonl(root / "training/performance-rank0.jsonl"):
+def performance_events(training):
+    events = {}
+    intervals = {}
+    for row in read_jsonl(training / "performance-rank0.jsonl"):
         step = row["step"]
         values = {f"perf/rank0/{key}": value for key, value in row.items()
                   if key not in {"step", "timestamp", "rank", "loss", "learning_rate"}}
         events[f"performance:{step}"] = {"global_step": step, **numeric(values)}
+        if row.get("world_size") and row.get("session"):
+            intervals[step] = {0: row}
+    if not intervals:
+        return events
+    for path in training.glob("performance-rank*.jsonl"):
+        if path.name == "performance-rank0.jsonl":
+            continue
+        for row in read_jsonl(path):
+            group = intervals.get(row["step"])
+            if group and all(row.get(key) == group[0][key] for key in ("session", "world_size", "updates")):
+                group[row["rank"]] = row
+    for step, group in intervals.items():
+        if group.keys() != set(range(group[0]["world_size"])):
+            continue
+        rows = group.values()
+        slowest = max(rows, key=lambda row: row["interval_wall_s"])
+        wall = slowest["interval_wall_s"]
+        audio = sum(row["audio_seconds"] for row in rows)
+        values = {
+            "audio_seconds_per_s": audio / wall,
+            "audio_hours_per_gpu_hour": audio / (wall * len(rows)),
+            "samples_per_s": sum(row["samples"] for row in rows) / wall,
+            "slowest_rank": slowest["rank"],
+            "interval_skew_s": wall - min(row["interval_wall_s"] for row in rows),
+            "max_batch_fetch_fraction": max(row["batch_fetch_fraction"] for row in rows),
+        }
+        for name in ("audio_frames", "tokens"):
+            if all(row.get(name + "_capacity") for row in rows):
+                used = sum(row[name] for row in rows)
+                values[name + "_padding_fraction"] = 1 - used / sum(row[name + "_capacity"] for row in rows)
+        events[f"global-performance:{step}"] = {
+            "global_step": step, **{f"perf/global/{key}": value for key, value in numeric(values).items()}}
+    return events
+
+
+def collect_events(root, *, resume_from_checkpoint=None):
+    events = training_events(root / "training", resume_from_checkpoint)
+    events.update(performance_events(root / "training"))
     for folder in (root / "training/retention-evaluations").glob("checkpoint-*"):
         status = folder / "runner-exit.json"
         if not status.exists():

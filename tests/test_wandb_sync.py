@@ -95,6 +95,29 @@ def test_training_rows_carry_the_speaker_activity_metrics(tmp_path):
     }
 
 
+def test_global_performance_needs_matching_ranks_session_and_window(tmp_path):
+    training = tmp_path / "training"
+    training.mkdir()
+    first = dict(step=20, updates=10, session="current", world_size=2, rank=0,
+                 audio_seconds=30, samples=3, interval_wall_s=2, batch_fetch_fraction=0.1,
+                 audio_frames=9, audio_frames_capacity=10)
+    second = dict(first, rank=1, audio_seconds=10, samples=2, interval_wall_s=4,
+                  audio_frames=6, audio_frames_capacity=20)
+    (training / "performance-rank0.jsonl").write_text(json.dumps(first) + "\n")
+    path = training / "performance-rank1.jsonl"
+    path.write_text(json.dumps(dict(second, session="previous")) + "\n" +
+                    json.dumps(dict(second, updates=5)) + "\n" + json.dumps(second))
+    assert set(collect_events(tmp_path)) == {"performance:20"}
+    with path.open("a") as stream:
+        stream.write("\n")
+    event = collect_events(tmp_path)["global-performance:20"]
+    assert event["perf/global/audio_seconds_per_s"] == 10
+    assert event["perf/global/audio_hours_per_gpu_hour"] == 5
+    assert event["perf/global/audio_frames_padding_fraction"] == 0.5
+    assert event["perf/global/samples_per_s"] == 1.25
+    assert event["perf/global/slowest_rank"] == 1
+
+
 def test_parallel_trainers_keep_independent_histories_at_the_same_step(tmp_path):
     from open_audio_llm.run_tracking import collect_metrics
 

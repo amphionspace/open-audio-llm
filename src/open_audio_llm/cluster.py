@@ -338,7 +338,28 @@ def job_status(config_path, attempt):
         tracking = status["tracking"]
         result["wandb_verified"] = isinstance(tracking, dict) and "verified_unix" in tracking
         result["backfill_eligible"] = backfill_eligible(attempt, status)
+        if status.get("tracking_error") == "http_403":
+            result["tracking_error"] = "http_403"
     return result
+
+
+def training_progress(attempt):
+    from .cli import read_status
+
+    session = read_status(attempt).get("started")
+    if not session:
+        return None
+    ranks = {}
+    now = time.time()
+    for path in (attempt / "logs").glob("progress-rank*.json"):
+        row = json.loads(path.read_text())
+        if row["session"] == session:
+            ranks[row["rank"]] = {"step": row["step"], "phase": row["phase"],
+                                  "age_s": max(0, int(now - row["timestamp"]))}
+            world_size = row["world_size"]
+    if ranks:
+        return {"ranks": ranks, "missing_ranks": sorted(set(range(world_size)) - ranks.keys()),
+                "oldest_rank": max(ranks, key=lambda rank: ranks[rank]["age_s"])}
 
 
 def inspect_jobs(config_path, attempts):
@@ -355,6 +376,12 @@ def inspect_jobs(config_path, attempts):
             continue
         terminal = result["acp_state"] in TERMINAL_JOB_STATES
         result["stale_record"] = terminal and result["execution"] in {"submitted", "starting", "running"}
+        if result["execution"] == "running":
+            try:
+                if progress := training_progress(attempt):
+                    result["progress"] = progress
+            except (OSError, ValueError, KeyError, TypeError) as error:
+                result["progress_error"] = type(error).__name__
         if terminal and result["execution"] != "completed":
             try:
                 task = load_effective_config(attempt)["task"]
@@ -433,7 +460,10 @@ def run(attempt):
     else:
         config = load_effective_config(attempt)
         config["runtime"]["distributed"].update(layout)
-        code = subprocess.run(command(config, effective), env=child_environment(config, effective),
+        env = child_environment(config, effective)
+        if session := read_status(attempt).get("started"):
+            env["OPEN_AUDIO_LLM_TRAINING_SESSION"] = session
+        code = subprocess.run(command(config, effective), env=env,
                               cwd=config["runtime"]["cwd"], check=False).returncode
     # ACP deletes every pod once any worker exits with failure, which would cut off
     # rank 0's W&B verification and storage sync; stay up until rank 0 has finished.

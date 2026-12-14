@@ -352,6 +352,15 @@ def child_environment(config, effective_file=None):
         and k not in {"COT_AUDIO_CHUNKED_ATTN", "COT_TSASR_ENROLL_RANDOM"}
     }
     env.update(runtime_environment(config, effective_file))
+    if effective_file and config.get("cluster") and config["task"]["kind"] == "train":
+        processes = config["runtime"].get("distributed", {}).get("processes", 1)
+        if processes * config["cluster"].get("nodes", 1) > 1:
+            if "TORCH_FR_BUFFER_SIZE" not in env:
+                env.setdefault("TORCH_NCCL_TRACE_BUFFER_SIZE", "2000")
+            env.setdefault("TORCH_NCCL_DUMP_ON_TIMEOUT", "1")
+            env.setdefault("TORCH_NCCL_ENABLE_MONITORING", "1")
+            if "TORCH_FR_DUMP_TEMP_FILE" not in env:
+                env.setdefault("TORCH_NCCL_DEBUG_INFO_TEMP_FILE", str(Path(effective_file).parent / "logs/nccl-rank"))
     return env
 
 

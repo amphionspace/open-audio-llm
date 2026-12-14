@@ -6,10 +6,12 @@ import argparse
 import hashlib
 import json
 import math
+import re
+import sys
 import time
 from pathlib import Path
 
-from .cli import TRACKING_PENDING, attempt_lock, read_status, write_json
+from .cli import TRACKER_FORBIDDEN, TRACKING_DENIED, TRACKING_PENDING, attempt_lock, read_status, write_json
 from .run_config import load_effective_config, tracking_run_id
 
 
@@ -66,14 +68,21 @@ def collect_metrics(config):
     return events
 
 
+def forbidden(error):
+    response = getattr(getattr(error, "exc", None), "response", None)
+    return getattr(response, "status_code", None) == 403 or bool(
+        re.search(r"\b(?:returned error|HTTP(?: Error)?|status code)[: ]+403\b|\b403 Forbidden\b", str(error), re.I)
+    )
+
+
 def verify(wandb, run, expected, timeout, terminal=None):
     deadline = time.monotonic() + timeout
     while True:
         try:
             remote = wandb.Api().run(f"{run.entity}/{run.project}/{run.id}")
-        except wandb.errors.CommError:
+        except wandb.errors.CommError as error:
             # A busy W&B service is transient; keep polling until the deadline.
-            if time.monotonic() >= deadline:
+            if forbidden(error) or time.monotonic() >= deadline:
                 raise
             time.sleep(1)
             continue
@@ -108,7 +117,9 @@ HISTORY_READ_RETRY_SECONDS = 60
 
 
 def backfill_eligible(attempt, status):
-    return (attempt / "tracking-stop.json").is_file() and str(status.get("tracking")).startswith(TRACKING_PENDING)
+    return (attempt / "tracking-stop.json").is_file() and str(status.get("tracking")).startswith(
+        (TRACKING_PENDING, TRACKING_DENIED)
+    )
 
 
 def main():
@@ -137,13 +148,22 @@ def main():
         }))
         return
     if not options.backfill:
-        record(attempt)
+        import wandb
+
+        try:
+            record(attempt)
+        except wandb.errors.CommError as error:
+            if not forbidden(error):
+                raise
+            print("W&B returned HTTP 403. Check credentials and project access before backfill.", file=sys.stderr)
+            raise SystemExit(TRACKER_FORBIDDEN) from None
         return
     with attempt_lock(attempt):
         status = read_status(attempt)
         if not backfill_eligible(attempt, status):
             parser.error("Backfill requires a stopped attempt with unverified W&B tracking")
         status["tracking"] = record(attempt)
+        status.pop("tracking_error", None)
         write_json(attempt / "status.json", status)
 
 
@@ -190,8 +210,8 @@ def record(attempt):
                 if "sync_event" in row
             }
             break
-        except wandb.errors.CommError:
-            if attempt_number + 1 == HISTORY_READ_ATTEMPTS:
+        except wandb.errors.CommError as error:
+            if forbidden(error) or attempt_number + 1 == HISTORY_READ_ATTEMPTS:
                 raise
             time.sleep(HISTORY_READ_RETRY_SECONDS)
     stop = attempt / "tracking-stop.json"
