@@ -5,6 +5,7 @@
 # 12-14 第三轮数据修复（数据线 RESULT-round3.md）：会议单人切片（AliMeeting、AISHELL-4、AMI）去掉与别人说话重叠的；AISHELL-2、RAMC 句级和以 AISHELL-2 为目标句的 5 个中文场景池去掉两个引擎都不同意原标的句子；RAMC 长窗口不动。已有排除名单的取并集，放在 task43-stage2-a07/excl-r4/（apply_round3.py）。
 # 12-14 babble（数据线 RESULT-round3-babble.md）：ts_nonspeech_pool、asr_babble_speech_pool 的 babble 版本去掉两个引擎能听出词的片段（门槛 0.2，宁多去不漏）；阿语混合池与原评测隔离名单取并集。
 # 12-14 第四轮数据修复（数据线 RESULT-round4.md）：真实多人窗口（AliMeeting/AISHELL-4/AMI/CHiME-6 turn-taking、ts_real_train）去掉起止切在相关说话人话中间的窗口；RAMC allspk/turn-taking/ts_real_train v1 去掉源标注删段的窗口；远场空答案同 CE。并集在 task43-stage2-a07/excl-r5/。
+# 12-14：AMI 训练版本（单人切片、turn-taking）去掉 icefall AMI dev/test 会议的记录（评测会议混进训练，全部来自 dev，共 15,242 条）。
 augmentation:
   enrollment_noise_snr_db:
   - 10.0
@@ -455,13 +456,13 @@ train:
   split: train_2spk
   version: turn-taking-20261014-utts-punc-20261102-final-v1-20261120
   weight: 0.1987
-  exclude_records: /workspace/data/datasets/ami_sdm/versions/turn-taking-20261014-utts-punc-20261102-final-v1-20261120/exclude-records-window-edge.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r5/ami_sdm@turn-taking-20261014-utts-punc-20261102-final-v1-20261120--exclude-records-window-edge-r5.txt
 - dataset_id: ami_sdm
   replay_kl: false
   split: train_3spk
   version: turn-taking-20261014-utts-punc-20261102-final-v1-20261120
   weight: 0.9331
-  exclude_records: /workspace/data/datasets/ami_sdm/versions/turn-taking-20261014-utts-punc-20261102-final-v1-20261120/exclude-records-window-edge.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r5/ami_sdm@turn-taking-20261014-utts-punc-20261102-final-v1-20261120--exclude-records-window-edge-r5.txt
 - dataset_id: magicdata_ramc
   replay_kl: false
   split: train_2spk
@@ -609,7 +610,7 @@ train:
   split: train
   version: asr-20261014-punc-20261102-final-v1-20261120
   weight: 0.3335
-  exclude_records: /workspace/data/datasets/ami_sdm/versions/asr-20261014-punc-20261102-final-v1-20261120/exclude-records-overlap-others.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r5/ami_sdm@asr-20261014-punc-20261102-final-v1-20261120--exclude-records-overlap-others-r5.txt
 - dataset_id: magicdata_ramc
   max_duration: 120
   replay_kl: false
