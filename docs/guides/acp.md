@@ -49,6 +49,7 @@
 | `worker_spec` / `nodes` | 每个节点的规格和节点数；整机 8 卡为 `N3lS.Ii.I60.94c944g` |
 | `priority` / `quota_type` / `wait` | 默认 `NORMAL`、`reserved`、`true`（资源不足时排队） |
 | `mounts` | `卷ID[/子目录]:挂载路径`；挂载路径须与本机路径一致 |
+| `snapshot_code` | 提交时固定 `open_audio_llm` 源码，默认关闭，两份 ACP 训练示例已开启 |
 | `environment` | 传给任务的非敏感环境变量（如 NCCL IB 参数），凭据不能写在这里 |
 
 `runtime.distributed.processes` 必须等于单节点 GPU 数。用 `task.module` 启动 torchrun 时，预览和提交都会核对进程数与 `runtime.gpus` 列出的卡数。节点启动后还会核对平台实际分配的 GPU 数。节点数、rank、master 地址和端口取自平台注入的 `SENSECORE_PYTORCH_NNODES`、`SENSECORE_PYTORCH_NODE_RANK`、`MASTER_ADDR`、`MASTER_PORT`，和配置不一致时直接失败。
@@ -61,6 +62,10 @@ open-audio-llm train --config examples/configs/train/sft-acp.yaml             # 
 ```
 
 提交前会检查配置引用的本地文件是否在挂载路径内。配置对象存储时，预览和提交都会检查执行目录是否在 `storage.local_root` 下。从其他 worktree 复制配置后，可先用 `--dry-run` 核对路径。
+
+开启 `cluster.snapshot_code` 后，启动器从 `runtime.pythonpath` 找到 `open_audio_llm` 包，把当前工作目录中的包源码和模板（`.py`、`.jinja`，含未提交修改）保存到 `<runtime.cwd>/runs/.acp-source/<sha256>/src`。相同内容共用一份。`--dry-run` 只计算路径。`effective.yaml` 的 `recording.code_snapshot` 记录来源和摘要。节点启动和 `--resume` 都校验原快照，缺失或内容变化时会停止。要换代码请新建 attempt。
+
+该选项用于 `task.module` 位于 `open_audio_llm` 的训练。启动器、预检、训练插件和 W&B 记录器从快照加载项目代码。原工作目录仍需挂载，外部依赖、包外脚本、数据和模型沿用原路径。请保留排队、运行和待续训任务使用的快照。
 
 需要本地 vLLM 的训练任务在实际提交前还会检查共享 Python 环境。提交端只读取 `runtime.python` 对应环境和 `runtime.pythonpath` 中的包元数据。若没有找到 vLLM，且 `pyvenv.cfg` 启用了 `include-system-site-packages`，还会检查基础环境。能确定版本且与 0.32.0 不符时，提交会停止。版本不可见或存在多个版本时，由节点在启动训练前核验。`--dry-run` 只预览提交命令。
 

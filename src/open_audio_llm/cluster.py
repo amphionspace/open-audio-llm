@@ -14,6 +14,7 @@ from pathlib import Path
 
 import yaml
 
+from .code_snapshot import pin_source, verify_snapshot
 from .run_config import child_environment, command, load_effective_config, resolve_values
 
 # sco accepts the shared SenseCore key from AmphionKeys under its own names.
@@ -223,8 +224,10 @@ def submit(config, attempt):
     """Create the ACP job; the job's rank 0 launcher records the execution."""
     from .cli import needs_local_vllm, now, read_status, update_readme, write_json, write_yaml
 
+    resuming = config["recording"].get("resuming")
+    if resuming:
+        verify_snapshot(config)
     previous = read_status(attempt)
-    write_yaml(attempt / "effective.yaml", config)
     cluster = config["cluster"]
     status = {
         "execution": "submitting",
@@ -240,6 +243,9 @@ def submit(config, attempt):
     write_json(attempt / "status.json", status)
     try:
         check(config, attempt)
+        if not resuming:
+            config = pin_source(config)
+        write_yaml(attempt / "effective.yaml", config)
         if needs_local_vllm(config):
             check_shared_vllm(config["runtime"])
         refresh_sco(cluster)
@@ -429,6 +435,11 @@ def run(attempt):
         layout_error = f"ACP started {layout['nodes']} nodes, config asks for {config['cluster']['nodes']}"
     elif layout["devices"] != distributed["processes"]:
         layout_error = f"Worker has {layout['devices']} GPUs, runtime.distributed.processes is {distributed['processes']}"
+    else:
+        try:
+            verify_snapshot(config, worker=True)
+        except (OSError, ValueError, KeyError) as error:
+            layout_error = str(error)
     del layout["devices"]
     done = attempt / DONE_MARKER
     if layout["node_rank"] == 0:

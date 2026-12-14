@@ -1371,6 +1371,87 @@ def test_cluster_train_submits_job_and_records_it(tmp_path):
     assert "sk-test" not in "".join(args)
 
 
+@pytest.fixture
+def snapshot_recipe(tmp_path, monkeypatch):
+    from open_audio_llm import cluster
+
+    monkeypatch.setattr(cluster, "refresh_sco", lambda settings: False)
+    path, config = cluster_recipe(tmp_path)
+    package = tmp_path / "src/open_audio_llm"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text("")
+    (package / "cli.py").write_text("")
+    (package / "plugin.py").write_text("version = 1")
+    (package / "prompt.jinja").write_text("{{ text }}")
+    (package / "model.bin").write_bytes(b"not source")
+    config["cluster"]["snapshot_code"] = True
+    config["runtime"]["pythonpath"] = [{"path": "src"}]
+    config["tracking"]["pythonpath"] = [{"path": "src"}, {"path": "other"}]
+    config["task"]["resume_supported"] = True
+    config["task"]["arguments"] = {"--external_plugins": [{"path": "src/open_audio_llm/plugin.py"}]}
+    config["preflight"] = [{"kind": "prepare", "script": {"path": "src/open_audio_llm/plugin.py"}}]
+    path.write_text(yaml.safe_dump(config))
+    return ["train", "--config", str(path)], tmp_path / "tasks/prepare/attempts/001", package
+
+
+def test_cluster_snapshot_pins_package_plugins_and_recorder(snapshot_recipe, tmp_path, capsys):
+    from open_audio_llm.code_snapshot import pin_source
+
+    args, attempt, package = snapshot_recipe
+    assert main([*args, "--dry-run"]) == 0
+    preview = yaml.safe_load(capsys.readouterr().out)
+    root = Path(preview["config"]["recording"]["code_snapshot"]["root"])
+    assert f"PYTHONPATH={root}" in preview["cluster_submit_command"][-1]
+    assert not (tmp_path / "runs").exists()
+    assert main(args) == 0
+    saved = yaml.safe_load((attempt / "effective.yaml").read_text())
+    assert saved["runtime"]["pythonpath"] == [str(root)]
+    assert saved["tracking"]["pythonpath"] == [str(root), str(tmp_path / "other")]
+    assert f"PYTHONPATH={root}" in (tmp_path / "sco/args").read_text()
+    frozen = root / "open_audio_llm/plugin.py"
+    assert saved["task"]["arguments"]["--external_plugins"] == [str(frozen)]
+    assert saved["preflight"][0]["script"] == str(frozen)
+    assert frozen.with_name("prompt.jinja").is_file()
+    assert not frozen.with_name("model.bin").exists()
+    original = load_config(Path(args[-1]), attempt)
+    inode = frozen.stat().st_ino
+    assert pin_source(original)["runtime"]["pythonpath"] == [str(root)]
+    assert frozen.stat().st_ino == inode
+    (package / "plugin.py").write_text("version = 2")
+    assert pin_source(original, dry_run=True)["runtime"]["pythonpath"] != [str(root)]
+    (attempt / "status.json").write_text('{"execution": "failed"}')
+    assert main([*args, "--resume", str(attempt)]) == 0
+    assert frozen.read_text() == "version = 1"
+    assert f"PYTHONPATH={root}" in (tmp_path / "sco/args").read_text()
+
+
+@pytest.mark.parametrize("damage", ["missing", "modified"])
+def test_cluster_snapshot_rejects_changes_before_launch_and_resume(snapshot_recipe, monkeypatch, capsys, damage):
+    from open_audio_llm import cluster
+
+    args, attempt, _ = snapshot_recipe
+    assert main(args) == 0
+    effective = attempt / "effective.yaml"
+    saved = effective.read_bytes()
+    root = Path(yaml.safe_load(saved)["runtime"]["pythonpath"][0])
+    if damage == "missing":
+        root.rename(root.with_name("unavailable"))
+        message = "Missing open_audio_llm package"
+    else:
+        (root / "open_audio_llm/plugin.py").write_text("version = 3")
+        message = "checksum mismatch"
+    monkeypatch.setattr(cluster, "placement", lambda: {"nodes": 2, "devices": 2, "node_rank": 0})
+    assert main(["cluster", "run", "--attempt", str(attempt)]) == 2
+    failure = (attempt / "status.json").read_bytes()
+    assert message in json.loads(failure)["error"]
+    assert json.loads((attempt / cluster.DONE_MARKER).read_text()) == {"exit_code": 2}
+    monkeypatch.setattr(cluster, "refresh_sco", lambda settings: pytest.fail("unexpected submission"))
+    assert main([*args, "--resume", str(attempt)]) == 2
+    assert message in capsys.readouterr().err
+    assert (attempt / "status.json").read_bytes() == failure
+    assert effective.read_bytes() == saved
+
+
 @pytest.mark.parametrize("entry", ["train", "experiment", "resume"])
 def test_cluster_rechecks_an_active_attempt_before_resubmitting(tmp_path, capsys, entry):
     path, config = cluster_recipe(tmp_path)
