@@ -144,4 +144,22 @@ def test_chunked_causal_attention_sees_its_own_chunk_and_nothing_later():
     # a change in the next chunk reaches neither frame of this one
     assert torch.allclose(base[:, :10], changed_from(10)[:, :10], atol=1e-6)
     with pytest.raises(ValueError):
-        model.new_stream()
+        model.step(features[:, :MEL_PER_FRAME], model.new_stream())
+
+
+@pytest.mark.parametrize("chunk, window", [(2, 7), (3, 7), (5, 7), (5, 3)])
+def test_chunked_stream_matches_the_parallel_pass(chunk, window):
+    model = tower("causal", window=window, chunk=chunk)
+    frames = 31  # crosses mel-chunk boundaries, outgrows the window, ends on a partial chunk
+    features = torch.randn(2, frames * MEL_PER_FRAME, N_MELS)
+    with torch.no_grad():
+        expected, _ = model(features, torch.full((2,), frames * MEL_PER_FRAME))
+    state = model.new_stream()
+    released = []
+    for frame in range(frames):
+        out = model.push(features[:, frame * MEL_PER_FRAME : (frame + 1) * MEL_PER_FRAME], state)
+        # a chunk's frames come out together, when its last frame arrives
+        assert out.shape == (2, chunk if (frame + 1) % chunk == 0 else 0, 32), frame
+        released.append(out)
+    released.append(model.flush(state))
+    assert torch.allclose(torch.cat(released, dim=1), expected, atol=1e-5)

@@ -20,8 +20,8 @@ teacher) or `causal` (each frame sees itself and `window_frames - 1` earlier fra
 The causal encoder is trained from the offline one by distillation (`duplex.distill`).
 
 `causal_chunk_frames` above 1 lets the frames of one chunk see each other, as in D2
-(arXiv 2610.17124): the output then arrives one chunk at a time, and the look-ahead it
-buys does not grow with depth the way a per-layer look-ahead would.
+(arXiv 2610.17124): the output then arrives one chunk at a time (`push`), and the look-ahead
+it buys does not grow with depth the way a per-layer look-ahead would.
 """
 
 from __future__ import annotations
@@ -88,6 +88,7 @@ class StreamState:
 
     def __init__(self, layers: int):
         self.mel: torch.Tensor | None = None  # (B, t, n_mels) frames of the open chunk
+        self.pending: torch.Tensor | None = None  # (B, n, dim) frames of the open causal chunk
         self.keys: list[torch.Tensor | None] = [None] * layers
         self.values: list[torch.Tensor | None] = [None] * layers
 
@@ -201,30 +202,64 @@ class StreamingAuTTower(AudioTower):
     # -------------------------------------------------------------- streaming
 
     def new_stream(self) -> StreamState:
-        if self.attention != "causal" or self.causal_chunk_frames != 1:
-            raise ValueError("only the frame-by-frame causal encoder runs as a stream")
+        if self.attention != "causal":
+            raise ValueError("only the causal encoder runs as a stream")
         return StreamState(len(self.layers))
 
     @torch.no_grad()
     def step(self, mel: torch.Tensor, state: StreamState) -> torch.Tensor:
-        """Encode the next 80 ms. `mel`: (B, 8, n_mels); returns (B, dim)."""
+        """Encode the next 80 ms of a frame-by-frame encoder. `mel`: (B, 8, n_mels); returns (B, dim)."""
+        if self.causal_chunk_frames != 1:
+            raise ValueError("step() returns one frame per call; use push() when causal_chunk_frames > 1")
+        return self.push(mel, state)[:, 0]
+
+    @torch.no_grad()
+    def push(self, mel: torch.Tensor, state: StreamState) -> torch.Tensor:
+        """Add the next 80 ms (`mel`: (B, 8, n_mels)); returns the frames it completes, (B, n, dim).
+
+        The frames of a causal chunk read each other, so they come out together when the
+        chunk's last frame arrives (n = `causal_chunk_frames`), and n = 0 before that: frame j
+        of a k-frame chunk waits (k - j) * 80 ms.
+        """
         if state.mel is not None and state.mel.shape[1] == self.chunk_frames * MEL_PER_FRAME:
             state.mel = None
         state.mel = mel if state.mel is None else torch.cat([state.mel, mel], dim=1)
         index = state.mel.shape[1] // MEL_PER_FRAME - 1
         x = self._convolve(state.mel)[:, -1:] + self.positions[index].to(mel.dtype)
+        state.pending = x if state.pending is None else torch.cat([state.pending, x], dim=1)
+        if state.pending.shape[1] < self.causal_chunk_frames:
+            return x[:, :0]
+        return self._release(state)
+
+    @torch.no_grad()
+    def flush(self, state: StreamState) -> torch.Tensor | None:
+        """End of input: the frames of a last, incomplete chunk, (B, n, dim), as the parallel
+        pass gives them. `None` if nothing was pushed."""
+        if state.pending is None or state.pending.shape[1] == 0:
+            return state.pending
+        return self._release(state)
+
+    def _release(self, state: StreamState) -> torch.Tensor:
+        x, cached_frames = state.pending, 0
         keep = self.window_frames - 1
         for i, layer in enumerate(self.layers):
             q, k, v = layer.self_attn.split(layer.self_attn_layer_norm(x))
             if state.keys[i] is not None:
+                cached_frames = state.keys[i].shape[2]
                 k = torch.cat([state.keys[i], k], dim=2)
                 v = torch.cat([state.values[i], v], dim=2)
-            x = x + layer.self_attn.merge(F.scaled_dot_product_attention(q, k, v))
+            # Same rule as the parallel pass: a frame reads its chunk and `keep` frames back.
+            query = torch.arange(x.shape[1], device=x.device)[:, None] + cached_frames
+            key = torch.arange(k.shape[2], device=x.device)[None, :]
+            x = x + layer.self_attn.merge(
+                F.scaled_dot_product_attention(q, k, v, attn_mask=query - key <= keep)
+            )
             x = layer.feed_forward(x)
             state.keys[i], state.values[i] = k[:, :, -keep:], v[:, :, -keep:]
             if keep == 0:
                 state.keys[i] = state.values[i] = None
-        return self.ln_post(x)[:, 0]
+        state.pending = state.pending[:, :0]
+        return self.ln_post(x)
 
 
 def load_aut_weights(tower: StreamingAuTTower, model_dir: str, prefix: str = "thinker.audio_tower.") -> None:
