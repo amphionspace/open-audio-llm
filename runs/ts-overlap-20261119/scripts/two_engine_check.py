@@ -94,8 +94,9 @@ def main():
             continue
         wav, where = it["players"][-1]["audio"]["path"], ""
         ref = words(answer if language != "None" else "")
-        if "-ts_asr" in it["id"]:
-            clean = Path(a.audit_dir) / "clean" / f"{it['id']}.wav"
+        sample = it.get("title", it["id"])  # renders since open-audio-llm #382: id = <page>-<sample ID>, sample ID in title
+        if "-ts_asr" in sample:
+            clean = Path(a.audit_dir) / "clean" / f"{sample}.wav"
             if not a.all or (ref and not clean.exists()):
                 todo.append(it["id"]); continue
             if ref:  # the answer is everything the target says: all of the target track
