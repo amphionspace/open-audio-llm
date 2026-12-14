@@ -1,5 +1,6 @@
 # tasks/43：由 t32-ce-data-noctx-r7.yaml 派生，只去掉加噪源里的远场单 / 双 / 三人说话（听得清的人声不能当背景，
-# docs/guides/empty-audio.md 12-13 修订），并让已混好背景的两个池子不再二次加噪；其余逐字相同。
+# docs/guides/empty-audio.md 12-13 修订），并让已混好背景的两个池子不再二次加噪；12-14 再去掉 yodas_ar 两项（普通识别、热词）：
+# 听审里约一半答案不是逐字转写（翻译字幕、方言改写成标准语、音乐配文字），数据线清洗出新版本后再换回；其余逐字相同。
 augmentation:
   enrollment_noise_snr_db:
   - 10.0
@@ -178,13 +179,6 @@ train:
   require_clean_pass: true
   weight: 11896
   exclude_records: /workspace/data/ts-overlap-20261119/task32-stage2/exclude-r7-ar-empty-audio/mgb2-exclude.txt
-- dataset_id: yodas_ar
-  version: ar-train-lid-20261130
-  split: train
-  task: asr
-  require_clean_pass: true
-  weight: 11896
-  exclude_records: /workspace/data/ts-overlap-20261119/task32-stage2/exclude-r7-ar-empty-audio/yodas_ar-exclude.txt
 - dataset_id: masc
   version: ar-train-lid-20261130
   split: train
@@ -230,14 +224,6 @@ train:
   include_records: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/records/include-hotwords-mgb2@ar-train-v1-20261128-train.txt
   weight: 17539
   exclude_records: /workspace/data/ts-overlap-20261119/task32-stage2/exclude-r7-ar-empty-audio/mgb2-exclude.txt
-- dataset_id: yodas_ar
-  version: ar-train-lid-20261130
-  split: train
-  task: asr_hotwords
-  require_clean_pass: true
-  include_records: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/records/include-hotwords-yodas_ar@ar-train-lid-20261130-train.txt
-  weight: 17538
-  exclude_records: /workspace/data/ts-overlap-20261119/task32-stage2/exclude-r7-ar-empty-audio/yodas_ar-exclude.txt
 - dataset_id: masc
   version: ar-train-lid-20261130
   split: train

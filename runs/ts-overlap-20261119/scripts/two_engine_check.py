@@ -6,7 +6,14 @@ answer is compared with both (the user's two-engine rule of 2026-12-04, as word 
 - target-speaker samples (the mixture also holds others): the share of answer words found in order in each engine's
   output; >= MIN_COVER in both -> consistent, else unverifiable.
 Writes answers in the amphion-data review format (choices of data_streams.AUDIT_CHOICES) with the evidence in the note.
-usage: two_engine_check.py AUDIT_DIR QWEN_URL OUT.json [--language Arabic] [--device cuda:0]
+--all (12-13, the paired / second audit): every plain ASR / hotword sample in any language (language from the answer);
+only samples both engines confirm (or both leave empty for an empty answer) get an answer; the rest, and every
+target-speaker sample, are left for a person or GPT-6.3 (written to OUT.todo.json). Answers under 5 words are compared
+by characters (one spelling or word-split difference made a 2-word Arabic answer "unverifiable" before).
+12-14: target-speaker samples are checked too where the audit kept the target track before mixing (AUDIT_DIR/clean/<id>.wav,
+catalog_audit_samples.py): a non-empty answer like plain ASR on that track; an empty answer on the mixture, only when
+both engines hear nobody at all.
+usage: two_engine_check.py AUDIT_DIR QWEN_URL OUT.json [--language Arabic | --all] [--device cuda:0]
 """
 import argparse
 import base64
@@ -19,8 +26,13 @@ MAX_WER, MIN_COVER = 0.3, 0.7
 DIACRITICS = re.compile(r"[ً-ْٰـ]")
 
 
+WHISPER = {"Arabic": "arabic", "Chinese": "chinese", "English": "english", "Spanish": "spanish", "Portuguese": "portuguese"}
+
+
 def words(text):
     t = DIACRITICS.sub("", text or "")
+    if re.search(r"[一-鿿]", t):
+        return re.findall(r"[一-鿿]|[a-z0-9']+", t.lower())
     t = re.sub("[أإآ]", "ا", t).replace("ى", "ي").replace("ة", "ه")
     return re.findall(r"[\w']+", t.lower())
 
@@ -65,6 +77,7 @@ def main():
     p.add_argument("qwen_url")
     p.add_argument("out")
     p.add_argument("--language", default="Arabic")
+    p.add_argument("--all", action="store_true")
     p.add_argument("--device", default="cuda:0")
     a = p.parse_args()
     from transformers import pipeline
@@ -72,31 +85,43 @@ def main():
     asr = pipeline("automatic-speech-recognition", model="openai/whisper-large-v3", device=a.device, torch_dtype="auto")
     items = json.load(open(Path(a.audit_dir) / "review-spec.json"))["items"]
     answers, rows = {}, []
+    todo = []
     for it in items:
-        answer = it["context"].split("\n")[0].split("<asr_text>", 1)[-1]
-        if f"language {a.language}" not in it["context"].split("\n")[0]:
+        head = it["context"].split("\n")[0]
+        answer = head.split("<asr_text>", 1)[-1]
+        language = head.split("language ", 1)[-1].split("<", 1)[0] if "language " in head else ""
+        if not a.all and language != a.language:
             continue
-        wav = it["players"][-1]["audio"]["path"]
-        w = asr(wav, generate_kwargs={"language": a.language.lower(), "task": "transcribe"}, return_timestamps=True)["text"]
-        q = qwen(a.qwen_url, wav, a.language)
-        ref, hw, hq = words(answer), words(w), words(q)
+        wav, where = it["players"][-1]["audio"]["path"], ""
+        ref = words(answer if language != "None" else "")
         if "-ts_asr" in it["id"]:
-            cw, cq = cover(ref, hw), cover(ref, hq)
-            ok = cw >= MIN_COVER and cq >= MIN_COVER
-            choice = "答案与音频一致" if ok else "听不清 / 不该进训练"
-            note = f"TS：答案词在 Whisper / Qwen3-ASR 输出里按序找到 {cw:.0%} / {cq:.0%}"
-        else:
-            ew, eq, ewq = wer(ref, hw), wer(ref, hq), wer(hw, hq)
-            if ew <= MAX_WER and eq <= MAX_WER:
-                choice = "答案与音频一致"
-            elif ewq <= MAX_WER:
-                choice = "文字有错"
+            clean = Path(a.audit_dir) / "clean" / f"{it['id']}.wav"
+            if not a.all or (ref and not clean.exists()):
+                todo.append(it["id"]); continue
+            if ref:  # the answer is everything the target says: all of the target track
+                wav, where = str(clean), "混音前目标原句，"
             else:
-                choice = "听不清 / 不该进训练"
-            note = f"WER 答案对 Whisper {ew:.2f}、对 Qwen3-ASR {eq:.2f}，两引擎之间 {ewq:.2f}"
-        answers[it["id"]] = {"choice": choice, "note": note}
-        rows.append({"id": it["id"], "answer": answer, "whisper": w, "qwen3_asr": q, **answers[it["id"]]})
-        print(it["id"], choice, note, flush=True)
+                where = "混音（没人说话才算目标不在），"
+        kw = {"task": "transcribe"} | ({"language": WHISPER[language]} if language in WHISPER else {})
+        w = asr(wav, generate_kwargs=kw, return_timestamps=True)["text"]
+        q = qwen(a.qwen_url, wav, language)
+        hw, hq = words(w), words(q)
+        if not ref:
+            ok = not hw and not hq
+            note = f"{where}空答案：Whisper {len(hw)} 词、Qwen3-ASR {len(hq)} 词"
+        else:
+            if len(ref) < 5:  # short answers: by characters
+                ref, hw, hq = list("".join(ref)), list("".join(hw)), list("".join(hq))
+            ew, eq = wer(ref, hw), wer(ref, hq)
+            ok = ew <= MAX_WER and eq <= MAX_WER
+            note = f"{where}错误率 答案对 Whisper {ew:.2f}、对 Qwen3-ASR {eq:.2f}"
+        rows.append({"id": it["id"], "answer": answer, "whisper": w, "qwen3_asr": q, "ok": ok, "note": note})
+        if ok:
+            answers[it["id"]] = {"choice": "答案与音频一致", "note": "两引擎：" + note}
+        else:
+            todo.append(it["id"])
+        print(it["id"], "ok" if ok else "todo", note, flush=True)
+    Path(a.out).with_suffix(".todo.json").write_text(json.dumps(todo))
     Path(a.out).write_text(json.dumps({"answers": answers}, ensure_ascii=False, indent=1))
     Path(a.out).with_suffix(".detail.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
 
