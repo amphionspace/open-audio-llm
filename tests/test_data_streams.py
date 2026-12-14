@@ -65,6 +65,40 @@ def test_failed_listening_audit_blocks(tmp_path):
     assert any("audit failed" in p for p in ds.stream_problems(stream(gen, audit={"path": str(out / "audit.json")})))
 
 
+def test_answers_are_bound_to_one_render(tmp_path):
+    gen = generator(tmp_path)
+    first, result = audit(tmp_path, gen)
+    answers = json.loads((tmp_path / "answers.json").read_text())
+    answers["page"] = result["page"]
+    saved = tmp_path / "saved.json"
+    saved.write_text(json.dumps(answers))
+    assert ds.check_audit(first, [saved])["pass"]
+    second = tmp_path / "second"
+    ds.render_audit(f"{gen}:samples", [gen], 60, 1, second)
+    with pytest.raises(ValueError, match="another audit page"):
+        ds.check_audit(second, [saved])
+    saved.write_text(json.dumps(answers["answers"]))
+    with pytest.raises(ValueError, match="unknown sample IDs"):
+        ds.check_audit(second, [saved])
+    del result["page"]
+    (first / "audit.json").write_text(json.dumps(result))
+    assert any("no render identity" in problem for problem in ds.stream_problems(stream(gen, audit=first / "audit.json")))
+
+
+def test_duplicate_samples_cannot_inflate_audit_size(tmp_path):
+    gen = generator(tmp_path)
+    out, _ = audit(tmp_path, gen)
+    review = out / "review-spec.json"
+    spec = json.loads(review.read_text())
+    spec["items"] = [spec["items"][0]] * 60
+    review.write_text(json.dumps(spec))
+    with pytest.raises(ValueError, match="Duplicate"):
+        ds.check_audit(out, [tmp_path / "answers.json"])
+    gen.write_text(gen.read_text().replace("f's{i:02d}'", "'repeated'"))
+    with pytest.raises(ValueError, match="Duplicate"):
+        ds.render_audit(f"{gen}:samples", [gen], 60, 1, tmp_path / "repeated")
+
+
 def test_training_uses_audited_streams_from_the_execution_record(tmp_path, capsys, monkeypatch):
     gen = generator(tmp_path)
     audit(tmp_path, gen)
@@ -162,6 +196,52 @@ def test_invalid_manifest_lists_are_rejected(tmp_path, manifests):
     data.write_text(yaml.safe_dump({"train": {"manifests": manifests}}))
     with pytest.raises(ValueError, match="train.manifests"):
         ds.catalog_risks(data)
+
+
+def test_training_risks_include_augmentation_and_meeting_sources(tmp_path, monkeypatch):
+    import audio_data_contract as adc
+
+    source = {"dataset_id": "speech", "version": "1", "split": "train"}
+    roles = ["noise_sources", "rir_sources", "nonspeech_sources", "floor_sources", "interference_sources"]
+    meeting = {"material": source, "noise_sources": [source], "rir_sources": [source]}
+    config = {role: [source] for role in roles}
+    config.update(catalog="catalog", train=[{**source, "online_meeting": meeting}], validation=[source])
+    path = tmp_path / "data.yaml"
+    path.write_text(yaml.safe_dump(config))
+    monkeypatch.setattr(adc, "load_catalog", lambda path: None)
+    monkeypatch.setattr(adc, "provenance_of", lambda *args, **kwargs: adc.Provenance(
+        key="speech@1", split="train", declared=True, audio_construction=("real_recording",),
+        text_source=("human",), speaker_source=("human",), listening={}, allowed_uses=()))
+    risks = ds.catalog_risks(path)["not_for_training"]
+    assert risks.count("speech@1") == 1
+    assert set(risks[1:]) == {f"{role}: speech@1" for role in [
+        *roles, "online_meeting.material", "online_meeting.noise_sources", "online_meeting.rir_sources"]}
+
+
+@pytest.mark.parametrize("field", ["arguments", "repeated_arguments", "positional"])
+def test_trainer_data_config_cannot_bypass_declaration(tmp_path, field):
+    data = tmp_path / "aux.yaml"
+    data.write_text("train: {manifests: [speech.jsonl]}\n")
+    values = [str(data)]
+    task = {"kind": "train", field: values if field == "positional" else {"--aux": values}}
+    assert "no data_streams entry declares" in ds.launch_problems({"task": task})[0]
+
+
+def test_carry_requires_exact_prior_input_and_matching_generator(tmp_path):
+    gen = generator(tmp_path)
+    data = tmp_path / "data.yaml"
+    data.write_text("train: []\n")
+    prior = tmp_path / "effective.yaml"
+    (tmp_path / "status.json").write_text(json.dumps({"execution": "completed"}))
+    current = stream(gen, data_config=str(data), carried_from=str(prior))
+    prior.write_text(yaml.safe_dump({"parameters": {"config": f"{data}.bak"}}))
+    assert ds._carried({**current, "online": False, "generator": None}) is not True
+    old = stream(gen, data_config=str(data))
+    prior.write_text(yaml.safe_dump({"task": {"kind": "train"}, "data_streams": [old]}))
+    assert ds._carried(current) is True
+    old["generator"]["sha256"] = "different"
+    prior.write_text(yaml.safe_dump({"task": {"kind": "train"}, "data_streams": [old]}))
+    assert ds._carried(current) is not True
 
 
 def test_trainer_data_configs_must_be_declared_and_carried_streams_skip_only_the_gain_proof(tmp_path):

@@ -124,6 +124,8 @@ def stream_problems(stream):
             problems.append(f"data stream {name}: needs a listening audit of its rendered samples ({problem})")
         elif not audit.get("pass"):
             problems.append(f"data stream {name}: listening audit failed ({audit.get('summary')})")
+        elif not audit.get("page"):
+            problems.append(f"data stream {name}: listening audit has no render identity; render and check a new batch")
         elif sha and audit.get("generator_sha256") != sha:
             problems.append(f"data stream {name}: the audit heard another version of the generator")
     carried = _carried(stream)
@@ -163,6 +165,22 @@ def manifest_files(section, sources):
     return files
 
 
+def _training_sources(config):
+    for source in config.get("train", []):
+        yield "train", source
+        meeting = source.get("online_meeting")
+        if meeting:
+            yield "online_meeting.material", meeting["material"]
+            for noise in meeting.get("noise_sources", []):
+                yield "online_meeting.noise_sources", noise
+            if meeting.get("dry_prob", 0) < 1:
+                for room in meeting.get("rir_sources", []):
+                    yield "online_meeting.rir_sources", room
+    for role in ("noise_sources", "rir_sources", "nonspeech_sources", "floor_sources", "interference_sources"):
+        for source in config.get(role, []):
+            yield role, source
+
+
 def catalog_risks(data_config, *, cache_steps=()):
     """Training risks by source, treating raw manifests as having no declared provenance."""
     path = Path(data_config).resolve()
@@ -200,17 +218,17 @@ def catalog_risks(data_config, *, cache_steps=()):
             for manifest in manifest_paths(catalog, roots, source):
                 manifest.stat()
     risks = {}
-    for item in config.get("train", []):
+    for role, item in _training_sources(config):
         key = f"{item['dataset_id']}@{item['version']}"
+        if role != "train":
+            key = f"{role}: {key}"
         for risk in adc.provenance_of(catalog, item["dataset_id"], item["version"], split=item.get("split")).training_risks():
             risks.setdefault(risk, []).append(key)
     return risks
 
 
 def _carried(stream):
-    """True when the stream is carried over unchanged from an earlier completed training (``carried_from``: its
-    effective.yaml uses the same data config or generator): a new synthetic stream must show a real-data gain, a stream
-    that already trained earlier rounds keeps its listening audit but not that proof. Otherwise None or a problem."""
+    """Match a completed training's stream, or an exact offline input in a pre-declaration record."""
     source = stream.get("carried_from")
     source = source.get("path") if isinstance(source, dict) else source  # {path: ...} is resolved to a string
     if not source:
@@ -221,11 +239,31 @@ def _carried(stream):
     status = p.parent / "status.json"
     if not status.is_file() or json.loads(status.read_text()).get("execution") != "completed":
         return f"carried_from {p} is not a completed execution record"
-    text = p.read_text()
+    from .run_config import load_effective_config
+
+    try:
+        previous = load_effective_config(p.parent, allow_parameters_only=True)
+    except (OSError, ValueError) as exc:
+        return f"carried_from {p}: {exc}"
+    if p.name != "effective.yaml" or previous.get("task", {}).get("kind", "train") != "train":
+        return f"carried_from {p} is not a training configuration"
     base = stream.get("derived_from")  # an earlier data config this one changes only by taking noise away
-    marks = [base or stream.get("data_config"), (stream.get("generator") or {}).get("sha256")]
-    if not any(m and str(m) in text for m in marks):
-        return f"carried_from {p} does not use this stream's data config or generator"
+    data = base or stream.get("data_config")
+    generator = (stream.get("generator") or {}).get("sha256")
+    if previous.get("data_streams"):
+        matches = any(
+            all(old.get(key) == stream.get(key) for key in ("name", "online", "answer", "text_source"))
+            and _as_set(old.get("construction")) == _as_set(stream.get("construction"))
+            and old.get("data_config") == data
+            and (old.get("generator") or {}).get("sha256") == generator
+            for old in previous["data_streams"]
+        )
+    else:
+        matches = not stream.get("online") and data and (
+            data == (previous.get("data") or {}).get("config") or data in _trainer_data_paths(previous)
+        )
+    if not matches or not (data or generator):
+        return f"carried_from {p} does not match this stream's data config and generator"
     if base:
         return _derived_problem(base, stream.get("data_config")) or True
     return True
@@ -265,6 +303,12 @@ def _data_config_paths(value):
             yield value
 
 
+def _trainer_data_paths(config):
+    task = config.get("task", {})
+    return _data_config_paths([config.get("parameters"), task.get("arguments"),
+                               task.get("repeated_arguments"), task.get("positional")])
+
+
 def launch_problems(config):
     """Problems of a training task's data streams and data risks (run_config.load_config); empty when it may launch."""
     if config["task"].get("kind") != "train":
@@ -278,7 +322,7 @@ def launch_problems(config):
         names.add(stream.get("name"))
     # A trainer's own data configs (passed as task parameters or arguments) are loss-producing streams too.
     declared = {str(Path(s["data_config"]).resolve()) for s in config.get("data_streams") or [] if s.get("data_config")}
-    own = {str(Path(p).resolve()) for p in _data_config_paths([config.get("parameters"), config["task"].get("arguments")])}
+    own = {str(Path(p).resolve()) for p in _trainer_data_paths(config)}
     own.discard(str(Path((config.get("data") or {}).get("config") or "/nonexistent").resolve()))
     for path in sorted(own - declared):
         problems.append(f"the trainer reads data config {path}, which no data_streams entry declares")
@@ -349,22 +393,34 @@ def render_audit(spec, files, n, seed, out):
     out = Path(out)
     (out / "audio").mkdir(parents=True, exist_ok=False)
     items = []
-    for sample in _generator(spec)(n=n, seed=seed):
-        wav = out / "audio" / f"{sample['id']}.wav"
+    seen = set()
+    generator_sha = digest(files)
+    batch = hashlib.sha256(json.dumps([spec, generator_sha, seed]).encode())
+    for number, sample in enumerate(_generator(spec)(n=n, seed=seed), 1):
+        sample_id = str(sample["id"])
+        if sample_id in seen:
+            raise ValueError(f"Duplicate audit sample ID: {sample_id}")
+        seen.add(sample_id)
+        wav = out / "audio" / f"sample-{number}.wav"
         sf.write(wav, sample["audio"], sample.get("sample_rate", 16000))
         lines = [f"训练答案：{sample['answer']}", f"模式：{sample.get('mode', '')}"]
         lines += [f"  {s['start']:.1f}s {s['speaker']}：{s['text']}" for s in sample.get("segments", [])]
         players = [{"label": "训练样本", "audio": {"path": str(wav)}}]
         if sample.get("enrollment") is not None:
-            enroll = out / "audio" / f"{sample['id']}-enroll.wav"
+            enroll = out / "audio" / f"sample-{number}-enroll.wav"
             sf.write(enroll, sample["enrollment"], sample.get("sample_rate", 16000))
             players.insert(0, {"label": "注册音", "audio": {"path": str(enroll)}})
-        items.append({"id": sample["id"], "title": sample["id"], "context": "\n".join(lines), "players": players,
+        batch.update(digest(player["audio"]["path"] for player in players).encode())
+        items.append({"id": sample_id, "title": sample_id, "context": "\n".join(lines), "players": players,
                       "question": "训练答案和你听到的一致吗？（各选项的意思见页首说明）", "choices": AUDIT_CHOICES})
-    meta = {"generator": spec, "files": [str(f) for f in files], "generator_sha256": digest(files), "n": len(items),
+    batch.update(json.dumps(items, sort_keys=True).encode())
+    page = f"stream-audit-{batch.hexdigest()[:24]}"
+    for item in items:
+        item["id"] = f"{page}-{item['id']}"
+    meta = {"generator": spec, "files": [str(f) for f in files], "generator_sha256": generator_sha, "n": len(items), "page": page,
             "seed": seed, "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
     (out / "audit-meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1))
-    spec_json = {"id": f"stream-audit-{Path(spec.split(':')[0]).stem}", "title": "训练流抽样听审：答案和音频是否一致",
+    spec_json = {"id": page, "title": "训练流抽样听审：答案和音频是否一致",
                  "intro": AUDIT_INTRO,
                  "choices": AUDIT_CHOICES, "note_hint": "错在哪", "items": items}
     (out / "review-spec.json").write_text(json.dumps(spec_json, ensure_ascii=False, indent=1))
@@ -389,11 +445,21 @@ def check_audit(out, answers, max_bad=MAX_BAD, min_heard=MIN_HEARD):
     """stream-audit result from the answers (amphion-data review answers.json, or {id: {"choice"}}) of the render."""
     out = Path(out)
     meta = json.loads((out / "audit-meta.json").read_text())
-    items = [i["id"] for i in json.loads((out / "review-spec.json").read_text())["items"]]
+    review = json.loads((out / "review-spec.json").read_text())
+    page = meta.get("page")
+    items = {item["id"] for item in review["items"]}
+    if not page or review.get("id") != page or not all(item.startswith(f"{page}-") for item in items):
+        raise ValueError("Audit metadata and review must belong to the same render; re-render legacy batches")
+    if len(items) != len(review["items"]) or len(items) != meta["n"]:
+        raise ValueError("Duplicate or missing audit sample IDs")
     heard = {}
     for path in answers:
         data = json.loads(Path(path).read_text())
+        if data.get("page", page) != page:
+            raise ValueError(f"{path}: answers belong to another audit page")
         data = data.get("answers", data)
+        if not items.issuperset(data):
+            raise ValueError(f"{path}: unknown sample IDs for this audit page")
         for k, v in data.items():
             # Several listeners on one item: the most severe verdict counts, so a later file can never downgrade an
             # error; to overrule a false alarm, settle it into one answers file and pass only that.
@@ -406,7 +472,7 @@ def check_audit(out, answers, max_bad=MAX_BAD, min_heard=MIN_HEARD):
     # (Clopper-Pearson) of bad / heard has to be <= max_bad (0 of 59, 1 of 93, 2 of 124, ... 8 of ~300).
     upper = upper_bound(bad, len(judged))
     passed = len(items) >= min_heard and len(judged) == len(items) and upper <= max_bad
-    result = {"kind": "stream-audit", "pass": passed, "generator_sha256": meta["generator_sha256"],
+    result = {"kind": "stream-audit", "pass": passed, "page": page, "generator_sha256": meta["generator_sha256"],
               "n_items": len(items), "n_heard": len(judged), "bad": bad, "minor": minor,
               "upper_bound_95": round(upper, 4),
               "summary": f"{len(judged)}/{len(items)} heard, {bad} gating errors, {minor} isolated word slips, "
