@@ -1,12 +1,12 @@
 """Listening-audit samples of a trainer-owned catalog data config, drawn and rendered by the trainer's own data code
-(code-v7 CatalogSwiftDataset and its training sampler, no encoding): what the model is really fed, with its answer.
+(code-v8 CatalogSwiftDataset and its training sampler, no encoding): what the model is really fed, with its answer.
 Generator for open_audio_llm.data_streams.render_audit (FILE:samples); the data config comes from AUDIT_DATA_CONFIG.
 With AUDIT_CLEAN_DIR, online-mixed target-speaker samples also leave the target track before mixing there (<id>.wav,
 the training clean-teacher track; keeping it does not change the sample), so the answer can be checked on it. Training
 keeps no such track for one-speaker source records (scene pool "1spk": the slot is the target utterance itself, mixed
 with drawn interferers); for those the target as build_mixture placed it is kept (before level and noise).
 The mode line also names the augmentation noise clip(s) mixed in, so a sound that the answer misses can be traced.
-usage: run_catalog_audit.sh (loads main's data_streams.py by path, code-v7 on PYTHONPATH)"""
+usage: run_catalog_audit.sh (loads main's data_streams.py by path, code-v8 on PYTHONPATH)"""
 import os
 
 import numpy as np

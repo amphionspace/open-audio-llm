@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # tasks/43 (from launch_t42.sh): launch configs/train-t43-a07-nodlg.yaml on one ACP node through the CURRENT open-audio-llm
-# launcher (shared main: evidence and data stream gates, #190/#322/#347; adc with provenance_of), not code-v7's:
+# launcher (shared main: evidence and data stream gates, #190/#322/#347; adc with provenance_of), not code-v8's:
 # 1. submit; admit its pods on the W&B forwarder in the background (training never waits on W&B);
 # 2. first checkpoint (25%): Tdtech badcase v4 incl. owner mode on a 4-GPU ACP node (job_t42_lineage_submit.sh, MODEL_DIR);
 # 3. 800 steps before the end, submit the delivery gate v3 (job_dv3_submit.sh) and cache the last checkpoint as
