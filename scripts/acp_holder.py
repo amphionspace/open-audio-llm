@@ -1,4 +1,4 @@
-"""Hold ACP capacity for this project: keep NODES nodes busy with AmphionASR- jobs (docs/guides/acp.md "本项目的占用规则").
+"""Hold ACP capacity for this project with AmphionASR- jobs.
 
 Polls the pool; when this project's jobs hold fewer than --nodes nodes and a whole node is idle, submits one
 GPU-burning holder job (scripts/gpu_hold.py) (display name AmphionASR-<--name-stem>-h<HHMM>-free: the suffix marks it as idle
@@ -20,8 +20,6 @@ from open_audio_llm.cluster import JOB_PREFIX, LEGACY_JOB_PREFIX, refresh_sco, s
 from open_audio_llm.run_config import resolve_values
 
 GPUS_PER_NODE = 8
-# User, 2026-11-16: holder jobs end in -free so they read as idle capacity at a glance; AmphionASR as a whole
-# takes at most three nodes (raised from two the same day).
 FREE_SUFFIX = "-free"
 MAX_NODES = 3
 
