@@ -3,6 +3,7 @@
 # 12-14：asr_distant_talk_pool 空答案来源加排除名单（数据线 12-14：能听出原话的 2,161 条）。
 # 12-14：加噪源和空目标源里的 babble_noise_train 从 v1-20261017（5–20 人、无混响，登记写明“可能听得清某句话”）换成 v2-20261024（16–24 人、房间混响，听不出内容）。
 # 12-14 第三轮数据修复（数据线 RESULT-round3.md）：会议单人切片（AliMeeting、AISHELL-4、AMI）去掉与别人说话重叠的；AISHELL-2、RAMC 句级和以 AISHELL-2 为目标句的 5 个中文场景池去掉两个引擎都不同意原标的句子；RAMC 长窗口不动。已有排除名单的取并集，放在 task43-stage2-a07/excl-r4/（apply_round3.py）。
+# 12-14 babble（数据线 RESULT-round3-babble.md）：ts_nonspeech_pool、asr_babble_speech_pool 的 babble 版本去掉两个引擎能听出词的片段（门槛 0.2，宁多去不漏）；阿语混合池与原评测隔离名单取并集。
 augmentation:
   enrollment_noise_snr_db:
   - 10.0
@@ -708,18 +709,21 @@ train:
   task: asr
   version: babble-20261024-final-v1-20261120
   weight: 1.5
+  exclude_records: /workspace/data/datasets/ts_nonspeech_pool/versions/babble-20261024-final-v1-20261120/exclude-records-babble-intelligible.txt
 - dataset_id: asr_babble_speech_pool
   replay_kl: false
   split: zh
   task: asr
   version: v1-20261024-punc-20261102-final-v4-20261127
   weight: 0.75
+  exclude_records: /workspace/data/datasets/asr_babble_speech_pool/versions/v1-20261024-punc-20261102-final-v4-20261127/exclude-records-babble-intelligible.txt
 - dataset_id: asr_babble_speech_pool
   replay_kl: false
   split: en
   task: asr
   version: v1-20261024-punc-20261102-final-v4-20261127
   weight: 0.75
+  exclude_records: /workspace/data/datasets/asr_babble_speech_pool/versions/v1-20261024-punc-20261102-final-v4-20261127/exclude-records-babble-intelligible.txt
 - dataset_id: asr_distant_talk_pool
   nonspeech:
     level_dbfs: &id001
@@ -2587,11 +2591,13 @@ train:
   task: asr
   version: es-babble-20261110
   weight: 0.75
+  exclude_records: /workspace/data/datasets/ts_nonspeech_pool/versions/es-babble-20261110/exclude-records-babble-intelligible.txt
 - dataset_id: asr_babble_speech_pool
   split: es
   task: asr
   version: es-v1-20261110-final-v1-20261120
   weight: 0.75
+  exclude_records: /workspace/data/datasets/asr_babble_speech_pool/versions/es-v1-20261110-final-v1-20261120/exclude-records-babble-intelligible.txt
 - dataset_id: talcs
   split: train
   version: clean-dual-qwen-moss-v1-20261009

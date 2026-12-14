@@ -113,5 +113,6 @@
 - **数据线的两个待定（`QUESTIONS-round3.md`），交付线定**：
   1. RAMC 长窗口（allspk-asr / allspk-ts / turn-taking）不按源错字整窗排除。按新的分类别判法，源文本个别错字属“零散字词错”，不挡起训；窗口名单准确率约一半，会去掉 37–65% 的窗口。第四轮听审若在 RAMC 窗口里见到计入门槛的错，再用这三份名单。
   2. 会议切片维持 0.1 秒门槛。第四轮若在 AISHELL-4 / AMI 单人切片里见到漏转短插话，再整体停用、改用 allspk-asr。
-- **还差**：babble 空目标池名单（数据线 `RESULT-round3-babble.md`）；MASC 逐字版要等 #467 合并、注册表同步后才能渲染。
+- **babble**（数据线 `RESULT-round3-babble.md`，adc #469）：三个空目标池和三个背景人声池的 babble 版本加“能听出词”名单（zh+en 2,826、es 828、ar 163 条），门槛按数据线取 0.2（偶然对上的约四分之一到四成，每池多去几百条，宁多去不漏）。CE 100 在名单里。
+- **还差**：MASC 逐字版要等 #467 合并、注册表同步后才能渲染。GPT-6.3 评审接线通过（`task43-stage2-a07/review-r4-config/review.md`），提醒渲染前用 `prebuild_index4.sh` 预建索引。
 - **已知残留**：Emilia2 的答案出自 Qwen3-ASR，核对实际只靠 whisper；CE 029 这类筛不出，第四轮可能再碰到。
