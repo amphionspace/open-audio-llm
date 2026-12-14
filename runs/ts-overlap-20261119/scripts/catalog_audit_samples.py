@@ -34,4 +34,4 @@ def samples(n, seed):
         else:
             audio, enroll = _wave(s["audios"][-1]), None
         yield {"id": f"{k:03d}-{s.get('task', '')}", "audio": audio, "enrollment": enroll, "sample_rate": 16000,
-               "answer": answer, "segments": [], "mode": f"{s.get('task', '')} | {system[:80]}"}
+               "answer": answer, "segments": [], "mode": f"{s.get('task', '')} | {s.get('dataset_id', '')} | {system[:80]}"}
