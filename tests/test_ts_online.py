@@ -201,6 +201,33 @@ def test_quiet_enrollment_is_turned_down_over_an_unchanged_floor():
     assert rng.random() == random.Random(0).random()  # off by default: the random stream is unchanged
 
 
+def test_augmented_enrollment_still_points_at_the_enrolled_speaker():
+    from open_audio_llm.data.ts_online import (ENROLLMENT_MIN_SIR_DB, ENROLLMENT_MIN_SNR_DB, degrade_enrollment,
+                                               speech_level)
+
+    # A quiet far-field meeting enrollment: faint speech (-50 dBFS) in room noise, as in the task 43 replay item 048.
+    rng = np.random.default_rng(0)
+    speech = _tone(220, seconds=2, amplitude=10 ** (-50 / 20) * 2 ** 0.5)
+    speech[SR // 2 : SR] = 0  # a pause, so the level is the speech's and not the clip's
+    far = speech + (10 ** (-70 / 20) * rng.standard_normal(len(speech))).astype(np.float32)
+    db = lambda added: 20 * np.log10(speech_level(far, SR) / speech_level(added, SR))
+    # A leaked speaker drawn at 0 dB against a noise-dominated RMS is held ENROLLMENT_MIN_SIR_DB below the speech.
+    config = OnlineMixConfig(enrollment_contam_prob=1.0, enrollment_contam_sir_db=(0, 0))
+    leaked = contaminate_enrollment(random.Random(0), far, config, lambda r, sr: _tone(120, 3, 0.3), SR) - far
+    assert db(leaked) == pytest.approx(ENROLLMENT_MIN_SIR_DB, abs=0.1)
+    # Turned down 25 dB over an absolute -35 dBFS floor, the speech would sit 40 dB under it; the floor gives way.
+    config = OnlineMixConfig(enrollment_quiet_prob=1.0, enrollment_quiet_db=(-25, -25), floor_dbfs=(-35, -35),
+                             floor_kinds=(1.0, 0.0, 0.0))
+    quiet = 10 ** (-25 / 20) * far
+    floor = degrade_enrollment(random.Random(0), far, config, None, SR) - quiet
+    assert 20 * np.log10(speech_level(quiet, SR) / speech_level(floor, SR)) == pytest.approx(ENROLLMENT_MIN_SNR_DB, abs=0.1)
+    # A noisy lead-in is held under the speech too.
+    config = OnlineMixConfig(enrollment_lead_silence_prob=1.0, enrollment_lead_silence_seconds=(1, 1),
+                             floor_dbfs=(-35, -35), floor_kinds=(1.0, 0.0, 0.0))
+    lead = degrade_enrollment(random.Random(0), far, config, None, SR)[:SR]
+    assert db(lead) >= ENROLLMENT_MIN_SNR_DB - 0.1
+
+
 @pytest.mark.parametrize("bad", [{"entry_prob": 1.5}, {"lead_seconds": (3, 1)}, {"floor_kinds": (0.5, 0.5, 0.5)},
                                  {"nonspeech_seconds": (0, 5)}, {"clip_prob": -0.1},
                                  {"enrollment_quiet_prob": 1.5}, {"enrollment_quiet_db": (-5, -20)}])
