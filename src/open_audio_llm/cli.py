@@ -691,6 +691,8 @@ def run_recipe(path, resume=None, dry_run=False):
                 problems = data_risk_problems(config, before_submission=True)
                 if problems:
                     error = "Data stream gate: " + "; ".join(problems)
+                    if resume:
+                        raise ValueError(error)
                     write_json(attempt / "status.json", {"execution": "failed", "error": error, "ended": now()})
                     print(error, file=sys.stderr)
                     return 2
