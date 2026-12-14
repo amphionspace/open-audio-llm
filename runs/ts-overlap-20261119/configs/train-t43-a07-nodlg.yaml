@@ -53,8 +53,8 @@ parameters:
   init_model: /workspace/data/ts-overlap-20261119/task43-stage2-a07/base-a07
   # same dir: export() links <export_base>/mtp and copies its untrained tensors (README "待定" 2).
   export_base: /workspace/data/ts-overlap-20261119/task43-stage2-a07/base-a07
-  ce_data: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/t32-ce-data-noctx-r7.yaml
-  replay_data: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/t32-replay-data-r7.yaml
+  ce_data: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/t43-ce-data.yaml
+  replay_data: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/t43-replay-data.yaml
   # 8 ranks x grad_accum 2 = 16 CE samples per step; one epoch of the CE stream (226,384 = the third round's 181,104
   # + 45,280 plain ASR), so the Arabic, ctx and allspk quotas stay those of the third round.
   steps: 19332
@@ -86,14 +86,14 @@ preflight:
 - kind: prepare
   module: open_audio_llm.data.catalog_cache
   arguments:
-    --data_config: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/t32-ce-data-noctx-r7.yaml
+    --data_config: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/t43-ce-data.yaml
     --batch-size: 1
     --world-size: 8
     --preflight-report: {path: '{attempt}/artifacts/data-preflight-ce.json'}
 - kind: prepare
   module: open_audio_llm.data.catalog_cache
   arguments:
-    --data_config: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/t32-replay-data-r7.yaml
+    --data_config: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/t43-replay-data.yaml
     --batch-size: 1
     --world-size: 8
     --preflight-report: {path: '{attempt}/artifacts/data-preflight-replay.json'}
@@ -121,12 +121,13 @@ data_streams:
   construction: [real_recording, real_conversation, simulated_mix]
   text_source: machine
   answer: other
-  data_config: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/t32-ce-data-noctx-r7.yaml
+  data_config: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/t43-ce-data.yaml
+  derived_from: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/t32-ce-data-noctx-r7.yaml
   carried_from: {path: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/tasks/42-leak-rootcause/attempts-nodlg/001/effective.yaml}
-  audit: {path: /workspace/data/ts-overlap-20261119/task43-stage2-a07/audit-ce/audit.json}
+  audit: {path: /workspace/data/ts-overlap-20261119/task43-stage2-a07/audit2-ce/audit.json}
   risks_accepted: 
     undeclared: 第七轮配方原样沿用（nodlg 臂已完成训练）；来源登记早于 adc#462 的来源字段，补登前按既有清洗和守门结果使用
-    unknown_audio: 同上；其中模拟混音 TS 已按 construction 声明并做 40 条抽样听审
+    unknown_audio: 同上；其中模拟混音已按 construction 声明并做抽样听审（95% 上限 ≤ 5%）
     unknown_text: 同上；含阿语 Emilia2 机器转写（双引擎清洗），已在 text_source 声明为 machine
     unknown_speaker: 同上；说话人来自语料标注，补登时核实
     not_for_training: 同上；这些版本此前一直用于训练，未声明用途是登记缺字段，补登时改正
@@ -135,12 +136,13 @@ data_streams:
   construction: [real_recording, real_conversation, simulated_mix]
   text_source: machine
   answer: other
-  data_config: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/t32-replay-data-r7.yaml
+  data_config: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/t43-replay-data.yaml
+  derived_from: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/t32-replay-data-r7.yaml
   carried_from: {path: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/tasks/42-leak-rootcause/attempts-nodlg/001/effective.yaml}
-  audit: {path: /workspace/data/ts-overlap-20261119/task43-stage2-a07/audit-replay/audit.json}
+  audit: {path: /workspace/data/ts-overlap-20261119/task43-stage2-a07/audit2-replay/audit.json}
   risks_accepted: 
     undeclared: 第七轮配方原样沿用（nodlg 臂已完成训练）；来源登记早于 adc#462 的来源字段，补登前按既有清洗和守门结果使用
-    unknown_audio: 同上；其中模拟混音 TS 已按 construction 声明并做 40 条抽样听审
+    unknown_audio: 同上；其中模拟混音已按 construction 声明并做抽样听审（95% 上限 ≤ 5%）
     unknown_text: 同上；含阿语 Emilia2 机器转写（双引擎清洗），已在 text_source 声明为 machine
     unknown_speaker: 同上；说话人来自语料标注，补登时核实
     not_for_training: 同上；这些版本此前一直用于训练，未声明用途是登记缺字段，补登时改正

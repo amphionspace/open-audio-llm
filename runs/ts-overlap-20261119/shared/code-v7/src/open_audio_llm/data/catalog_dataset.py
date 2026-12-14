@@ -900,6 +900,10 @@ class CatalogSwiftDataset(OnlineAudioDataset):
             augmentation = replace(augmentation, level_prob=0.0)
         if dataset_id in augmentation.noise_exclude_datasets:
             augmentation = replace(augmentation, noise_prob=0.0)
+        elif record.task != "ts_asr" and not record.metadata.get("online_mix") and not (record.target or "").strip():
+            # tasks/43 (open-audio-llm #379): an empty plain-ASR answer must stay empty; added noise may hold
+            # intelligible talkers (docs/guides/empty-audio.md). A target-speaker answer stays empty whoever talks.
+            augmentation = replace(augmentation, noise_prob=0.0)
         return augmentation
 
     def _think(self, record_idx, record, seed):
