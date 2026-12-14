@@ -541,6 +541,28 @@ def test_training_checks_catalog_in_worker_environment(tmp_path, monkeypatch):
     (tmp_path / "roots.json").write_text(json.dumps({"data": str(tmp_path)}))
     assert main(["train", "--config", str(path)]) == 0
     assert (attempts / "003/artifacts/observed.json").is_file()
+    runtime = json.loads((attempts / "003/status.json").read_text())["runtime"]
+    assert runtime["python"] == sys.executable
+    assert runtime["script"]["path"] == str(tmp_path / "worker.py")
+
+
+def test_training_runtime_reports_worker_import_path_and_versions(tmp_path):
+    import os
+
+    from open_audio_llm.cli import training_runtime
+
+    source = tmp_path / "src/open_audio_llm/__init__.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("raise AssertionError('do not import training code')")
+    metadata = tmp_path / "src/vllm-0.32.0.dist-info"
+    metadata.mkdir()
+    (metadata / "METADATA").write_text("Name: vllm\nVersion: 0.32.0+cu129\n")
+    config = {"runtime": {"python": sys.executable, "cwd": str(tmp_path)}, "task": {"kind": "train"}}
+    runtime = training_runtime(config, dict(os.environ, PYTHONPATH=str(tmp_path / "src")))
+    assert runtime["source"]["path"] == str(source)
+    assert runtime["packages"]["vllm"] == "0.32.0+cu129"
+    config["runtime"]["python"] = str(tmp_path / "missing")
+    assert training_runtime(config, {})["error"] == "FileNotFoundError"
 
 
 def test_preflight_and_worker_keep_paths_from_the_source_data_recipe(tmp_path):

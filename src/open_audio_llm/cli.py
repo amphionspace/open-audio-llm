@@ -294,6 +294,18 @@ def needs_local_vllm(config):
     return isinstance(rollout, dict) and rollout.get("engine") == "vllm"
 
 
+def training_runtime(config, env):
+    runtime = config["runtime"]
+    try:
+        process = subprocess.run(
+            [runtime["python"], str(Path(__file__).with_name("training_runtime.py")), config["task"].get("script", "")],
+            env=env, cwd=runtime["cwd"], capture_output=True, text=True, check=True, timeout=30,
+        )
+        return json.loads(process.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        return {"python": runtime["python"], "error": type(exc).__name__}
+
+
 def backend_preflight(config, env):
     task = config["task"]
     if needs_local_vllm(config):
@@ -440,6 +452,9 @@ def execute(config, attempt):
         if guarded_gpus(gpus, policy()):
             register(os.getpid(), gpus, config["runtime"]["gpu_memory_mib"])
             env[ROOT_ENV] = str(os.getpid())
+        if config["task"]["kind"] == "train" and not config["task"].get("executable"):
+            status["runtime"] = training_runtime(config, env)
+            write_json(attempt / "status.json", status)
         if storage:
             # Fail before training rather than at the first checkpoint upload.
             problems = preflight_problems(storage, attempt)
