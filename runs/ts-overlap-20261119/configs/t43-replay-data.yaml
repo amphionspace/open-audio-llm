@@ -1,5 +1,7 @@
 # tasks/43：由 t32-replay-data-r7.yaml 派生，只去掉加噪源里的远场单 / 双 / 三人说话（听得清的人声不能当背景，
 # docs/guides/empty-audio.md 12-13 修订），并让已混好背景的两个池子不再二次加噪；其余逐字相同。
+# 12-14：asr_distant_talk_pool 空答案来源加排除名单（数据线 12-14：能听出原话的 2,161 条）。
+# 12-14：加噪源和空目标源里的 babble_noise_train 从 v1-20261017（5–20 人、无混响，登记写明“可能听得清某句话”）换成 v2-20261024（16–24 人、房间混响，听不出内容）。
 augmentation:
   enrollment_noise_snr_db:
   - 10.0
@@ -99,11 +101,11 @@ noise_sources:
   weight: 15
 - dataset_id: babble_noise_train
   split: zh
-  version: v1-20261017
+  version: v2-20261024
   weight: 12.0
 - dataset_id: babble_noise_train
   split: en
-  version: v1-20261017
+  version: v2-20261024
   weight: 5.5
 - dataset_id: meeting_room_noise
   split: train
@@ -124,11 +126,11 @@ nonspeech_sources:
   weight: 1
 - dataset_id: babble_noise_train
   split: zh
-  version: v1-20261017
+  version: v2-20261024
   weight: 0.7
 - dataset_id: babble_noise_train
   split: en
-  version: v1-20261017
+  version: v2-20261024
   weight: 0.3
 objective:
   reduction: token_mean
@@ -723,6 +725,7 @@ train:
   task: asr
   version: v1-20261102-punc-20261102-final-v4-20261127
   weight: 1.5
+  exclude_records: /workspace/data/datasets/asr_distant_talk_pool/versions/v1-20261102-punc-20261102-final-v4-20261127/exclude-records-empty-intelligible.txt
 - dataset_id: asr_distant_talk_pool
   nonspeech:
     level_dbfs: *id001
@@ -731,6 +734,7 @@ train:
   task: asr
   version: v1-20261102-punc-20261102-final-v4-20261127
   weight: 0.75
+  exclude_records: /workspace/data/datasets/asr_distant_talk_pool/versions/v1-20261102-punc-20261102-final-v4-20261127/exclude-records-empty-intelligible.txt
 - dataset_id: asr_distant_talk_pool
   replay_kl: false
   split: text_zh

@@ -5,6 +5,7 @@ With AUDIT_CLEAN_DIR, online-mixed target-speaker samples also leave the target 
 the training clean-teacher track; keeping it does not change the sample), so the answer can be checked on it. Training
 keeps no such track for one-speaker source records (scene pool "1spk": the slot is the target utterance itself, mixed
 with drawn interferers); for those the target as build_mixture placed it is kept (before level and noise).
+The mode line also names the augmentation noise clip(s) mixed in, so a sound that the answer misses can be traced.
 usage: run_catalog_audit.sh (loads main's data_streams.py by path, code-v7 on PYTHONPATH)"""
 import os
 
@@ -45,8 +46,17 @@ def samples(n, seed):
         record["placed"] = None if info is None else info.get("clean")
         return out
 
+    choose = catalog_dataset.choose_from_groups
+
+    def choose_from_groups(rng, groups, weights=None):
+        item = choose(rng, groups, weights)
+        if groups is ds.noise_groups:
+            record.setdefault("noise", []).append(str(getattr(item, "id", item))[:80])
+        return item
+
     ds._resolve_audio = _resolve_audio
     catalog_dataset.build_mixture = build_mixture
+    catalog_dataset.choose_from_groups = choose_from_groups
     # The training sampler (source weights and mixing as trained); seed k skips the first k*n batches.
     order = (batch[0] for batch in CatalogBatchSampler(ds, batch_size=1, rank=0, world_size=1, shuffle=True))
     for k, idx in enumerate(islice(order, seed * n, seed * n + n)):
@@ -66,4 +76,5 @@ def samples(n, seed):
             import soundfile as sf
             sf.write(f"{clean_dir}/{item}.wav", _wave(clean), 16000)
         yield {"id": item, "audio": audio, "enrollment": enroll, "sample_rate": 16000, "answer": answer, "segments": [],
-               "mode": f"{s.get('task', '')} | {s.get('dataset_id', '')} | {record.get('id', '')} | {system[:80]}"}
+               "mode": f"{s.get('task', '')} | {s.get('dataset_id', '')} | {record.get('id', '')} | {system[:80]}"
+                       f" | noise: {', '.join(record.get('noise', [])) or '-'}"}
