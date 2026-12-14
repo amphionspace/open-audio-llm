@@ -497,8 +497,8 @@ def loudest_level(audio, sampling_rate, window_seconds=0.1):
     hop = max(1, int(window_seconds * sampling_rate))
     if len(audio) <= hop:
         return _rms(audio)
-    power = np.convolve(audio**2, np.ones(hop) / hop, mode="valid")
-    return math.sqrt(max(float(power.max()), 0.0))
+    energy = np.concatenate([[0.0], np.cumsum(audio**2)])
+    return math.sqrt(max(float((energy[hop:] - energy[:-hop]).max()) / hop, 0.0))
 
 
 def point_at_speaker(enrollment, speech, sampling_rate, margin_db=ENROLLMENT_MIN_SNR_DB):

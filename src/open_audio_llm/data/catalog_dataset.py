@@ -941,9 +941,10 @@ class CatalogSwiftDataset(OnlineAudioDataset):
                         choose_from_groups(r, self.noise_groups, self.noise_weights), sr
                     ),
                     rir_loader=self._rir_loader(),
-                    reference=self._enrolled if slot.name == "enrollment" else None,
+                    # An online enrollment's speech was followed through its mixing; any other is its own speech.
+                    reference=(self._enrolled if online else audio) if slot.name == "enrollment" else None,
                 )
-                if slot.name == "enrollment" and self._enrolled is not None:
+                if slot.name == "enrollment":
                     # Noise and reverberation of the slot are judged with the rest of what was added.
                     audio = point_at_speaker(*augmented, self.sampling_rate)
                     self._enrolled = None
@@ -1166,12 +1167,18 @@ class CatalogSwiftDataset(OnlineAudioDataset):
                 config = OnlineMixConfig(**meta["online_mix"])
                 audio, speech = degrade_enrollment(twin_rng, audio, config, self._nonspeech_loader(floor=True), rate,
                                                    speech=audio)
-                audio = point_at_speaker(*augment_waveform(
+                audio, speech = augment_waveform(
                     audio, rate, twin_rng, augmentation,
                     noise_loader=lambda r, sr: load_mono(choose_from_groups(r, self.noise_groups, self.noise_weights), sr),
-                    rir_loader=self._rir_loader(), reference=speech), rate)
+                    rir_loader=self._rir_loader(), reference=speech)
+                before = float(np.sqrt(np.mean(audio**2)))
                 audio = set_level(twin_rng, audio, slot_level(config, None, "enrollment"))
-                audio = np.pad(audio[:length], (0, max(0, length - len(audio))))  # speed perturbation
+                speech = speech * (float(np.sqrt(np.mean(audio**2))) / before) if before > 0 else speech
+                # Cut both to the enrollment's length (speed perturbation) before judging what is left of the twin.
+                audio, speech = (np.pad(x[:length], (0, max(0, length - len(x)))) for x in (audio, speech))
+                if not np.any(speech):
+                    continue  # nothing of the look-alike speaker would be left
+                audio = point_at_speaker(audio, speech, rate)
                 return np.ascontiguousarray(limit_peak(audio), dtype=np.float32)
         return None
 
