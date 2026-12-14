@@ -64,6 +64,61 @@ def test_failed_reinstall_is_reported(tmp_path, monkeypatch):
         cluster.refresh_sco(config)
 
 
+def test_refresh_waits_for_an_install_already_in_progress(tmp_path, monkeypatch):
+    config = make_home(tmp_path, "20260830")
+    fake_registry(monkeypatch)
+    calls = record_runs(monkeypatch)
+    lock = tmp_path / ".install.lock"
+    lock.mkdir()
+
+    def finish_install(seconds):
+        (tmp_path / ".data/product.yaml").write_text('registry_version: "20260930"\n')
+        lock.rmdir()
+
+    monkeypatch.setattr(cluster.time, "sleep", finish_install)
+    assert cluster.refresh_sco(config) is False
+    assert not calls and not lock.exists()
+
+
+@pytest.mark.parametrize("succeeded", [True, False])
+def test_concurrent_installer_must_publish_the_requested_release(tmp_path, monkeypatch, succeeded):
+    config = make_home(tmp_path, "20260830")
+    fake_registry(monkeypatch)
+    lock = tmp_path / ".install.lock"
+
+    def lose_race(command, **kwargs):
+        lock.mkdir()
+        error = f"Error: Another SCO installation is already in progress (lock: {lock})"
+        return subprocess.CompletedProcess(command, 1, stdout="", stderr=error)
+
+    def finish_install(seconds):
+        if succeeded:
+            (tmp_path / ".data/product.yaml").write_text('registry_version: "20260930"\n')
+        lock.rmdir()
+
+    monkeypatch.setattr(cluster.subprocess, "run", lose_race)
+    monkeypatch.setattr(cluster.time, "sleep", finish_install)
+    if succeeded:
+        assert cluster.refresh_sco(config) is False
+    else:
+        with pytest.raises(RuntimeError, match="20260830 -> 20260930"):
+            cluster.refresh_sco(config)
+    assert not lock.exists()
+
+
+def test_refresh_leaves_a_stuck_installer_lock_intact(tmp_path, monkeypatch):
+    config = make_home(tmp_path, "20260830")
+    fake_registry(monkeypatch)
+    calls = record_runs(monkeypatch)
+    lock = tmp_path / ".install.lock"
+    lock.mkdir()
+    clock = iter([0, 601])
+    monkeypatch.setattr(cluster.time, "monotonic", lambda: next(clock))
+    with pytest.raises(TimeoutError, match=r"\.install\.lock"):
+        cluster.refresh_sco(config)
+    assert not calls and lock.is_dir()
+
+
 def test_missing_installation_is_not_created(tmp_path, monkeypatch):
     fake_registry(monkeypatch)
     calls = record_runs(monkeypatch)

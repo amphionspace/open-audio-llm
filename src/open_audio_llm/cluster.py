@@ -25,6 +25,7 @@ REQUIRED = ("sco_home", "credentials", "workspace", "aec2", "image", "worker_spe
             "nodes", "mounts")
 # The registry serves only its latest release; sco installed from an older one fails every acp call.
 SCO_REGISTRY = "https://sco.sensecore.cn/registry"
+SCO_INSTALL_TIMEOUT = 600
 JOB_PREFIX = "AmphionASR-"
 # Jobs submitted before 2026-10-25 carry the old prefix and still count as this project's.
 LEGACY_JOB_PREFIX = "ASR-"
@@ -149,29 +150,42 @@ def fetch_text(url, timeout=60):
         return response.read().decode()
 
 
+def _installed_sco_version(home):
+    lock = home / ".install.lock"
+    deadline = time.monotonic() + SCO_INSTALL_TIMEOUT
+    while lock.is_dir():
+        if time.monotonic() >= deadline:
+            raise TimeoutError(f"Timed out waiting for the SCO installer to release {lock}")
+        time.sleep(1)
+    try:
+        return str(yaml.safe_load((home / ".data/product.yaml").read_text())["registry_version"])
+    except (OSError, KeyError, TypeError, yaml.YAMLError):
+        return None
+
+
 def refresh_sco(cluster):
     """Reinstall sco when the registry has moved on from the installed release.
 
     The registry keeps only its latest version, so after a rotation every `sco acp` call fails with
     "Failed to prepare runtime for the selected region: 404 page not found" (2026-10-16, 20260830 -> 20260930).
-    The official installer is transactional and keeps the profile. Returns whether it ran.
+    The official installer is transactional and keeps the profile. Returns whether this caller upgraded sco.
     """
     home = Path(cluster["sco_home"])
     try:
         latest = str(yaml.safe_load(fetch_text(f"{SCO_REGISTRY}/versions.yaml"))["versions"][0]["version"])
     except (OSError, KeyError, IndexError, TypeError, yaml.YAMLError):
         return False  # registry unreachable: sco reports its own error
-    try:
-        installed = str(yaml.safe_load((home / ".data/product.yaml").read_text())["registry_version"])
-    except (OSError, KeyError, TypeError, yaml.YAMLError):
-        return False  # nothing installed here: leave the missing-sco error to the caller
-    if installed == latest:
+    installed = _installed_sco_version(home)
+    if installed is None or installed == latest:
         return False
     env = dict(os.environ, SCO_HOME=str(home), SCO_DATA_HOME=f"{home}/.data")
     process = subprocess.run(["sh", "-s"], input=fetch_text(f"{SCO_REGISTRY}/install.sh"), env=env,
-                             capture_output=True, text=True, timeout=600, check=False)
+                             capture_output=True, text=True, timeout=SCO_INSTALL_TIMEOUT, check=False)
     if process.returncode:
-        raise RuntimeError(f"sco {installed} -> {latest} reinstall failed: {(process.stdout + process.stderr)[-500:]}")
+        output = process.stdout + process.stderr
+        if "Another SCO installation is already in progress" in output and _installed_sco_version(home) == latest:
+            return False
+        raise RuntimeError(f"sco {installed} -> {latest} reinstall failed: {output[-500:]}")
     return True
 
 
