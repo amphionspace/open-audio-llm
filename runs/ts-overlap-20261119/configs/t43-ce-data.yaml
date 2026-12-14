@@ -6,6 +6,7 @@
 # 12-14 第三轮数据修复（数据线 RESULT-round3.md）：MASC 换逐字版 ar-train-verbatim-20261214；yodas_ar 加切口漏词名单和逐字版改过文字的 111 条（派生流只许删记录，不许改标注）；阿语场景池去掉 Emilia2 目标句没过逐字核对的记录；AISHELL-2、RAMC 句级去掉两个引擎都不同意原标的句子。已有排除名单的取并集，放在 task43-stage2-a07/excl-r4/（apply_round3.py）。
 # 12-14 babble（数据线 RESULT-round3-babble.md）：ts_nonspeech_pool、asr_babble_speech_pool 的 babble 版本去掉两个引擎能听出词的片段（门槛 0.2，宁多去不漏）；阿语混合池与原评测隔离名单取并集。
 # 12-14 第四轮数据修复（数据线 RESULT-round4.md）：RAMC allspk-asr 去掉源标注删段（MOSS 听到有话）的窗口；远场空答案改用“任一存下的引擎写出 ≥4 字/3 词”名单（3,993 条，含第三轮 2,161 条）。并集在 task43-stage2-a07/excl-r5/。
+# 12-14 第五轮数据修复（RESULT-round5.md）：MASC、yodas 逐字版再去掉只有一个引擎听出的句首/句尾切口（MASC 20,147 条、yodas 1,511 条）。并集在 task43-stage2-a07/excl-r6/。
 augmentation:
   enrollment_noise_snr_db:
   - 10.0
@@ -174,14 +175,14 @@ train:
   task: asr
   require_clean_pass: true
   weight: 11896
-  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r4/yodas_ar@ar-train-verbatim-20261214-exclude-r4.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r6/yodas_ar@ar-train-verbatim-20261214--yodas_ar@ar-train-verbatim-20261214-exclude-r4-r6.txt
 - dataset_id: masc
   version: ar-train-verbatim-20261214
   split: train
   task: asr
   require_clean_pass: true
   weight: 11896
-  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/masc@ar-train-verbatim-20261214-exclude-r7-empty-audio.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r6/masc@ar-train-verbatim-20261214--masc@ar-train-verbatim-20261214-exclude-r7-empty-audio-r6.txt
 - dataset_id: opendatalab_multilingual
   version: ar-train-v1-20261128
   split: train
@@ -227,7 +228,7 @@ train:
   require_clean_pass: true
   include_records: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/records/include-hotwords-yodas_ar@ar-train-verbatim-20261214-train.txt
   weight: 17538
-  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r4/yodas_ar@ar-train-verbatim-20261214-exclude-r4.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r6/yodas_ar@ar-train-verbatim-20261214--yodas_ar@ar-train-verbatim-20261214-exclude-r4-r6.txt
 - dataset_id: masc
   version: ar-train-verbatim-20261214
   split: train
@@ -235,7 +236,7 @@ train:
   require_clean_pass: true
   include_records: /workspace/workspace/mingdong/repo/oal-clean-teacher/runs/ts-overlap-20261119/configs/records/include-hotwords-masc@ar-train-verbatim-20261214-train.txt
   weight: 17538
-  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/masc@ar-train-verbatim-20261214-exclude-r7-empty-audio.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r6/masc@ar-train-verbatim-20261214--masc@ar-train-verbatim-20261214-exclude-r7-empty-audio-r6.txt
 - dataset_id: opendatalab_multilingual
   version: ar-train-v1-20261128
   split: train
