@@ -8,7 +8,7 @@ from open_audio_llm import data_streams as ds
 from open_audio_llm.cli import main
 
 
-def generator(tmp_path, n=30):
+def generator(tmp_path, n=60):
     path = tmp_path / "gen.py"
     path.write_text(
         "import numpy as np\n"
@@ -22,7 +22,7 @@ def generator(tmp_path, n=30):
 
 def audit(tmp_path, gen, bad=0):
     out = tmp_path / "audit"
-    ds.render_audit(f"{gen}:samples", [gen], 30, 0, out)
+    ds.render_audit(f"{gen}:samples", [gen], 60, 0, out)  # 0 of 60 bounds the error rate below 5%
     items = [i["id"] for i in json.loads((out / "review-spec.json").read_text())["items"]]
     answers = {i: {"choice": ds.AUDIT_CHOICES[1 if k < bad else 0]} for k, i in enumerate(items)}
     (tmp_path / "answers.json").write_text(json.dumps({"answers": answers}))
@@ -60,7 +60,7 @@ def test_online_synthetic_stream_needs_audit_and_real_evidence(tmp_path):
 
 def test_failed_listening_audit_blocks(tmp_path):
     gen = generator(tmp_path)
-    out, result = audit(tmp_path, gen, bad=2)  # 2 of 30 wrong > 5%
+    out, result = audit(tmp_path, gen, bad=2)  # 2 of 60 wrong: upper bound above 5%
     assert not result["pass"]
     assert any("audit failed" in p for p in ds.stream_problems(stream(gen, audit={"path": str(out / "audit.json")})))
 
@@ -183,3 +183,30 @@ def test_trainer_data_configs_must_be_declared_and_carried_streams_skip_only_the
     assert all("listening audit" in p for p in ds.launch_problems(config))
     del stream["carried_from"]
     assert any("gain on real data" in p for p in ds.launch_problems(config))
+
+
+def test_audit_needs_an_upper_bound_below_five_percent():
+    assert ds.upper_bound(0, 59) <= 0.05 < ds.upper_bound(0, 58)
+    assert ds.upper_bound(1, 93) <= 0.05 < ds.upper_bound(1, 92)
+    assert ds.upper_bound(8, 300) <= 0.05 < ds.upper_bound(9, 300)
+
+
+def test_derived_data_config_may_only_take_noise_away(tmp_path):
+    old = tmp_path / "ce-r7.yaml"
+    old.write_text(yaml.safe_dump({"catalog": "c", "train": [{"dataset_id": "d", "version": "v"}],
+                                   "noise_sources": [{"dataset_id": "wham"}, {"dataset_id": "farfield_speech_noise_1spk"}],
+                                   "augmentation": {"noise_prob": 0.5}}))
+    previous = tmp_path / "attempts/001"
+    previous.mkdir(parents=True)
+    (previous / "effective.yaml").write_text(f"parameters:\n  ce_data: {old}\n")
+    (previous / "status.json").write_text(json.dumps({"execution": "completed"}))
+    new = tmp_path / "ce-t43.yaml"
+    stream = {"name": "ce", "online": False, "construction": "simulated_mix", "text_source": "human", "answer": "other",
+              "data_config": str(new), "derived_from": str(old), "carried_from": str(previous / "effective.yaml")}
+    new.write_text(yaml.safe_dump({"catalog": "c", "train": [{"dataset_id": "d", "version": "v"}],
+                                   "noise_sources": [{"dataset_id": "wham"}],
+                                   "augmentation": {"noise_prob": 0.5, "noise_exclude_datasets": ["pool"]}}))
+    assert ds._carried(stream) is True
+    new.write_text(yaml.safe_dump({"catalog": "c", "train": [{"dataset_id": "d", "version": "v2"}],
+                                   "noise_sources": [{"dataset_id": "wham"}], "augmentation": {"noise_prob": 0.5}}))
+    assert "beyond removing noise" in ds._carried(stream)

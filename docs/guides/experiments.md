@@ -152,7 +152,7 @@ evidence: {record: {path: evidence.yaml}}   # 或 {waiver: "为什么这一轮�
 - **抽样听审**：
   1. `open-audio-llm data-audit render --generator 文件:函数 --files 生成器文件 --n 40 --out 目录`：按固定种子渲染样本，生成 amphion-data 听审页，答案和音频并排；
   2. 人和音频模型（GPT-6.3）分别作答；
-  3. `data-audit check --dir 目录 --answers 人的答案 --answers 模型的答案`：至少 30 条、每条都有答案、不一致不超过 5% 才通过，结果写成 `audit.json`。
+  3. `data-audit check --dir 目录 --answers 人的答案 --answers 模型的答案`：每条都有答案，且不一致率的单侧 95% 置信上限不超过 5% 才通过（0/59、1/93、2/124…8/300），结果写成 `audit.json`。
 - 用任务 42 的真实情况回放：
   - 不声明直接开对话流，训练器报错；
   - 照实声明后，因为没有听审、真实对话上的效果是 inconclusive 而被拒；

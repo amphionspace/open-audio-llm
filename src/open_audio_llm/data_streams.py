@@ -29,6 +29,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import math
 import os
 import sys
 import time
@@ -43,7 +44,7 @@ SYNTHETIC = {"concatenated", "tts", "simulated_mix", "unknown"}
 TRUSTED_TEXT = {"human", "human_final", "none"}
 UNDECLARED_RISKS = ("undeclared", "unknown_audio", "unknown_text", "unknown_speaker", "not_for_training")
 ENV = "OPEN_AUDIO_LLM_DATA_STREAMS"
-MIN_HEARD = 30
+MIN_HEARD = 59  # 0 of 59 is the smallest audit whose 95% upper bound is below 5%
 MAX_BAD = 0.05
 AUDIT_CHOICES = ["答案与音频一致", "答案多了不该转的内容", "答案少了该转的内容", "文字有错", "听不清 / 不该进训练"]
 
@@ -201,10 +202,30 @@ def _carried(stream):
     if not status.is_file() or json.loads(status.read_text()).get("execution") != "completed":
         return f"carried_from {p} is not a completed execution record"
     text = p.read_text()
-    marks = [stream.get("data_config"), (stream.get("generator") or {}).get("sha256")]
+    base = stream.get("derived_from")  # an earlier data config this one changes only by taking noise away
+    marks = [base or stream.get("data_config"), (stream.get("generator") or {}).get("sha256")]
     if not any(m and str(m) in text for m in marks):
         return f"carried_from {p} does not use this stream's data config or generator"
+    if base:
+        return _derived_problem(base, stream.get("data_config")) or True
     return True
+
+
+def _derived_problem(old_path, new_path):
+    """A derived data config may only drop noise sources or exclude more datasets from noise; anything else
+    (data, weights, other augmentation) makes it a new stream."""
+    old, new = (yaml.safe_load(Path(p).read_text()) for p in (old_path, new_path))
+    key = lambda x: json.dumps(x, sort_keys=True)
+    if not {key(x) for x in new.get("noise_sources") or []} <= {key(x) for x in old.get("noise_sources") or []}:
+        return f"{new_path} adds noise sources to {old_path}"
+    old_aug, new_aug = dict(old.get("augmentation") or {}), dict(new.get("augmentation") or {})
+    excluded_old = set(old_aug.pop("noise_exclude_datasets", []) or [])
+    if not excluded_old <= set(new_aug.pop("noise_exclude_datasets", []) or []):
+        return f"{new_path} un-excludes datasets from noise"
+    rest = lambda c, a: {k: v for k, v in c.items() if k not in ("noise_sources", "augmentation")} | {"aug": a}
+    if key(rest(old, old_aug)) != key(rest(new, new_aug)):
+        return f"{new_path} differs from {old_path} beyond removing noise"
+    return None
 
 
 def _data_config_paths(value):
@@ -330,6 +351,20 @@ def render_audit(spec, files, n, seed, out):
     return out / "review-spec.json"
 
 
+def upper_bound(bad, n, confidence=0.95):
+    """One-sided Clopper-Pearson upper bound of an error rate from `bad` errors in `n` samples."""
+    if n == 0:
+        return 1.0
+    if bad >= n:
+        return 1.0
+    low, high = bad / n, 1.0
+    for _ in range(60):  # P(X <= bad | n, p) decreases in p: find where it reaches 1 - confidence
+        mid = (low + high) / 2
+        cdf = sum(math.comb(n, k) * mid ** k * (1 - mid) ** (n - k) for k in range(bad + 1))
+        low, high = (mid, high) if cdf > 1 - confidence else (low, mid)
+    return high
+
+
 def check_audit(out, answers, max_bad=MAX_BAD, min_heard=MIN_HEARD):
     """stream-audit result from the answers (amphion-data review answers.json, or {id: {"choice"}}) of the render."""
     out = Path(out)
@@ -342,10 +377,14 @@ def check_audit(out, answers, max_bad=MAX_BAD, min_heard=MIN_HEARD):
         heard.update({k: v["choice"] for k, v in data.items() if isinstance(v, dict) and v.get("choice")})
     judged = [heard[i] for i in items if i in heard]
     bad = sum(c != AUDIT_CHOICES[0] for c in judged)
-    passed = len(items) >= min_heard and len(judged) == len(items) and bad <= max_bad * len(judged)
+    # The error rate must be shown below max_bad, not merely observed below it: the one-sided 95% upper bound
+    # (Clopper-Pearson) of bad / heard has to be <= max_bad (0 of 59, 1 of 93, 2 of 124, ... 8 of ~300).
+    upper = upper_bound(bad, len(judged))
+    passed = len(items) >= min_heard and len(judged) == len(items) and upper <= max_bad
     result = {"kind": "stream-audit", "pass": passed, "generator_sha256": meta["generator_sha256"],
-              "n_items": len(items), "n_heard": len(judged), "bad": bad,
-              "summary": f"{len(judged)}/{len(items)} heard, {bad} not matching"}
+              "n_items": len(items), "n_heard": len(judged), "bad": bad, "upper_bound_95": round(upper, 4),
+              "summary": f"{len(judged)}/{len(items)} heard, {bad} not matching, "
+                         f"95% upper bound {upper:.1%} (needs <= {max_bad:.0%})"}
     (out / "audit.json").write_text(json.dumps(result, ensure_ascii=False, indent=1))
     return result
 
