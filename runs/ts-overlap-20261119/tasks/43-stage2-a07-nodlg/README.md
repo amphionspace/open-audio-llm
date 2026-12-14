@@ -116,3 +116,9 @@
 - **babble**（数据线 `RESULT-round3-babble.md`，adc #469）：三个空目标池和三个背景人声池的 babble 版本加“能听出词”名单（zh+en 2,826、es 828、ar 163 条），门槛按数据线取 0.2（偶然对上的约四分之一到四成，每池多去几百条，宁多去不漏）。CE 100 在名单里。
 - **还差**：MASC 逐字版要等 #467 合并、注册表同步后才能渲染。GPT-6.3 评审接线通过（`task43-stage2-a07/review-r4-config/review.md`），提醒渲染前用 `prebuild_index4.sh` 预建索引。
 - **已知残留**：Emilia2 的答案出自 Qwen3-ASR，核对实际只靠 whisper；CE 029 这类筛不出，第四轮可能再碰到。
+
+## 第四轮听审：两条流都不过（12-14，`task43-stage2-a07/audit4-*`，种子 2）
+- 两引擎确认 CE 70 / 回放 65 条；GPT-6.3 按可疑程度听，CE 16 条里 3 条计门槛错、回放 32 条里 3 条，停听。零散字词错 CE 5、回放 6（只计数）。
+- 计门槛的 6 条：真实多人窗口边界切在话中间 3–4 条（回放 090 AliMeeting、029 AISHELL-4、CE 115 RAMC allspk；回放 030 RAMC 漏半句待查）；远场空答案能听出词 1 条（CE 097，只有 Qwen 听出，whisper 编套话）；Emilia2 阿语背景插话 1 条（CE 109）。已交数据线 `HANDOFF-round4.md`。
+- 这一轮在共享 main #382 之前渲染，缺批次标识（page），本来也不能用于启动；下一轮用新版代码重渲染（`two_engine_check.py` 已改为从 title 读样本 ID，d99d725f）。
+- **启动门另一个问题（交付线漏查）**：第三轮起数据配置的改动（babble 噪声换版本、yodas/MASC 换逐字子集、加排除名单）超出 `_derived_problem` 允许的“只去掉噪声”，carried_from 不成立，门要求合成流给真实数据增益证据，起训前拿不到。12-14 改配置后没跑启动检查，第四轮后才发现。待用户定（见下一节）。
