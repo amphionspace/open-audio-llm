@@ -113,6 +113,14 @@ open-audio-llm cluster status --config examples/configs/train/sft-acp.yaml \
 前者表示本地已记录 W&B 结束核验结果，后者表示主任务已有退出码且 W&B 仍待核实。
 即使 ACP 显示 `SUCCEEDED`，也可能需要[预览并补录训练曲线](experiments.md)。查询仅读取本地跟踪状态，不访问 W&B。
 
+出现 `tracking_error=http_403` 时，启动器暂停本次执行的 W&B 自动重试，训练和本地日志继续。检查凭据、访问端点和项目权限后再补录。临时网络错误仍按原有间隔重试。
+
+### 训练进度与通信超时
+
+使用项目 ms-swift 入口时，`--inspect` 的 `progress` 显示本次执行已完成的步数、各 rank 的心跳年龄 `age_s` 和尚未上报的 `missing_ranks`。每个 rank 在训练开始、第一步结束、后续约每分钟的更新边界和训练结束时写入 `logs/progress-rank*.json`。同一目录续训时忽略上次执行的记录。长时间保存或验证也会使心跳变旧，检查任务日志后再判断。查询不会重启或终止任务。
+
+`--ddp_timeout` 单位为秒。训练示例采用 7200 秒，显式配方按其原值执行。保留检查和其他跨 rank 等待也要留足时间。ACP 多进程训练默认启用 PyTorch NCCL Flight Recorder，保留最近 2000 条事件，通信超时时尝试将诊断写入本次执行的 `logs/nccl-rank*`。`runtime.environment` 中显式设置的 PyTorch 监控选项优先。
+
 ### TS-ASR 的 ACP 服务环境
 
 `runs/ts-overlap-20261119/scripts/eval_lanes.sh` 默认使用 `vllm-serving-032` 和 AFS 上的

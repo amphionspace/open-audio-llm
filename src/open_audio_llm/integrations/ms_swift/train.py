@@ -413,6 +413,13 @@ class CatalogTrainingMixin:
 
             trainer.add_callback(TorchProfileCallback(*profile_steps))
         if "SENSECORE_PYTORCH_NODE_RANK" in os.environ:
+            from open_audio_llm.data_streams import ENV
+            from .performance import TrainingProgressCallback
+
+            if os.environ.get(ENV) and os.environ.get("OPEN_AUDIO_LLM_TRAINING_SESSION"):
+                trainer.add_callback(TrainingProgressCallback(
+                    Path(os.environ[ENV]).parent / "logs", os.environ["OPEN_AUDIO_LLM_TRAINING_SESSION"],
+                ))
             # Registered before uploads, which may remove the local checkpoint.
             trainer.add_callback(ReadableCheckpointCallback())
         uploads = None

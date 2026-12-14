@@ -794,6 +794,20 @@ def test_wandb_includes_events_written_during_the_last_upload(tmp_path, wandb_cl
     run_tracking.main()
     assert uploaded == [1, 2]
     assert run.summary["launcher/metric_events"] == 2
+
+
+def test_recorder_recognizes_forbidden_without_logging_response(tmp_path, wandb_client, capsys):
+    from open_audio_llm import cli, run_tracking
+
+    wandb_client.errors.CommError = ConnectionError
+    wandb_client.init.side_effect = ConnectionError("returned error 403: private response")
+    config = {"task": {"kind": "train"}, "tracking": {"name": "train", "entity": "team", "project": "test"}}
+    (tmp_path / "effective.yaml").write_text(yaml.safe_dump(config))
+    with pytest.raises(SystemExit) as stopped:
+        run_tracking.main()
+    assert stopped.value.code == cli.TRACKER_FORBIDDEN
+    assert "private response" not in capsys.readouterr().err
+    assert not run_tracking.forbidden(ConnectionError("timeout uploading step 403"))
     assert run.summary["train/step"] == 2
 
 
@@ -1729,6 +1743,23 @@ def test_cluster_nodes_join_torchrun_with_platform_layout(tmp_path, monkeypatch)
     assert json.loads((attempt / cluster.DONE_MARKER).read_text()) == {"exit_code": 3}
 
 
+def test_cluster_flight_recorder_is_scoped_and_respects_overrides(tmp_path, monkeypatch):
+    for key in ("TORCH_FR_BUFFER_SIZE", "TORCH_FR_DUMP_TEMP_FILE", "TORCH_NCCL_TRACE_BUFFER_SIZE",
+                "TORCH_NCCL_DEBUG_INFO_TEMP_FILE", "TORCH_NCCL_DUMP_ON_TIMEOUT"):
+        monkeypatch.delenv(key, raising=False)
+    path, _ = cluster_recipe(tmp_path)
+    config = load_config(path, tmp_path)
+    effective = tmp_path / "effective.yaml"
+    env = child_environment(config, effective)
+    assert int(env["TORCH_NCCL_TRACE_BUFFER_SIZE"]) > 0
+    assert env["TORCH_NCCL_DUMP_ON_TIMEOUT"] == "1"
+    assert env["TORCH_NCCL_DEBUG_INFO_TEMP_FILE"] == str(tmp_path / "logs/nccl-rank")
+    config["runtime"]["environment"] = {"TORCH_NCCL_TRACE_BUFFER_SIZE": 0}
+    assert child_environment(config, effective)["TORCH_NCCL_TRACE_BUFFER_SIZE"] == "0"
+    config.pop("cluster")
+    assert "TORCH_NCCL_DUMP_ON_TIMEOUT" not in child_environment(config, effective)
+
+
 def test_cluster_submission_failure_is_recorded(tmp_path):
     path, _ = cluster_recipe(tmp_path)
     (tmp_path / "sco/bin/sco").write_text("#!/bin/sh\necho 'quota denied' >&2\nexit 3\n")
@@ -1836,3 +1867,27 @@ def test_wandb_failure_never_stops_the_run(tmp_path, monkeypatch):
     assert status["tracking"].startswith("W&B 未核实")
     assert (attempt / "tracking-stop.json").exists()
     assert len(started) > 2  # the backfill command, the first recorder and at least one restart
+
+
+def test_wandb_forbidden_pauses_restarts_and_allows_backfill(tmp_path, monkeypatch):
+    from open_audio_llm import cli, run_tracking
+
+    path, config = recipe(tmp_path, code=37)
+    worker = tmp_path / "worker.py"
+    worker.write_text("import time\ntime.sleep(0.6)\nraise SystemExit(37)")
+    config["tracking"] = {"enabled": True, "python": sys.executable}
+    path.write_text(yaml.safe_dump(config))
+    starts = []
+    monkeypatch.setattr(cli, "TRACKER_RESTART_SECONDS", 0)
+    monkeypatch.setattr(cli, "tracked_command", lambda config, attempt: starts.append(1) or [
+        sys.executable, "-c", f"raise SystemExit({cli.TRACKER_FORBIDDEN})"])
+    assert main(["prepare", "--config", str(path)]) == 37
+    assert len(starts) == 2
+    attempt = tmp_path / "tasks/prepare/attempts/001"
+    status = cli.read_status(attempt)
+    assert status["tracking_error"] == "http_403"
+    assert run_tracking.backfill_eligible(attempt, status)
+    monkeypatch.setattr(sys, "argv", ["recorder", "--attempt", str(attempt), "--backfill"])
+    monkeypatch.setattr(run_tracking, "record", lambda path: {"verified_unix": 42})
+    run_tracking.main()
+    assert "tracking_error" not in cli.read_status(attempt)

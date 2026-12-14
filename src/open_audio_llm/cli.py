@@ -48,6 +48,8 @@ from .storage import StorageError, archive_checkpoints, preflight_problems, push
 # W&B is only a record (user, 2026-12-04): a recorder that cannot reach W&B never fails, stops or delays the run. A dead
 # recorder is restarted this often; it resumes the same W&B run and uploads what it has not seen from the saved logs.
 TRACKER_RESTART_SECONDS = 600
+TRACKER_FORBIDDEN = 77
+TRACKING_DENIED = "W&B 未核实，HTTP 403，已停止自动重试。请检查访问权限后补录 "
 TRACKING_PENDING = "W&B 未核实，实验不受影响；记录进程会重试，也可事后补录："
 
 
@@ -413,6 +415,8 @@ def execute(config, attempt):
         ]
     write_json(attempt / "status.json", status)
     update_readme(attempt / "README.md", status)
+    if config["task"]["kind"] == "train":
+        env["OPEN_AUDIO_LLM_TRAINING_SESSION"] = status["started"]
     print(
         json.dumps(
             {
@@ -591,7 +595,13 @@ def execute(config, attempt):
                             status["tracking"] = TRACKING_PENDING + backfill
                             write_json(attempt / "status.json", status)
                             print("W&B startup not verified (logs/wandb.log); the run goes on", file=sys.stderr)
-                    if stopped and time.monotonic() - tracker_started >= TRACKER_RESTART_SECONDS:
+                    if tracker is not None and tracker.returncode == TRACKER_FORBIDDEN:
+                        if "tracking_error" not in status:
+                            status["tracking_error"] = "http_403"
+                            status["tracking"] = TRACKING_DENIED + backfill
+                            write_json(attempt / "status.json", status)
+                            print("W&B returned HTTP 403. Automatic retries paused. Check access before backfill.", file=sys.stderr)
+                    elif stopped and time.monotonic() - tracker_started >= TRACKER_RESTART_SECONDS:
                         tracker, tracker_started = start_tracker()
                 time.sleep(0.1)
             code = process.wait()
@@ -640,7 +650,10 @@ def execute(config, attempt):
                     tracker.wait(timeout=config["tracking"].get("finish_timeout", 90))
                 except subprocess.TimeoutExpired:
                     os.killpg(tracker.pid, signal.SIGTERM)
-            if (
+            if tracker is not None and tracker.poll() == TRACKER_FORBIDDEN:
+                status["tracking_error"] = "http_403"
+                status["tracking"] = TRACKING_DENIED + backfill
+            elif (
                 tracker is None
                 or tracker.poll() != 0
                 or not (attempt / "wandb-verification.json").exists()
