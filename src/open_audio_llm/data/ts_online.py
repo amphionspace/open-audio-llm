@@ -464,9 +464,11 @@ def _cutoff(rng, config):
 # An augmented enrollment must still point at the enrolled speaker (2026-12-14, task 43 replay audit item 048: a quiet
 # far-field meeting enrollment at -50 dBFS, turned down further over an absolute-level floor or given a leaked speaker
 # scaled against its noise-dominated RMS, left only another, male voice audible while the answer was the enrolled
-# woman's speech). What augmentation adds stays below the enrolled speech, both measured as speech levels: another
-# voice by ENROLLMENT_MIN_SIR_DB, everything added together (voices, floors, a lead-in, noise) by ENROLLMENT_MIN_SNR_DB.
-# Only an addition past its limit is turned down; everything else, the random stream included, is unchanged.
+# woman's speech). The enrolled speech is followed through every transform on its own; whatever augmentation added
+# stays, in its loudest 100 ms, below the speech level of the enrolled speech: a leaked voice by ENROLLMENT_MIN_SIR_DB
+# when it is added, everything added together (voices, floors, a lead-in, noise, after filters and reverberation) by
+# ENROLLMENT_MIN_SNR_DB at the end. Only an addition past its limit is turned down; a sample that never meets a limit is
+# unchanged, its random stream included.
 ENROLLMENT_MIN_SIR_DB = 10.0
 ENROLLMENT_MIN_SNR_DB = 5.0
 
@@ -489,21 +491,35 @@ def speech_level(audio, sampling_rate, frame_seconds=0.02, top_db=20.0):
     return math.sqrt(float(power[power >= peak * 10 ** (-top_db / 10)].mean()))
 
 
+def loudest_level(audio, sampling_rate, window_seconds=0.1):
+    """RMS of the loudest 100 ms window (a shorter clip is one window): a burst counts at its own level."""
+    audio = np.asarray(audio, dtype=np.float64)
+    hop = max(1, int(window_seconds * sampling_rate))
+    if len(audio) <= hop:
+        return _rms(audio)
+    power = np.convolve(audio**2, np.ones(hop) / hop, mode="valid")
+    return math.sqrt(max(float(power.max()), 0.0))
+
+
 def point_at_speaker(enrollment, speech, sampling_rate, margin_db=ENROLLMENT_MIN_SNR_DB):
-    """``enrollment`` (``speech`` plus what augmentation added) with the added part turned down, only if needed, to
-    stay margin_db below the speech. Without measurable speech there is nothing to point at and it is returned as is."""
+    """``enrollment`` (``speech`` plus what augmentation added) with the added part turned down, only if needed, so its
+    loudest 100 ms stay margin_db below the speech level of ``speech``. With no speech to point at, nothing added
+    may stay."""
     added = np.asarray(enrollment, dtype=np.float32) - speech
     limit = speech_level(speech, sampling_rate) * 10 ** (-margin_db / 20)
-    level = speech_level(added, sampling_rate)
-    if limit <= 0 or level <= limit:
+    level = loudest_level(added, sampling_rate)
+    if level <= limit:
         return enrollment
     return (speech + added * (limit / level)).astype(np.float32)
 
 
 def degrade_enrollment(rng, enrollment, config, noise_loader, sampling_rate, speech=None):
     """Turn the enrollment down over a noise floor, band-limit it and/or give it a quiet start, then keep what was
-    added (here and before: ``speech`` is the enrolled speech alone, by default ``enrollment``) under the speech."""
-    speech = enrollment if speech is None else speech
+    added (here and before) under the enrolled speech. With ``speech`` (the enrolled speech alone, before anything was
+    added) it returns (enrollment, speech as transformed alongside); without, the input is the speech and only the
+    enrollment is returned."""
+    tracked = speech is not None
+    speech = speech if tracked else enrollment
     if config.enrollment_quiet_prob and rng.random() < config.enrollment_quiet_prob:
         gain = 10 ** (rng.uniform(*config.enrollment_quiet_db) / 20)
         enrollment = enrollment * gain + noise_floor(rng, len(enrollment), config, noise_loader, sampling_rate)
@@ -521,7 +537,8 @@ def degrade_enrollment(rng, enrollment, config, noise_loader, sampling_rate, spe
         pad = int(rng.uniform(*config.enrollment_lead_silence_seconds) * sampling_rate)
         enrollment = np.concatenate([noise_floor(rng, pad, config, noise_loader, sampling_rate), enrollment])
         speech = np.concatenate([np.zeros(pad, dtype=np.float32), speech])
-    return point_at_speaker(enrollment, speech, sampling_rate)
+    enrollment = point_at_speaker(enrollment, speech, sampling_rate)
+    return (enrollment, speech) if tracked else enrollment
 
 
 def degrade_mixture(rng, mixture, config, noise_loader, sampling_rate):

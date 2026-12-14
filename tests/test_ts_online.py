@@ -204,32 +204,36 @@ def test_quiet_enrollment_is_turned_down_over_an_unchanged_floor():
 def test_augmented_enrollment_still_points_at_the_enrolled_speaker():
     from open_audio_llm.data.augment import AugmentConfig, augment_waveform, for_slot
     from open_audio_llm.data.ts_online import (ENROLLMENT_MIN_SIR_DB, ENROLLMENT_MIN_SNR_DB, degrade_enrollment,
-                                               speech_level)
+                                               loudest_level, noise_floor, point_at_speaker, speech_level)
 
     # A quiet far-field meeting enrollment, as in the task 43 replay item 048: faint speech (-50 dBFS) with a pause.
     rng = np.random.default_rng(0)
     speech = _tone(220, seconds=2, amplitude=10 ** (-50 / 20) * 2 ** 0.5)
     speech[SR // 2 : SR] = 0
     far = speech + (10 ** (-75 / 20) * rng.standard_normal(len(speech))).astype(np.float32)
-    below = lambda added, ref=far: 20 * np.log10(speech_level(ref, SR) / speech_level(added, SR))
+    below = lambda added, ref=far: 20 * np.log10(speech_level(ref, SR) / loudest_level(added, SR))
     # A leaked speaker drawn at 0 dB against a noise-heavy RMS is held ENROLLMENT_MIN_SIR_DB below the speech.
     leak = OnlineMixConfig(enrollment_contam_prob=1.0, enrollment_contam_sir_db=(0, 0))
     leaked = contaminate_enrollment(random.Random(0), far, leak, lambda r, sr: _tone(120, 3, 0.3), SR)
     assert below(leaked - far) == pytest.approx(ENROLLMENT_MIN_SIR_DB, abs=0.1)
-    # Turned down 25 dB over an absolute -35 dBFS floor with a noisy lead-in, on top of that leak: each addition alone
-    # might pass, so the guard caps everything added together against the enrolled speech.
+    # Turned down 25 dB over an absolute -35 dBFS floor with a noisy lead-in, on top of that leak: everything added
+    # together is held under the enrolled speech, which is followed through the gain and the padding.
     config = OnlineMixConfig(enrollment_quiet_prob=1.0, enrollment_quiet_db=(-25, -25), floor_dbfs=(-35, -35),
                              floor_kinds=(1.0, 0.0, 0.0), enrollment_lead_silence_prob=1.0,
                              enrollment_lead_silence_seconds=(1, 1))
-    out = degrade_enrollment(random.Random(0), leaked, config, None, SR, speech=far)
-    enrolled = np.concatenate([np.zeros(SR, np.float32), 10 ** (-25 / 20) * far])
+    out, enrolled = degrade_enrollment(random.Random(0), leaked, config, None, SR, speech=far)
+    assert np.allclose(enrolled, np.concatenate([np.zeros(SR, np.float32), 10 ** (-25 / 20) * far]))
     assert below(out - enrolled, enrolled) == pytest.approx(ENROLLMENT_MIN_SNR_DB, abs=0.1)
-    # Generic noise on the enrollment slot: a short loud burst is held under the speech, wherever the mean power is.
+    # The slot's own noise: a short loud burst is judged at its own level, after the same gain as the speech.
     burst = np.zeros(len(far), np.float32)  # the clip's length: the window drawn from it is the whole clip
-    burst[SR : SR + SR // 5] = _tone(150, 0.2, 0.5)
-    enrollment_aug = for_slot(AugmentConfig(noise_prob=1.0, enrollment_noise_snr_db=(10, 10)), "enrollment")
-    noisy = augment_waveform(far, SR, random.Random(0), enrollment_aug, noise_loader=lambda r, sr: burst)
-    assert below(noisy - far) >= ENROLLMENT_MIN_SNR_DB - 0.1
+    burst[SR : SR + SR // 10] = _tone(150, 0.1, 0.5)
+    slot = for_slot(AugmentConfig(noise_prob=1.0, enrollment_noise_snr_db=(10, 10)), "enrollment")
+    noisy, followed = augment_waveform(far, SR, random.Random(0), slot, noise_loader=lambda r, sr: burst, reference=far)
+    assert np.array_equal(followed, far) and below(noisy - far) < 0  # the burst is louder than the speech
+    assert below(point_at_speaker(noisy, followed, SR) - far) == pytest.approx(ENROLLMENT_MIN_SNR_DB, abs=0.1)
+    assert np.array_equal(augment_waveform(far, SR, random.Random(0), slot, noise_loader=lambda r, sr: burst), noisy)
+    # With no speech to point at, nothing added stays.
+    assert not np.any(point_at_speaker(leaked - far, np.zeros_like(far), SR))
     # A crop that caught only the pause keeps the whole enrollment instead.
     pause = OnlineMixConfig(enrollment_seconds=(0.4, 0.4))
     crops = [crop_enrollment(random.Random(seed), far, pause, SR) for seed in range(30)]
@@ -238,8 +242,6 @@ def test_augmented_enrollment_still_points_at_the_enrolled_speaker():
     # Within the limits nothing changes, the random stream included.
     loud = OnlineMixConfig(enrollment_quiet_prob=1.0, enrollment_quiet_db=(-10, -10), floor_dbfs=(-90, -90),
                            floor_kinds=(1.0, 0.0, 0.0))
-    from open_audio_llm.data.ts_online import noise_floor
-
     first, second = random.Random(1), random.Random(1)
     kept = degrade_enrollment(first, far, loud, None, SR)
     second.random()  # the same draws by hand: quiet or not, its gain, its floor

@@ -12,7 +12,7 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
-from .ts_online import ENROLLMENT_MIN_SNR_DB, set_level, speech_level
+from .ts_online import set_level
 
 # Early reflections end ~50 ms after the direct path (the usual C50/D50 boundary).
 LATE_REVERB_S = 0.05
@@ -37,9 +37,6 @@ class AugmentConfig:
     # Noise level of the enrollment slot only; None uses noise_snr_db. An enrollment buried in noise
     # or babble no longer names a speaker, so keep it at or above the benchmark's worst one (10 dB).
     enrollment_noise_snr_db: tuple[float, float] | None = None
-    # Set by for_slot on the enrollment slot: noise drawn at noise_snr_db against the clip's mean power is still turned
-    # down if its loudest stretch comes within ENROLLMENT_MIN_SNR_DB of the enrolled speech (a burst of talk).
-    enrollment_slot: bool = False
     # Datasets already recorded in the target noise condition (e.g. far-field meetings).
     noise_exclude_datasets: tuple[str, ...] = ()
     # Far-field: when the speech was reverberated, pass the noise through the same
@@ -111,7 +108,6 @@ def for_slot(config, slot_name):
         return config
     if config.enrollment_noise_snr_db is not None:
         config = replace(config, noise_snr_db=tuple(config.enrollment_noise_snr_db))
-    config = replace(config, enrollment_slot=True)
     return replace(config, level_prob=0.0) if config.level_prob else config
 
 
@@ -135,15 +131,22 @@ def direct_to_reverberant_db(impulse, sampling_rate):
 
 
 def augment_waveform(
-    audio, sampling_rate, rng, config, noise_loader=None, rir_loader=None
+    audio, sampling_rate, rng, config, noise_loader=None, rir_loader=None, reference=None
 ):
-    """Apply waveform transforms in memory using only the sample's RNG."""
+    """Apply waveform transforms in memory using only the sample's RNG. A ``reference`` (one part of ``audio``, e.g.
+    the enrolled speech of an enrollment) goes through the same speed, reverberation and gain, without the noise,
+    and (audio, reference) is returned; the random stream is the same with or without it."""
     from scipy.signal import fftconvolve, resample_poly
 
     audio = np.asarray(audio, dtype=np.float32).copy()
+    tracked = reference is not None
+    if tracked:
+        reference = np.asarray(reference, dtype=np.float32).copy()
     if rng.random() < config.speed_prob:
         ratio = speed_ratio(rng.choice(config.speed_factors))
         audio = resample_poly(audio, ratio.numerator, ratio.denominator)
+        if tracked:
+            reference = resample_poly(reference, ratio.numerator, ratio.denominator)
     roll = rng.random()
     if roll < config.far_rir_prob:
         rir_mode = "far"
@@ -161,6 +164,8 @@ def augment_waveform(
         energy = np.sqrt(np.sum(impulse**2))
         if energy > 0:
             audio = fftconvolve(audio, impulse / energy)[: len(audio)]
+            if tracked:
+                reference = fftconvolve(reference, impulse / energy)[: len(reference)]
             reverberated = True
             # Past the early reflections the field is diffuse and roughly the same
             # anywhere in the room, so it stands in for the noise source's RIR.
@@ -183,22 +188,24 @@ def augment_waveform(
         signal_power, noise_power = np.mean(audio**2), np.mean(noise**2)
         if noise_power > 0:
             snr = rng.uniform(*config.noise_snr_db)
-            noise = noise * np.sqrt(signal_power / (noise_power * 10 ** (snr / 10)))
-            if config.enrollment_slot:
-                limit = speech_level(audio, sampling_rate) * 10 ** (-ENROLLMENT_MIN_SNR_DB / 20)
-                level = speech_level(noise, sampling_rate)
-                if 0 < limit < level:
-                    noise = noise * (limit / level)
-            audio = audio + noise
+            audio = audio + noise * np.sqrt(
+                signal_power / (noise_power * 10 ** (snr / 10))
+            )
     if reverberated and config.far_level_dbfs is not None:
         power = np.mean(audio**2)
         if power > 0:
             level = rng.uniform(*config.far_level_dbfs)
-            audio = audio * (10 ** (level / 20) / np.sqrt(power))
+            gain = 10 ** (level / 20) / np.sqrt(power)
+            audio = audio * gain
+            reference = reference * gain if tracked else None
     # Draw only when enabled, so recipes without it keep their random stream.
     elif config.level_prob and rng.random() < config.level_prob:
+        before = float(np.sqrt(np.mean(audio**2)))
         audio = set_level(rng, audio, config.level_dbfs)
-    return np.asarray(audio, dtype=np.float32)
+        if tracked and before > 0:
+            reference = reference * (float(np.sqrt(np.mean(audio**2))) / before)
+    audio = np.asarray(audio, dtype=np.float32)
+    return (audio, np.asarray(reference, dtype=np.float32)) if tracked else audio
 
 
 def augment_features(features, lengths, policy):
