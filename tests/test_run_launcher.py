@@ -677,6 +677,20 @@ def test_experiment_stops_at_failed_task_and_never_replays_completed_task(tmp_pa
     assert main(args) == 0
 
 
+def test_experiment_uses_numeric_attempt_order_across_999(tmp_path):
+    path, _ = recipe(tmp_path)
+    manifest = tmp_path / "experiment.yaml"
+    manifest.write_text(yaml.safe_dump({"tasks": [{"id": "first", "config": path.name}]}))
+    attempts = tmp_path / "tasks/prepare/attempts"
+    (attempts / "999").mkdir(parents=True)
+    (attempts / "999/status.json").write_text('{"execution":"failed"}')
+    args = ["experiment", "run", "--config", str(manifest)]
+    assert main([*args, "--task", "first"]) == 0
+    assert "completed" in (tmp_path / "README.md").read_text()
+    assert main(args) == 0
+    assert not (attempts / "1001").exists()
+
+
 def test_sigterm_reaches_worker_and_is_recorded(tmp_path):
     path, _config = recipe(tmp_path)
     worker = tmp_path / "worker.py"
@@ -1419,6 +1433,28 @@ def test_cluster_checks_shared_grpo_runtime_without_executing_it(tmp_path, monke
     if rejected:
         status = json.loads((tmp_path / "tasks/prepare/attempts/001/status.json").read_text())
         assert status["execution"] == "failed" and "0.18.0" in status["error"]
+
+
+def test_cluster_checks_only_visible_inherited_vllm_metadata(tmp_path):
+    from open_audio_llm.cluster import check_shared_vllm
+
+    python = tmp_path / "overlay/bin/python"
+    python.parent.mkdir(parents=True)
+    python.touch()
+    runtime = {"python": str(python)}
+    metadata = tmp_path / "base/lib/python3.11/site-packages/vllm-0.18.0.dist-info"
+    metadata.mkdir(parents=True)
+    (metadata / "METADATA").write_text("Name: vllm\nVersion: 0.18.0\n")
+    venv = tmp_path / "overlay/pyvenv.cfg"
+    venv.write_text(f"home = {tmp_path}/base/bin\ninclude-system-site-packages = false\n")
+    check_shared_vllm(runtime)
+    venv.write_text(f"home = {tmp_path}/base/bin\ninclude-system-site-packages = true\n")
+    with pytest.raises(ValueError, match="0.18.0"):
+        check_shared_vllm(runtime)
+    local = tmp_path / "overlay/lib/python3.11/site-packages/vllm-0.32.0.dist-info"
+    local.mkdir(parents=True)
+    (local / "METADATA").write_text("Name: vllm\nVersion: 0.32.0+cu129\n")
+    check_shared_vllm(runtime)
 
 
 def test_cluster_train_checks_data_risks_before_submitting(tmp_path, monkeypatch):

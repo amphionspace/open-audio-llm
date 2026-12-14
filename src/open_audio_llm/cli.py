@@ -719,7 +719,7 @@ def experiment(options):
         directory = Path(
             absolute(raw["recording"]["attempts_dir"]["path"], recipe.parent)
         )
-        last_attempt = max(directory.glob("[0-9]*"), default=None)
+        last_attempt = latest_attempt(directory)
         latest = read_status(last_attempt) if last_attempt else {}
         finished = latest.get("execution") == "completed"
         if finished:
@@ -749,7 +749,7 @@ def experiment(options):
             latest = read_status(
                 Path(options.resume).absolute()
                 if options.resume
-                else max(directory.glob("[0-9]*"))
+                else latest_attempt(directory)
             )
             update_readme(directory.parent / "README.md", latest)
             states = []
@@ -761,9 +761,9 @@ def experiment(options):
                         settings["recording"]["attempts_dir"]["path"], source.parent
                     )
                 )
-                entries = sorted(records.glob("[0-9]*"))
+                entry = latest_attempt(records)
                 states.append(
-                    read_status(entries[-1]).get("execution") if entries else "pending"
+                    read_status(entry).get("execution") if entry else "pending"
                 )
             summary = {
                 "execution": "completed"

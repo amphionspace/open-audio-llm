@@ -198,9 +198,21 @@ def check_shared_vllm(runtime):
     python = Path(runtime["python"])
     if not python.is_file():
         return
-    paths = [str(path) for path in python.parent.parent.glob("lib/python*/site-packages")]
+    prefix = python.parent.parent
+    paths = [str(path) for path in prefix.glob("lib/python*/site-packages")]
     paths.extend(runtime.get("pythonpath", []))
     versions = {dist.version for dist in distributions(name="vllm", path=paths)}
+    venv = prefix / "pyvenv.cfg"
+    if not versions and venv.is_file():
+        settings = {}
+        for line in venv.read_text().splitlines():
+            key, separator, value = line.partition("=")
+            if separator:
+                settings[key.strip().lower()] = value.strip()
+        home = settings.get("home")
+        if home and Path(home).is_absolute() and settings.get("include-system-site-packages", "").lower() == "true":
+            inherited = [str(path) for path in Path(home).parent.glob("lib/python*/site-packages")]
+            versions = {dist.version for dist in distributions(name="vllm", path=inherited)}
     versions.discard(None)
     if len(versions) == 1:
         require_vllm_version(versions.pop())
