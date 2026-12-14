@@ -1,7 +1,7 @@
 # tasks/43：由 t32-replay-data-r7.yaml 派生，只去掉加噪源里的远场单 / 双 / 三人说话（听得清的人声不能当背景，
 # docs/guides/empty-audio.md 12-13 修订），并让已混好背景的两个池子不再二次加噪；其余逐字相同。
 # 12-14：asr_distant_talk_pool 空答案来源加排除名单（数据线 12-14：能听出原话的 2,161 条）。
-# 12-14：加噪源和空目标源里的 babble_noise_train 从 v1-20261017（5–20 人、无混响，登记写明“可能听得清某句话”）换成 v2-20261024（16–24 人、房间混响，听不出内容）。
+# 12-14：加噪源和空目标源里去掉 babble_noise_train v1-20261017（登记写明“可能听得清某句话”），不换成 v2-20261024：沿用旧流的派生配置只许删减（用户 12-14 定；v2 是重新合成的噪声，算新构造）。
 # 12-14 第三轮数据修复（数据线 RESULT-round3.md）：会议单人切片（AliMeeting、AISHELL-4、AMI）去掉与别人说话重叠的；AISHELL-2、RAMC 句级和以 AISHELL-2 为目标句的 5 个中文场景池去掉两个引擎都不同意原标的句子；RAMC 长窗口不动。已有排除名单的取并集，放在 task43-stage2-a07/excl-r4/（apply_round3.py）。
 # 12-14 babble（数据线 RESULT-round3-babble.md）：ts_nonspeech_pool、asr_babble_speech_pool 的 babble 版本去掉两个引擎能听出词的片段（门槛 0.2，宁多去不漏）；阿语混合池与原评测隔离名单取并集。
 augmentation:
@@ -101,14 +101,6 @@ noise_sources:
   split: music
   version: legacy-20260804
   weight: 15
-- dataset_id: babble_noise_train
-  split: zh
-  version: v2-20261024
-  weight: 12.0
-- dataset_id: babble_noise_train
-  split: en
-  version: v2-20261024
-  weight: 5.5
 - dataset_id: meeting_room_noise
   split: train
   version: v2-20261014
@@ -126,14 +118,6 @@ nonspeech_sources:
   split: music
   version: legacy-20260804
   weight: 1
-- dataset_id: babble_noise_train
-  split: zh
-  version: v2-20261024
-  weight: 0.7
-- dataset_id: babble_noise_train
-  split: en
-  version: v2-20261024
-  weight: 0.3
 objective:
   reduction: token_mean
   replay_kl_weight: 2.0
