@@ -31,6 +31,7 @@ JOB_PREFIX = "AmphionASR-"
 LEGACY_JOB_PREFIX = "ASR-"
 # Statuses after which the main launcher will never start torchrun for this attempt.
 FINISHED = {"failed", "completed", "interrupted"}
+TERMINAL_JOB_STATES = {"SUSPENDED", "FAILED", "SUCCEEDED", "DELETED"}
 # Written by rank 0 after recording, W&B verification and storage sync have ended.
 DONE_MARKER = "cluster-rank0-done.json"
 
@@ -198,9 +199,21 @@ def check_shared_vllm(runtime):
     python = Path(runtime["python"])
     if not python.is_file():
         return
-    paths = [str(path) for path in python.parent.parent.glob("lib/python*/site-packages")]
+    prefix = python.parent.parent
+    paths = [str(path) for path in prefix.glob("lib/python*/site-packages")]
     paths.extend(runtime.get("pythonpath", []))
     versions = {dist.version for dist in distributions(name="vllm", path=paths)}
+    venv = prefix / "pyvenv.cfg"
+    if not versions and venv.is_file():
+        settings = {}
+        for line in venv.read_text().splitlines():
+            key, separator, value = line.partition("=")
+            if separator:
+                settings[key.strip().lower()] = value.strip()
+        home = settings.get("home")
+        if home and Path(home).is_absolute() and settings.get("include-system-site-packages", "").lower() == "true":
+            inherited = [str(path) for path in Path(home).parent.glob("lib/python*/site-packages")]
+            versions = {dist.version for dist in distributions(name="vllm", path=inherited)}
     versions.discard(None)
     if len(versions) == 1:
         require_vllm_version(versions.pop())
@@ -324,6 +337,34 @@ def job_status(config_path, attempt):
         result["wandb_verified"] = isinstance(tracking, dict) and "verified_unix" in tracking
         result["backfill_eligible"] = backfill_eligible(attempt, status)
     return result
+
+
+def inspect_jobs(config_path, attempts):
+    from .run_inspection import inspect_storage
+
+    results = []
+    for attempt in attempts:
+        result = {"attempt": str(attempt)}
+        results.append(result)
+        try:
+            result.update(job_status(config_path, attempt))
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError, yaml.YAMLError) as exc:
+            result["query_error"] = type(exc).__name__
+            continue
+        terminal = result["acp_state"] in TERMINAL_JOB_STATES
+        result["stale_record"] = terminal and result["execution"] in {"submitted", "starting", "running"}
+        if terminal and result["execution"] != "completed":
+            try:
+                task = load_effective_config(attempt)["task"]
+                result["resume_supported"] = bool(task.get("resume_supported"))
+            except (OSError, ValueError):
+                result["resume_supported"] = None
+            artifacts = attempt / "artifacts"
+            try:
+                result["checkpoints"] = inspect_storage(artifacts)["checkpoints"] if artifacts.exists() else []
+            except (OSError, ValueError) as exc:
+                result["inspection_error"] = type(exc).__name__
+    return results
 
 
 def placement():

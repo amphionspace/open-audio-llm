@@ -98,6 +98,17 @@ Compose 使用 `open-audio-llm deploy --config examples/configs/deploy/vllm.yaml
 
 示例实验迁移了 1,096 个文件和链接，共 99,143,088,283 字节；两组已有 1000 步完成证据，固定评测失败。历史状态中的冲突保留并标注待核实，不改训练配方、数据版本、评测集合或原反馈。
 
+## 本地存储检查
+
+```bash
+open-audio-llm storage inspect --path runs/my-experiment
+open-audio-llm storage inspect --path runs/my-experiment/tasks/run/attempts/001 --duplicates
+```
+
+每个路径单独统计逻辑字节数。`bytes` 分为 `checkpoint-编号` 目录、缓存目录（`cache`、`.cache`、`__pycache__`、`*-cache`、`*_cache`）和其他文件。跳过符号链接，同一硬链接文件只计一次。默认只读文件属性和小型索引、训练状态。`--duplicates` 会读取同大小文件计算 SHA-256，列出内容相同的路径和多余字节数。建议只在已停止写入的目录中使用。检查不会删除或上传文件。
+
+`checkpoints` 里的 `resume_candidate` 表示找到了权重、训练步数、非空优化器和调度器文件以及 RNG 状态。检查不反序列化权重或优化器，不能保证与当前训练配置兼容。`weights_only` 表示缺少恢复状态，适合检查能否作为新训练的初始权重。`incomplete` 表示缺少可识别的权重或分片。DeepSpeed 和 FSDP 的分布式状态标为 `distributed_unverified`，需要用对应训练框架核验。`unreadable` 表示检查时出现文件访问错误。
+
 ## 实验质量
 
 - 出现训练异常或能力退化时，先用已有代码、配置、日志、数据和模型输出定位问题，修复已经确认的错误；不得用“再做更多实验/消融”替代定位和修复。

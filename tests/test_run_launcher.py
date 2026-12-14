@@ -541,6 +541,28 @@ def test_training_checks_catalog_in_worker_environment(tmp_path, monkeypatch):
     (tmp_path / "roots.json").write_text(json.dumps({"data": str(tmp_path)}))
     assert main(["train", "--config", str(path)]) == 0
     assert (attempts / "003/artifacts/observed.json").is_file()
+    runtime = json.loads((attempts / "003/status.json").read_text())["runtime"]
+    assert runtime["python"] == sys.executable
+    assert runtime["script"]["path"] == str(tmp_path / "worker.py")
+
+
+def test_training_runtime_reports_worker_import_path_and_versions(tmp_path):
+    import os
+
+    from open_audio_llm.cli import training_runtime
+
+    source = tmp_path / "src/open_audio_llm/__init__.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("raise AssertionError('do not import training code')")
+    metadata = tmp_path / "src/vllm-0.32.0.dist-info"
+    metadata.mkdir()
+    (metadata / "METADATA").write_text("Name: vllm\nVersion: 0.32.0+cu129\n")
+    config = {"runtime": {"python": sys.executable, "cwd": str(tmp_path)}, "task": {"kind": "train"}}
+    runtime = training_runtime(config, dict(os.environ, PYTHONPATH=str(tmp_path / "src")))
+    assert runtime["source"]["path"] == str(source)
+    assert runtime["packages"]["vllm"] == "0.32.0+cu129"
+    config["runtime"]["python"] = str(tmp_path / "missing")
+    assert training_runtime(config, {})["error"] == "FileNotFoundError"
 
 
 def test_preflight_and_worker_keep_paths_from_the_source_data_recipe(tmp_path):
@@ -675,6 +697,20 @@ def test_experiment_stops_at_failed_task_and_never_replays_completed_task(tmp_pa
     assert (tmp_path / "tasks/second/attempts/002/status.json").exists()
     assert not (tmp_path / "tasks/prepare/attempts/002").exists()
     assert main(args) == 0
+
+
+def test_experiment_uses_numeric_attempt_order_across_999(tmp_path):
+    path, _ = recipe(tmp_path)
+    manifest = tmp_path / "experiment.yaml"
+    manifest.write_text(yaml.safe_dump({"tasks": [{"id": "first", "config": path.name}]}))
+    attempts = tmp_path / "tasks/prepare/attempts"
+    (attempts / "999").mkdir(parents=True)
+    (attempts / "999/status.json").write_text('{"execution":"failed"}')
+    args = ["experiment", "run", "--config", str(manifest)]
+    assert main([*args, "--task", "first"]) == 0
+    assert "completed" in (tmp_path / "README.md").read_text()
+    assert main(args) == 0
+    assert not (attempts / "1001").exists()
 
 
 def test_sigterm_reaches_worker_and_is_recorded(tmp_path):
@@ -1246,6 +1282,33 @@ def test_cluster_status_reports_tracking_without_exposing_the_backfill_command(
     assert result["backfill_eligible"] is eligible
 
 
+def test_cluster_batch_reports_stale_jobs_and_keeps_partial_results(tmp_path, monkeypatch, capsys):
+    from open_audio_llm import cluster
+
+    path, _ = cluster_recipe(tmp_path)
+    failed, active, unknown = (tmp_path / name for name in ("001", "002", "003"))
+    checkpoint = failed / "artifacts/training/checkpoint-7"
+    checkpoint.mkdir(parents=True)
+    (checkpoint / "model.safetensors").write_bytes(b"weights")
+    (failed / "effective.yaml").write_text("task: {kind: train, resume_supported: true}\n")
+
+    def query(config, attempt):
+        if attempt == unknown:
+            raise ValueError("private diagnostic")
+        return {"execution": "running", "acp_state": "FAILED" if attempt == failed else "RUNNING"}
+
+    monkeypatch.setattr(cluster, "job_status", query)
+    args = ["cluster", "status", "--config", str(path), "--attempt", str(failed)]
+    assert main([*args, str(active), str(unknown)]) == 2
+    stale, running, missing = json.loads(capsys.readouterr().out)
+    assert stale["stale_record"] and stale["resume_supported"]
+    assert stale["checkpoints"][0]["state"] == "weights_only"
+    assert not running["stale_record"] and "checkpoints" not in running
+    assert missing == {"attempt": str(unknown), "query_error": "ValueError"}
+    assert main([*args, "--inspect"]) == 0
+    assert json.loads(capsys.readouterr().out) == [stale]
+
+
 def test_cluster_status_does_not_reuse_an_older_job_or_print_diagnostics(tmp_path, capsys):
     path, _ = cluster_recipe(tmp_path)
     previous = {"execution": "submitted", "cluster": {
@@ -1419,6 +1482,28 @@ def test_cluster_checks_shared_grpo_runtime_without_executing_it(tmp_path, monke
     if rejected:
         status = json.loads((tmp_path / "tasks/prepare/attempts/001/status.json").read_text())
         assert status["execution"] == "failed" and "0.18.0" in status["error"]
+
+
+def test_cluster_checks_only_visible_inherited_vllm_metadata(tmp_path):
+    from open_audio_llm.cluster import check_shared_vllm
+
+    python = tmp_path / "overlay/bin/python"
+    python.parent.mkdir(parents=True)
+    python.touch()
+    runtime = {"python": str(python)}
+    metadata = tmp_path / "base/lib/python3.11/site-packages/vllm-0.18.0.dist-info"
+    metadata.mkdir(parents=True)
+    (metadata / "METADATA").write_text("Name: vllm\nVersion: 0.18.0\n")
+    venv = tmp_path / "overlay/pyvenv.cfg"
+    venv.write_text(f"home = {tmp_path}/base/bin\ninclude-system-site-packages = false\n")
+    check_shared_vllm(runtime)
+    venv.write_text(f"home = {tmp_path}/base/bin\ninclude-system-site-packages = true\n")
+    with pytest.raises(ValueError, match="0.18.0"):
+        check_shared_vllm(runtime)
+    local = tmp_path / "overlay/lib/python3.11/site-packages/vllm-0.32.0.dist-info"
+    local.mkdir(parents=True)
+    (local / "METADATA").write_text("Name: vllm\nVersion: 0.32.0+cu129\n")
+    check_shared_vllm(runtime)
 
 
 def test_cluster_train_checks_data_risks_before_submitting(tmp_path, monkeypatch):

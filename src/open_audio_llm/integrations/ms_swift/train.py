@@ -19,6 +19,7 @@ from transformers import TrainerCallback
 
 from open_audio_llm.data.catalog_dataset import CatalogSwiftDataset, read_data_config
 from open_audio_llm.integrations.ms_swift import apply_patches
+from open_audio_llm.run_inspection import missing_trainer_state
 
 apply_patches()
 
@@ -53,8 +54,7 @@ class CatalogArgumentsMixin:
         super().__post_init__()
         if self.resume_from_checkpoint and not (self.resume_only_model or self.deepspeed or self.fsdp):
             checkpoint = Path(self.resume_from_checkpoint)
-            required = ("trainer_state.json", "optimizer.pt", "scheduler.pt")
-            missing = [name for name in required if not (checkpoint / name).is_file()]
+            missing = missing_trainer_state(checkpoint)
             if missing:
                 raise ValueError(
                     f"Incomplete --resume_from_checkpoint {checkpoint}, missing {', '.join(missing)}. "
