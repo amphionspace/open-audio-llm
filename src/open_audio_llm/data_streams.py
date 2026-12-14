@@ -46,7 +46,27 @@ UNDECLARED_RISKS = ("undeclared", "unknown_audio", "unknown_text", "unknown_spea
 ENV = "OPEN_AUDIO_LLM_DATA_STREAMS"
 MIN_HEARD = 59  # 0 of 59 is the smallest audit whose 95% upper bound is below 5%
 MAX_BAD = 0.05
-AUDIT_CHOICES = ["答案与音频一致", "答案多了不该转的内容", "答案少了该转的内容", "文字有错", "听不清 / 不该进训练"]
+# Listening-audit verdicts. The gate counts what teaches a wrong behaviour (other people's words in a target-speaker
+# answer, intelligible speech left out or labelled empty, a sentence that is not what was said) and anything nobody
+# could decide; isolated word slips in an otherwise verbatim answer (a homophone, a misspelling, one word more or
+# less) are natural transcription noise, counted and reported but not gating (user, 2026-12-14). Older answers with
+# other wording ("文字有错") count as gating.
+AUDIT_MATCH, AUDIT_MINOR = "答案与音频一致", "只有零散字词错"
+AUDIT_CHOICES = [AUDIT_MATCH, AUDIT_MINOR, "答案多了不该转的内容", "答案少了该转的内容", "整句对不上 / 翻译或改写",
+                 "听不清 / 不该进训练"]
+AUDIT_INTRO = [
+    "每条是训练时真正喂给模型的样本和答案。请听音频，判断答案对不对。",
+    "只有零散字词错：其余逐字正确，只有个别字词不对（同音字、错别字、拼写、多或少一个词）。",
+    "答案多了不该转的内容：例如 TS 答案里有别人的话（哪怕一个词）、写了音频里没有的一段。",
+    "答案少了该转的内容：漏了一段听得清的话（另一个人的话、目标的整句），或有人说话却标成空（TS 只有别人说话时为空是对的）。",
+    "整句对不上 / 翻译或改写：答案和说的不是同一句，或翻译、改写成了别的说法。",
+    "听不清 / 不该进训练：判断不了，或音频不适合训练。判断不了的不算通过。",
+]
+
+
+def _audit_rank(choice):
+    """0 matching, 1 isolated word slips, 2 anything else (gating, including unknown or older wording)."""
+    return {AUDIT_MATCH: 0, AUDIT_MINOR: 1}.get(choice, 2)
 
 
 def digest(files):
@@ -340,12 +360,12 @@ def render_audit(spec, files, n, seed, out):
             sf.write(enroll, sample["enrollment"], sample.get("sample_rate", 16000))
             players.insert(0, {"label": "注册音", "audio": {"path": str(enroll)}})
         items.append({"id": sample["id"], "title": sample["id"], "context": "\n".join(lines), "players": players,
-                      "question": "训练答案和你听到的一致吗？", "choices": AUDIT_CHOICES})
+                      "question": "训练答案和你听到的一致吗？（各选项的意思见页首说明）", "choices": AUDIT_CHOICES})
     meta = {"generator": spec, "files": [str(f) for f in files], "generator_sha256": digest(files), "n": len(items),
             "seed": seed, "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
     (out / "audit-meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1))
     spec_json = {"id": f"stream-audit-{Path(spec.split(':')[0]).stem}", "title": "训练流抽样听审：答案和音频是否一致",
-                 "intro": ["每条是训练时真正喂给模型的样本和答案。请听音频，判断答案对不对。"],
+                 "intro": AUDIT_INTRO,
                  "choices": AUDIT_CHOICES, "note_hint": "错在哪", "items": items}
     (out / "review-spec.json").write_text(json.dumps(spec_json, ensure_ascii=False, indent=1))
     return out / "review-spec.json"
@@ -374,16 +394,22 @@ def check_audit(out, answers, max_bad=MAX_BAD, min_heard=MIN_HEARD):
     for path in answers:
         data = json.loads(Path(path).read_text())
         data = data.get("answers", data)
-        heard.update({k: v["choice"] for k, v in data.items() if isinstance(v, dict) and v.get("choice")})
+        for k, v in data.items():
+            # Several listeners on one item: the most severe verdict counts, so a later file can never downgrade an
+            # error; to overrule a false alarm, settle it into one answers file and pass only that.
+            if isinstance(v, dict) and v.get("choice") and _audit_rank(v["choice"]) >= _audit_rank(heard.get(k, AUDIT_MATCH)):
+                heard[k] = v["choice"]
     judged = [heard[i] for i in items if i in heard]
-    bad = sum(c != AUDIT_CHOICES[0] for c in judged)
+    minor = sum(_audit_rank(c) == 1 for c in judged)
+    bad = sum(_audit_rank(c) == 2 for c in judged)
     # The error rate must be shown below max_bad, not merely observed below it: the one-sided 95% upper bound
     # (Clopper-Pearson) of bad / heard has to be <= max_bad (0 of 59, 1 of 93, 2 of 124, ... 8 of ~300).
     upper = upper_bound(bad, len(judged))
     passed = len(items) >= min_heard and len(judged) == len(items) and upper <= max_bad
     result = {"kind": "stream-audit", "pass": passed, "generator_sha256": meta["generator_sha256"],
-              "n_items": len(items), "n_heard": len(judged), "bad": bad, "upper_bound_95": round(upper, 4),
-              "summary": f"{len(judged)}/{len(items)} heard, {bad} not matching, "
+              "n_items": len(items), "n_heard": len(judged), "bad": bad, "minor": minor,
+              "upper_bound_95": round(upper, 4),
+              "summary": f"{len(judged)}/{len(items)} heard, {bad} gating errors, {minor} isolated word slips, "
                          f"95% upper bound {upper:.1%} (needs <= {max_bad:.0%})"}
     (out / "audit.json").write_text(json.dumps(result, ensure_ascii=False, indent=1))
     return result

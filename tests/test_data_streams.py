@@ -20,11 +20,11 @@ def generator(tmp_path, n=60):
     return path
 
 
-def audit(tmp_path, gen, bad=0):
+def audit(tmp_path, gen, bad=0, wrong="答案少了该转的内容"):
     out = tmp_path / "audit"
     ds.render_audit(f"{gen}:samples", [gen], 60, 0, out)  # 0 of 60 bounds the error rate below 5%
     items = [i["id"] for i in json.loads((out / "review-spec.json").read_text())["items"]]
-    answers = {i: {"choice": ds.AUDIT_CHOICES[1 if k < bad else 0]} for k, i in enumerate(items)}
+    answers = {i: {"choice": wrong if k < bad else ds.AUDIT_MATCH} for k, i in enumerate(items)}
     (tmp_path / "answers.json").write_text(json.dumps({"answers": answers}))
     return out, ds.check_audit(out, [tmp_path / "answers.json"])
 
@@ -183,6 +183,30 @@ def test_trainer_data_configs_must_be_declared_and_carried_streams_skip_only_the
     assert all("listening audit" in p for p in ds.launch_problems(config))
     del stream["carried_from"]
     assert any("gain on real data" in p for p in ds.launch_problems(config))
+
+
+def test_isolated_word_slips_are_counted_but_do_not_gate(tmp_path):
+    gen = generator(tmp_path)
+    _, result = audit(tmp_path, gen, bad=5, wrong=ds.AUDIT_MINOR)
+    assert result["pass"] and result["bad"] == 0 and result["minor"] == 5
+    for k, wrong in enumerate(["整句对不上 / 翻译或改写", "听不清 / 不该进训练", "文字有错"]):  # last: older wording
+        (tmp_path / f"w{k}").mkdir()
+        _, result = audit(tmp_path / f"w{k}", gen, bad=1, wrong=wrong)
+        assert not result["pass"] and result["bad"] == 1
+
+
+def test_a_later_answer_cannot_downgrade_an_error(tmp_path):
+    gen = generator(tmp_path)
+    out, _ = audit(tmp_path, gen)
+    item = json.loads((out / "review-spec.json").read_text())["items"][0]["id"]
+    for k, choice in enumerate(["答案多了不该转的内容", ds.AUDIT_MINOR, ds.AUDIT_MATCH, "文字有错"]):
+        (tmp_path / f"a{k}.json").write_text(json.dumps({"answers": {item: {"choice": choice}}}))
+    for order in (["answers.json", "a0.json", "a1.json"], ["answers.json", "a1.json", "a0.json"],
+                  ["answers.json", "a3.json", "a2.json"]):
+        result = ds.check_audit(out, [tmp_path / f for f in order])
+        assert result["bad"] == 1 and not result["pass"], order
+    result = ds.check_audit(out, [tmp_path / "answers.json", tmp_path / "a2.json", tmp_path / "a1.json"])
+    assert result["bad"] == 0 and result["minor"] == 1 and result["pass"]
 
 
 def test_audit_needs_an_upper_bound_below_five_percent():
