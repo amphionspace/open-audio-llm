@@ -128,3 +128,11 @@
 - 配置相应：加噪和空目标池去掉 babble v1、不加 v2（v2 是重新合成的噪声）；yodas 逐字版排除改过文字（清 HTML 残留）的 111 条。
 - 真实配置上新规则两条流都通过（约 1 分 46 秒）；不排除那 111 条报 changes record，加回 babble v2 报 adds noise_sources。
 - 训练配置 `risks_accepted` 的说法改为“只做删减后沿用”。
+
+## 第四轮数据修复接进配置（12-14，数据线 `RESULT-round4.md`，adc #472）
+- 窗口边界：turn-taking（AliMeeting/AISHELL-4/AMI/CHiME-6）和 ts_real_train 去掉起止切在相关说话人话中间、越界 ≥0.2 秒的窗口（回放 090 属此类；AliMeeting train_3spk 去 29%、CHiME-6 train_neg 去 34%）。
+- RAMC 源标注删段（8% 的段没有文本）：MOSS 在空当里听到话的窗口去掉（回放 030、CE 115 属此类；allspk-asr 去 31.5%，allspk-ts 21.8%，turn-taking 2spk 18.6%，ts_real_train v1 ramc 6.2%）。回放 029 查明按标注答案是对的（多人同时说、难听清），不列。
+- 远场空答案：任一存下的引擎写出 ≥4 字或 3 词（去套话）就去掉，3,993 条（empty_zh 剩 5,420，empty_en 剩 4,873）；CE 097 在内。
+- Emilia2 阿语背景插话：声纹法抓不到，说话人分离全量要几十 GPU 小时且未验证，不处理（已知残留）。
+- 数据线三问交付线定：RAMC 长窗口用删段名单、错字名单仍不用；会议单人切片不按完整标注重算（漏转语气词不算错，用户 12-04）；AMI 训练里混进 icefall dev 会议 → 请数据线出 AMI dev/test 会议名单，到了再渲染第五轮。
+- 并集在 `task43-stage2-a07/excl-r5/`（`apply_round3.py round4`）；派生检查（#383）两流仍通过。
