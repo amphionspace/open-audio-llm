@@ -12,7 +12,7 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
-from .ts_online import set_level
+from .ts_online import ENROLLMENT_MIN_SNR_DB, set_level, speech_level
 
 # Early reflections end ~50 ms after the direct path (the usual C50/D50 boundary).
 LATE_REVERB_S = 0.05
@@ -37,6 +37,9 @@ class AugmentConfig:
     # Noise level of the enrollment slot only; None uses noise_snr_db. An enrollment buried in noise
     # or babble no longer names a speaker, so keep it at or above the benchmark's worst one (10 dB).
     enrollment_noise_snr_db: tuple[float, float] | None = None
+    # Set by for_slot on the enrollment slot: noise drawn at noise_snr_db against the clip's mean power is still turned
+    # down if its loudest stretch comes within ENROLLMENT_MIN_SNR_DB of the enrolled speech (a burst of talk).
+    enrollment_slot: bool = False
     # Datasets already recorded in the target noise condition (e.g. far-field meetings).
     noise_exclude_datasets: tuple[str, ...] = ()
     # Far-field: when the speech was reverberated, pass the noise through the same
@@ -108,6 +111,7 @@ def for_slot(config, slot_name):
         return config
     if config.enrollment_noise_snr_db is not None:
         config = replace(config, noise_snr_db=tuple(config.enrollment_noise_snr_db))
+    config = replace(config, enrollment_slot=True)
     return replace(config, level_prob=0.0) if config.level_prob else config
 
 
@@ -179,9 +183,13 @@ def augment_waveform(
         signal_power, noise_power = np.mean(audio**2), np.mean(noise**2)
         if noise_power > 0:
             snr = rng.uniform(*config.noise_snr_db)
-            audio = audio + noise * np.sqrt(
-                signal_power / (noise_power * 10 ** (snr / 10))
-            )
+            noise = noise * np.sqrt(signal_power / (noise_power * 10 ** (snr / 10)))
+            if config.enrollment_slot:
+                limit = speech_level(audio, sampling_rate) * 10 ** (-ENROLLMENT_MIN_SNR_DB / 20)
+                level = speech_level(noise, sampling_rate)
+                if 0 < limit < level:
+                    noise = noise * (limit / level)
+            audio = audio + noise
     if reverberated and config.far_level_dbfs is not None:
         power = np.mean(audio**2)
         if power > 0:

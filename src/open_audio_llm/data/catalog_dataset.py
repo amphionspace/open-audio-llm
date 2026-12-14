@@ -1235,8 +1235,9 @@ class CatalogSwiftDataset(OnlineAudioDataset):
         if name == "enrollment":
             audio = self._tts_enrollment(record, audio, rng)
             audio = crop_enrollment(rng, audio, config, self.sampling_rate)
+            enrolled = audio  # the enrolled speech alone: whatever is added below must stay under it
             audio = contaminate_enrollment(rng, audio, config, speech, self.sampling_rate)
-            audio = degrade_enrollment(rng, audio, config, floor, self.sampling_rate)
+            audio = degrade_enrollment(rng, audio, config, floor, self.sampling_rate, speech=enrolled)
             self._mix_info["enrollment"] = {"seconds": round(len(audio) / rate, 3),
                                             "contamination": [t["clip"] for t in trace]}
             return audio, self.augmentation

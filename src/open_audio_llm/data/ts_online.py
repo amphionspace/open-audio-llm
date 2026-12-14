@@ -461,57 +461,67 @@ def _cutoff(rng, config):
     return rng.uniform(*hz) if isinstance(hz, (list, tuple)) else hz
 
 
-# An augmented enrollment must still point at the enrolled speaker: whatever a degradation adds (a leaked speaker, a
-# noise floor, a noisy lead-in) stays this far below the enrolled speech, measured as speech levels. 2026-12-14, task
-# 43 replay audit item 048: a quiet far-field meeting enrollment (-50 dBFS) turned down further and laid under an
-# absolute-level floor, or a leaked speaker scaled against a noise-dominated RMS, left only another (male) voice
-# audible while the answer was the enrolled woman's speech.
-ENROLLMENT_MIN_SIR_DB = 5.0
+# An augmented enrollment must still point at the enrolled speaker (2026-12-14, task 43 replay audit item 048: a quiet
+# far-field meeting enrollment at -50 dBFS, turned down further over an absolute-level floor or given a leaked speaker
+# scaled against its noise-dominated RMS, left only another, male voice audible while the answer was the enrolled
+# woman's speech). What augmentation adds stays below the enrolled speech, both measured as speech levels: another
+# voice by ENROLLMENT_MIN_SIR_DB, everything added together (voices, floors, a lead-in, noise) by ENROLLMENT_MIN_SNR_DB.
+# Only an addition past its limit is turned down; everything else, the random stream included, is unchanged.
+ENROLLMENT_MIN_SIR_DB = 10.0
 ENROLLMENT_MIN_SNR_DB = 5.0
 
 
 def speech_level(audio, sampling_rate, frame_seconds=0.02, top_db=20.0):
-    """RMS over the 20 ms frames within top_db of the loudest one: the level of the speech, not of its pauses."""
-    audio = np.asarray(audio, dtype=np.float32)
+    """RMS over the 20 ms frames within top_db of the loudest one: the level of the speech (or of the loudest
+    stretch of a noise), not of its pauses. In a noisy far-field clip these frames hold the room as well; a clip
+    whose speech does not stand above its own background is an input problem that augmentation cannot fix."""
+    audio = np.asarray(audio, dtype=np.float64)
+    if not audio.size:
+        return 0.0
     hop = max(1, int(frame_seconds * sampling_rate))
-    frames = len(audio) // hop
-    if frames == 0:
-        return _rms(audio)
-    power = np.mean(audio[: frames * hop].reshape(frames, hop).astype(np.float64) ** 2, axis=1)
+    frames = -(-len(audio) // hop)
+    padded = np.zeros(frames * hop)
+    padded[: len(audio)] = audio
+    power = np.mean(padded.reshape(frames, hop) ** 2, axis=1)
     peak = float(power.max())
     if peak <= 0:
         return 0.0
-    return float(np.sqrt(power[power >= peak * 10 ** (-top_db / 10)].mean()))
+    return math.sqrt(float(power[power >= peak * 10 ** (-top_db / 10)].mean()))
 
 
-def _under(added, speech, margin_db, sampling_rate):
-    """``added`` turned down, only if needed, to stay margin_db below the speech level of ``speech``."""
-    level = speech_level(added, sampling_rate)
+def point_at_speaker(enrollment, speech, sampling_rate, margin_db=ENROLLMENT_MIN_SNR_DB):
+    """``enrollment`` (``speech`` plus what augmentation added) with the added part turned down, only if needed, to
+    stay margin_db below the speech. Without measurable speech there is nothing to point at and it is returned as is."""
+    added = np.asarray(enrollment, dtype=np.float32) - speech
     limit = speech_level(speech, sampling_rate) * 10 ** (-margin_db / 20)
-    return (added * (limit / level)).astype(np.float32) if level > limit else added
+    level = speech_level(added, sampling_rate)
+    if limit <= 0 or level <= limit:
+        return enrollment
+    return (speech + added * (limit / level)).astype(np.float32)
 
 
-def degrade_enrollment(rng, enrollment, config, noise_loader, sampling_rate):
-    """Turn the enrollment down over a noise floor, band-limit it and/or give it a quiet start; what is added stays
-    ENROLLMENT_MIN_SNR_DB below the enrolled speech."""
+def degrade_enrollment(rng, enrollment, config, noise_loader, sampling_rate, speech=None):
+    """Turn the enrollment down over a noise floor, band-limit it and/or give it a quiet start, then keep what was
+    added (here and before: ``speech`` is the enrolled speech alone, by default ``enrollment``) under the speech."""
+    speech = enrollment if speech is None else speech
     if config.enrollment_quiet_prob and rng.random() < config.enrollment_quiet_prob:
         gain = 10 ** (rng.uniform(*config.enrollment_quiet_db) / 20)
-        quiet = enrollment * gain
-        floor = noise_floor(rng, len(enrollment), config, noise_loader, sampling_rate)
-        enrollment = quiet + _under(floor, quiet, ENROLLMENT_MIN_SNR_DB, sampling_rate)
+        enrollment = enrollment * gain + noise_floor(rng, len(enrollment), config, noise_loader, sampling_rate)
+        speech = speech * gain
     if config.enrollment_lowpass_prob and rng.random() < config.enrollment_lowpass_prob:
-        enrollment = lowpass(enrollment, _cutoff(rng, config), sampling_rate)
+        cutoff = _cutoff(rng, config)
+        enrollment, speech = lowpass(enrollment, cutoff, sampling_rate), lowpass(speech, cutoff, sampling_rate)
     if config.enrollment_channel_prob and rng.random() < config.enrollment_channel_prob:
-        enrollment = lowpass(enrollment, _cutoff(rng, config), sampling_rate)
+        cutoff = _cutoff(rng, config)
+        enrollment, speech = lowpass(enrollment, cutoff, sampling_rate), lowpass(speech, cutoff, sampling_rate)
         floor = noise_floor(rng, len(enrollment), config, noise_loader, sampling_rate)
-        speech = _rms(enrollment[np.abs(enrollment) > 0])
-        floor = _scale_to(floor, speech, rng.uniform(*config.enrollment_channel_snr_db))
-        enrollment = enrollment + _under(floor, enrollment, ENROLLMENT_MIN_SNR_DB, sampling_rate)
+        level = _rms(enrollment[np.abs(enrollment) > 0])
+        enrollment = enrollment + _scale_to(floor, level, rng.uniform(*config.enrollment_channel_snr_db))
     if config.enrollment_lead_silence_prob and rng.random() < config.enrollment_lead_silence_prob:
         pad = int(rng.uniform(*config.enrollment_lead_silence_seconds) * sampling_rate)
-        lead = noise_floor(rng, pad, config, noise_loader, sampling_rate)
-        enrollment = np.concatenate([_under(lead, enrollment, ENROLLMENT_MIN_SNR_DB, sampling_rate), enrollment])
-    return enrollment
+        enrollment = np.concatenate([noise_floor(rng, pad, config, noise_loader, sampling_rate), enrollment])
+        speech = np.concatenate([np.zeros(pad, dtype=np.float32), speech])
+    return point_at_speaker(enrollment, speech, sampling_rate)
 
 
 def degrade_mixture(rng, mixture, config, noise_loader, sampling_rate):
@@ -531,15 +541,19 @@ def crop_enrollment(rng, enrollment, config, sampling_rate):
     seconds = rng.uniform(*config.enrollment_seconds)
     length = min(len(enrollment), max(1, int(round(seconds * sampling_rate))))
     start = rng.randrange(len(enrollment) - length + 1)
-    return enrollment[start : start + length]
+    crop = enrollment[start : start + length]
+    # A window that caught a pause instead of the speaker names nobody: keep the whole enrollment then.
+    if speech_level(crop, sampling_rate) < speech_level(enrollment, sampling_rate) * 10 ** (-ENROLLMENT_MIN_SIR_DB / 20):
+        return enrollment
+    return crop
 
 
 def contaminate_enrollment(rng, enrollment, config, speech_loader, sampling_rate):
-    """Occasionally leak another speaker into the enrollment, as real recordings do; never louder than
+    """Occasionally leak another speaker into the enrollment, as real recordings do; never closer than
     ENROLLMENT_MIN_SIR_DB below the enrolled speech, whatever enrollment_contam_sir_db asks for."""
     if rng.random() >= config.enrollment_contam_prob:
         return enrollment
     other = _fit(rng, speech_loader(rng, sampling_rate), len(enrollment))
     reference = _rms(enrollment[np.abs(enrollment) > 0])
-    leak = _scale_to(other, reference, rng.uniform(*config.enrollment_contam_sir_db))
-    return enrollment + _under(leak, enrollment, ENROLLMENT_MIN_SIR_DB, sampling_rate)
+    leaked = enrollment + _scale_to(other, reference, rng.uniform(*config.enrollment_contam_sir_db))
+    return point_at_speaker(leaked, enrollment, sampling_rate, ENROLLMENT_MIN_SIR_DB)
