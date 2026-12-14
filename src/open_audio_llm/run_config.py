@@ -443,8 +443,10 @@ def command(config, effective_file=None):
 def preview(config, effective_file=None):
     if "cluster" in config:
         from .cluster import submit_command
+        from .code_snapshot import pin_source
 
         attempt = Path(effective_file).parent
+        config = pin_source(config, dry_run=True)
         return {
             "config": config,
             "cluster_submit_command": submit_command(config, attempt),

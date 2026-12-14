@@ -303,7 +303,16 @@ def training_runtime(config, env):
             [runtime["python"], str(Path(__file__).with_name("training_runtime.py")), config["task"].get("script", "")],
             env=env, cwd=runtime["cwd"], capture_output=True, text=True, check=True, timeout=30,
         )
-        return json.loads(process.stdout)
+        description = json.loads(process.stdout)
+        snapshot = config.get("recording", {}).get("code_snapshot")
+        if snapshot and "source" in description:
+            source = description["source"]
+            for key in ("commit", "dirty"):
+                source.pop(key, None)
+                if key in snapshot:
+                    source[key] = snapshot[key]
+            source["snapshot_sha256"] = snapshot["sha256"]
+        return description
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         return {"python": runtime["python"], "error": type(exc).__name__}
 
