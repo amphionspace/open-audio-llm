@@ -33,6 +33,7 @@ import math
 import os
 import sys
 import time
+import zlib
 from pathlib import Path
 
 import yaml
@@ -270,20 +271,157 @@ def _carried(stream):
 
 
 def _derived_problem(old_path, new_path):
-    """A derived data config may only drop noise sources or exclude more datasets from noise; anything else
-    (data, weights, other augmentation) makes it a new stream."""
-    old, new = (yaml.safe_load(Path(p).read_text()) for p in (old_path, new_path))
+    """A derived data config may only take things away: drop noise or non-speech sources, exclude more datasets from
+    noise, or let a training source sample fewer of the records it sampled before (a longer exclude list, a shorter
+    include list, or a registered derivative version whose kept records are the old ones unchanged). Anything else
+    (other data, weights, other augmentation, added or replaced noise, new labels) makes it a new stream."""
+    try:
+        return _removal_problem(Path(old_path), Path(new_path))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, EOFError, ImportError, zlib.error,
+            yaml.YAMLError) as exc:
+        return f"cannot compare {new_path} with {old_path} ({type(exc).__name__}: {exc})"
+
+
+# Derivation verdicts a subset version may add to its records; the trainer does not read them.
+DERIVATION_ANNOTATIONS = {"verbatim"}
+_FEWER = ("version", "exclude_records", "include_records")
+
+
+def _removal_problem(old_path, new_path):
+    from collections import Counter
+
+    from .run_config import resolve_data_paths
+
+    old, new = (yaml.safe_load(p.read_text()) for p in (old_path, new_path))
+    for config, path in ((old, old_path), (new, new_path)):
+        if not isinstance(config, dict):
+            raise ValueError(f"{path} is not a data configuration mapping")
+        # As the trainer reads it (read_data_config): relative to the real file; equal strings below are the same files.
+        resolve_data_paths(config, path.expanduser().resolve().parent)
     key = lambda x: json.dumps(x, sort_keys=True)
-    if not {key(x) for x in new.get("noise_sources") or []} <= {key(x) for x in old.get("noise_sources") or []}:
-        return f"{new_path} adds noise sources to {old_path}"
+    for role in ("noise_sources", "nonspeech_sources"):
+        # Counted, not as sets: a repeated entry weighs that source more.
+        before, after = Counter(map(key, old.get(role) or [])), Counter(map(key, new.get(role) or []))
+        if after - before:
+            return f"{new_path} adds {role} to {old_path}"
+        if role == "nonspeech_sources" and before and not after:
+            # Without non-speech sources the trainer draws empty-target audio from the noise sources instead.
+            return f"{new_path} drops every nonspeech source of {old_path}"
     old_aug, new_aug = dict(old.get("augmentation") or {}), dict(new.get("augmentation") or {})
     excluded_old = set(old_aug.pop("noise_exclude_datasets", []) or [])
     if not excluded_old <= set(new_aug.pop("noise_exclude_datasets", []) or []):
         return f"{new_path} un-excludes datasets from noise"
-    rest = lambda c, a: {k: v for k, v in c.items() if k not in ("noise_sources", "augmentation")} | {"aug": a}
+    differs = f"{new_path} differs from {old_path} beyond removing noise or records"
+    rest = lambda c, a: {k: v for k, v in c.items()
+                         if k not in ("noise_sources", "nonspeech_sources", "augmentation", "train")} | {"aug": a}
     if key(rest(old, old_aug)) != key(rest(new, new_aug)):
-        return f"{new_path} differs from {old_path} beyond removing noise"
+        return differs
+    old_train, new_train = old.get("train"), new.get("train")
+    if not isinstance(old_train, list) or not isinstance(new_train, list):
+        return None if key(old_train) == key(new_train) else differs
+    if len(old_train) != len(new_train):
+        return differs
+    manifests = {}
+    for a, b in zip(old_train, new_train):
+        if key(a) == key(b) and not (a.get("exclude_records") or a.get("include_records")):
+            continue
+        if key({k: v for k, v in a.items() if k not in _FEWER}) != key({k: v for k, v in b.items() if k not in _FEWER}):
+            return differs
+        problem = _fewer_records(a, b, old_path, new_path, new, manifests)
+        if problem:
+            return problem
     return None
+
+
+def _record_ids(source, field):
+    value = source.get(field)
+    return None if value is None else set(Path(value).read_text().split())
+
+
+def _fewer_records(old, new, old_path, new_path, config, manifests):
+    """None when every record the new training source can sample was sampled, unchanged, by the old one."""
+    name = f"{new['dataset_id']}@{new['version']}:{new['split']}"
+    excluded_old, excluded = (_record_ids(s, "exclude_records") or set() for s in (old, new))
+    included_old, included = (_record_ids(s, "include_records") for s in (old, new))
+    if json.dumps(old["version"]) == json.dumps(new["version"]):
+        if excluded_old <= excluded and (included_old is None or (included is not None and included <= included_old)):
+            if excluded_old == excluded and included_old == included:
+                return None
+            if new.get("max_samples") is not None or new.get("samples") is not None:
+                # Truncated sources take the first records left: dropping one lets a later one in.
+                return f"{new_path}: {name} truncates to a sample count, so fewer records cannot be shown"
+            return None
+        return f"{new_path}: {name} samples records that {old_path} excluded"
+    if new.get("max_samples") is not None or new.get("samples") is not None:
+        return f"{new_path}: {name} truncates to a sample count, so fewer records cannot be shown"
+    import audio_data_contract as adc
+
+    catalog = adc.load_catalog(config["catalog"])
+    roots = adc.load_roots(config["roots"]) if config.get("roots") else None
+    old_spec, new_spec = (catalog.get(s["dataset_id"], s["version"]) for s in (old, new))
+    if new_spec.derived_from != old_spec.key:
+        return f"{new_path}: {name} is not registered as derived from {old_spec.key}"
+    split = new["split"]
+    if tuple(old_spec.languages) != tuple(new_spec.languages):  # default language, hotword distractor pools
+        return f"{new_path}: {name} changes the languages of {old_spec.key}"
+    if adc.source_key_specs(old_spec, split) or adc.source_key_specs(new_spec, split) or config.get("think"):
+        # Holdout keys and the think table look records up by ID, which a new version changes.
+        return f"{new_path}: {name} cannot switch versions under holdout source keys or a think table"
+    kept_old, kept = (_kept_records(catalog, roots, spec, s, ex, inc, manifests)
+                      for spec, s, ex, inc in ((old_spec, old, excluded_old, included_old), (new_spec, new, excluded, included)))
+    for supervision_id, (custom, recording, supervision) in kept.items():
+        before = kept_old.get(supervision_id)
+        if before is None:
+            return f"{new_path}: {name} samples {supervision_id}, which {old_path} did not"
+        old_custom, old_recording, old_supervision = before
+        if any(k.startswith("enrollment_") for k in custom):
+            # Enrollment references default to the record's own version.
+            return f"{new_path}: {name} has enrollment audio ({supervision_id}), which cannot switch versions"
+        if (recording != old_recording or supervision != old_supervision
+                or {k: v for k, v in custom.items() if k in old_custom or k not in DERIVATION_ANNOTATIONS} != old_custom):
+            return f"{new_path}: {name} changes record {supervision_id} of {old_spec.key}"
+    return None
+
+
+def _kept_records(catalog, roots, spec, source, excluded, included, manifests):
+    """{supervision id: (custom digests without the clean verdict, recording digest, supervision digest)} of a
+    recordings + supervisions source after its record filters."""
+    import gzip
+
+    import audio_data_contract as adc
+
+    split = source["split"]
+    digest_of = lambda value: hashlib.sha256(json.dumps(value, sort_keys=True).encode()).digest()
+    if (spec.key, split) not in manifests:
+        roles = spec.splits[split].artifacts
+        if set(roles) - {"recordings", "supervisions", "preparation_state"} or not roles.get("supervisions"):
+            # Any other artifact (cuts, records, Lance samples or index) is what the trainer would read instead.
+            raise ValueError(f"{spec.key}:{split} is not a recordings + supervisions source")
+        lines = lambda path: (gzip.open(path, "rt") if str(path).endswith(".gz") else open(path))
+        recordings = {}
+        for path in adc.resolve_split(catalog, spec.dataset_id, spec.version, split, "recordings", roots):
+            with lines(path) as rows:
+                for line in rows:
+                    recording = json.loads(line)
+                    if recording["id"] in recordings:
+                        raise ValueError(f"{spec.key}: recording {recording['id']} is listed twice")
+                    recordings[recording["id"]] = digest_of(recording)
+        kept = {}
+        for path in adc.resolve_split(catalog, spec.dataset_id, spec.version, split, "supervisions", roots):
+            with lines(path) as rows:
+                for line in rows:
+                    supervision = json.loads(line)
+                    if supervision["id"] in kept:
+                        raise ValueError(f"{spec.key}: supervision {supervision['id']} is listed twice")
+                    custom = dict(supervision.pop("custom", None) or {})
+                    clean = custom.pop("clean", None) or {}
+                    kept[supervision["id"]] = (clean.get("pass") is True, {k: digest_of(v) for k, v in custom.items()},
+                                               recordings[supervision["recording_id"]], digest_of(supervision))
+        manifests[(spec.key, split)] = kept
+    prefix = f"{spec.key}:{split}:"
+    return {sid: row[1:] for sid, row in manifests[(spec.key, split)].items()
+            if prefix + sid not in excluded and (included is None or prefix + sid in included)
+            and (row[0] or not source.get("require_clean_pass"))}
 
 
 def _data_config_paths(value):
