@@ -2,7 +2,7 @@
 
 原生 Qwen3-ASR 权重与 Catalog 数据在取样时解码、采样候选热词并增强。`amphion_asr_1.7b` 是插件注册名。TS 回放见 [TS_ASR.md](TS_ASR.md)，全说话人转写见 [SOT.md](SOT.md)。
 
-从官方 Qwen3-ASR-1.7B 出发、用 v3 的 sep_token 路径，并改用 `data/amphionasr/catalog` 时，用
+从官方 Qwen3-ASR-1.7B 出发、用 v3 的 sep_token 路径和共享注册表时，用
 [amphionasr-v4.yaml](../../configs/train/amphionasr-v4.yaml)：
 
 登记来源、时长和增强见 [v4 数据配方](../../../docs/guides/amphionasr-v4-data.md)。

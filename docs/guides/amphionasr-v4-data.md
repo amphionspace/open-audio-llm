@@ -21,13 +21,8 @@ Emilia2 的 short、dialog、mix 三个训练集合计 53,956.49 小时，占一
 
 ## 登记位置
 
-数据 YAML 的 `catalog` 指向 `data/amphionasr/catalog`，`roots` 指向同目录的 `roots.json`。
-登记格式是 `dataset-catalog/2.0`。下表的清单路径相对于对应 root。
-
-| root | 本机目录 |
-|---|---|
-| `aidc_data`、`legacy_asr`、`multilingual`、`shared_storage` | `/workspace/data` |
-| `amphionasr` | `/workspace/workspace/lx/data/amphionasr` |
+数据 YAML 使用 `/workspace/data/registry/catalog` 和 `/workspace/data/registry/roots.json`。
+下表保留原配方的登记文件名和 `amphionasr` 等历史别名。实际清单按数据集、版本和划分从共享注册表解析。
 
 AudioRecord 来源带 `audio-records` 和 `audio-index`。Lhotse 来源带 recordings 与 supervisions，任务在数据 YAML 里写成 `task: asr`。目标说话人和热词的任务写在记录上。
 
