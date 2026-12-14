@@ -53,6 +53,10 @@ class DuplexThinker(PreTrainedModel):
     `duplex.sequence`). `DuplexStream` runs the same computation slot by slot.
     """
 
+    # `forward` averages its loss over the micro-batch itself; without this, Trainer would
+    # pass num_items_in_batch and skip its own gradient-accumulation and data-parallel scaling.
+    accepts_loss_kwargs = False
+
     config_class = DuplexConfig
     base_model_prefix = "duplex"
     supports_gradient_checkpointing = True
@@ -337,10 +341,15 @@ def apply_lora(model: DuplexThinker, rank: int, alpha: int, dropout: float, targ
     return model
 
 
-def set_trainable(model: DuplexThinker, *, connector: bool, audio_tower: bool = False):
-    """Freeze the backbone; train LoRA, fusion, the control modules and the yield head."""
+def set_trainable(model: DuplexThinker, *, connector: bool, audio_tower: bool = False,
+                  only_connector: bool = False):
+    """Freeze the backbone; train LoRA, fusion, the control modules and the yield head.
+
+    `only_connector` (S1 alignment) trains the connector and nothing else."""
     for name, parameter in model.named_parameters():
-        if name.startswith("language_model."):
+        if only_connector:
+            parameter.requires_grad = name.startswith("connector.")
+        elif name.startswith("language_model."):
             parameter.requires_grad = "lora_" in name
         elif name.startswith("audio_tower."):
             parameter.requires_grad = audio_tower

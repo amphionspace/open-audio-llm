@@ -15,6 +15,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import numpy as np
 import torch
 import yaml
 from torch.utils.data import DataLoader
@@ -90,6 +91,9 @@ class DuplexArguments(TowerArguments):
     head_lr: float = 1e-4
     # 0 keeps the connector frozen at its aligned weights.
     connector_lr: float = 0.0
+    # S1: train only the connector on Catalog samples (`duplex.align`); --data_config is then
+    # a Catalog data config and no LoRA is added.
+    align: bool = False
     llm_gradient_checkpointing: bool = True
 
 
@@ -170,7 +174,8 @@ def build_duplex(args: DuplexArguments, bf16: bool) -> DuplexThinker:
     )
     model = DuplexThinker(config, language_model=language_model)
     load_tower(model.audio_tower, args.audio_tower_weights)
-    apply_lora(model, args.lora_rank, args.lora_alpha, args.lora_dropout, args.lora_targets)
+    if not args.align:
+        apply_lora(model, args.lora_rank, args.lora_alpha, args.lora_dropout, args.lora_targets)
     state = {}
     if args.init_from:
         from safetensors.torch import load_file
@@ -184,10 +189,16 @@ def build_duplex(args: DuplexArguments, bf16: bool) -> DuplexThinker:
         unexpected = model.load_state_dict(state, strict=False).unexpected_keys
         if unexpected:
             raise ValueError(f"{args.init_from}: unexpected tensors {unexpected[:5]}")
+    if args.align and args.connector_lr <= 0:
+        raise ValueError("--align trains only the connector: set --connector_lr")
+    if args.align and not (args.audio_tower_weights and Path(args.audio_tower_weights).is_file()):
+        # The tower stays frozen and S1 checkpoints hold the connector only: a random tower
+        # would train silently and could not be restored on resume.
+        raise ValueError("--align needs --audio_tower_weights: the distilled tower file")
     if args.connector_lr <= 0 and not any(key.startswith("connector.") for key in state):
         raise ValueError("the connector would stay frozen at its random start: give --init_from "
                          "a checkpoint with an aligned connector, or set --connector_lr")
-    set_trainable(model, connector=args.connector_lr > 0)
+    set_trainable(model, connector=args.connector_lr > 0, only_connector=args.align)
     if args.llm_gradient_checkpointing:
         language_model.gradient_checkpointing_enable()
     return model
@@ -206,12 +217,14 @@ class ChunkStep(TrainerCallback):
 class SamplerEpoch(TrainerCallback):
     """Reshuffle the frame-budget batches at each epoch."""
 
-    def __init__(self, sampler=None):
-        self.sampler = sampler
+    def __init__(self, sampler=None, dataset=None):
+        self.sampler, self.dataset = sampler, dataset
 
     def on_epoch_begin(self, args, state, control, **kwargs):
         if self.sampler is not None:
             self.sampler.set_epoch(int(state.epoch or 0))
+        if hasattr(self.dataset, "set_epoch"):
+            self.dataset.set_epoch(int(state.epoch or 0))
 
 
 class StageTrainer(Trainer):
@@ -294,8 +307,8 @@ def _rank_and_world() -> tuple[int, int]:
     return int(os.environ.get("RANK", "0")), int(os.environ.get("WORLD_SIZE", "1"))
 
 
-def _callbacks(stage: TowerArguments, training: TrainingArguments, sampler):
-    callbacks = [SamplerEpoch(sampler)]
+def _callbacks(stage: TowerArguments, training: TrainingArguments, sampler, dataset=None):
+    callbacks = [SamplerEpoch(sampler, dataset)]
     if stage.storage_sync:
         if training.save_total_limit:
             raise ValueError("storage_sync removes uploaded checkpoints itself; unset save_total_limit")
@@ -305,6 +318,46 @@ def _callbacks(stage: TowerArguments, training: TrainingArguments, sampler):
 
         callbacks.append(CheckpointUploadCallback(json.loads(stage.storage_sync)))
     return callbacks
+
+
+def _alignment_set(stage: DuplexArguments, section: str):
+    from transformers import AutoTokenizer
+
+    from open_audio_llm.data.catalog_dataset import CatalogSwiftDataset, read_data_config
+    from open_audio_llm.duplex.align import AlignmentDataset, frame_budget
+
+    catalog = read_data_config(stage.data_config)
+    rate = int(catalog.get("sampling_rate", 16000))
+    if rate != 16000:
+        raise ValueError("S1 frames and mel filters assume 16 kHz audio")
+    # FrameBudgetSampler only sees frame counts: refuse Catalog sampling settings it would ignore.
+    ignored = [key for key in ("replay", "batching") if key in catalog]
+    ignored += [f"{entry.get('dataset_id')}.{key}" for group in ("train", "validation")
+                for entry in catalog.get(group) or [] for key in ("weight", "reps", "shard_rotation")
+                if key in entry]
+    if (catalog.get("augmentation") or {}).get("spec_aug_prob"):
+        ignored.append("augmentation.spec_aug_prob")
+    if ignored:
+        raise ValueError(f"S1 alignment does not apply these Catalog settings: {ignored}")
+    source = CatalogSwiftDataset(catalog, training=section == "train")
+    if hasattr(source.records, "durations") and hasattr(source.records, "slots"):
+        # Indexed (also behind a validation subset): costs are stored, no table is opened here.
+        seconds, slots = np.asarray(source.records.durations), np.asarray(source.records.slots)
+    else:
+        from open_audio_llm.data.catalog_cache import sampling_cost
+
+        seconds, slots = map(np.asarray, zip(*(sampling_cost(row, source) for row in source.records)))
+    if (slots != 1).any():
+        raise ValueError("S1 samples carry exactly one clip; drop multi-slot sources")
+    speed = source.augmentation
+    frames, short = frame_budget(seconds, rate, speed.speed_factors if speed.speed_prob else (1.0,))
+    if short.any():
+        raise ValueError(f"{int(short.sum())} clips may be shorter than one 80 ms frame after "
+                         "speed perturbation: raise min_duration")
+    tokenizer = AutoTokenizer.from_pretrained(stage.text_model)
+    ids = {name: tokenizer.convert_tokens_to_ids(token) for name, token in (
+        ("pad_id", "<|endoftext|>"), ("turn_start_id", "<|im_start|>"), ("turn_end_id", "<|im_end|>"))}
+    return AlignmentDataset(source, tokenizer, frames=frames, **ids)
 
 
 def train_duplex(argv: list[str]):
@@ -322,11 +375,14 @@ def train_duplex(argv: list[str]):
     batch = data.get("batch", {})
 
     def source(section, **sampler_options):
-        if section not in data:
+        if not data.get(section):
             return None, None
-        dataset = EmiliaDuplexCompact(
-            data[section]["patterns"], max_frames=data[section].get("max_frames"),
-            index_cache=data[section].get("index_cache"), **ids)
+        if stage.align:
+            dataset = _alignment_set(stage, section)
+        else:
+            dataset = EmiliaDuplexCompact(
+                data[section]["patterns"], max_frames=data[section].get("max_frames"),
+                index_cache=data[section].get("index_cache"), **ids)
         sampler = FrameBudgetSampler(
             dataset.frames, batch.get("frames", 9000), max_batch=batch.get("max_sessions", 16),
             seed=training.seed, **sampler_options)
@@ -339,7 +395,7 @@ def train_duplex(argv: list[str]):
         learning_rates={"lora_": stage.lora_lr, "connector.": stage.connector_lr},
         batch_sampler=train_sampler, eval_batch_sampler=eval_sampler,
         collate_fn=lambda items: collate(items, config.frame_pad_token_id),
-        callbacks=_callbacks(stage, training, train_sampler),
+        callbacks=_callbacks(stage, training, train_sampler, train_set),
     )
     trainer.args.learning_rate = stage.head_lr
     trainer.train(resume_from_checkpoint=training.resume_from_checkpoint)
