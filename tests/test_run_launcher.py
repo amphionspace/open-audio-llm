@@ -1391,6 +1391,24 @@ def test_cluster_rechecks_an_active_attempt_before_resubmitting(tmp_path, capsys
     assert not (attempt.parent / "002").exists()
 
 
+def test_new_attempt_checks_an_older_resumed_acp_job(tmp_path, monkeypatch, capsys):
+    from open_audio_llm import cluster
+
+    path, config = cluster_recipe(tmp_path)
+    config["task"]["resume_supported"] = True
+    path.write_text(yaml.safe_dump(config))
+    args = ["train", "--config", str(path)]
+    attempts = tmp_path / "tasks/prepare/attempts"
+    for number in ("001", "002"):
+        assert main(args) == 0
+        (attempts / number / "status.json").write_text(json.dumps({"execution": "failed"}))
+    assert main([*args, "--resume", str(attempts / "001")]) == 0
+    monkeypatch.setattr(cluster, "job_status", lambda path, attempt: {"job": "pt-test1234", "acp_state": "QUEUEING"})
+    assert main(args) == 2
+    assert "QUEUEING" in capsys.readouterr().err
+    assert not (attempts / "003").exists()
+
+
 def test_pending_acp_resume_needs_the_workspace_even_if_the_recipe_changed(tmp_path, capsys):
     path, config = cluster_recipe(tmp_path)
     config["task"]["resume_supported"] = True
