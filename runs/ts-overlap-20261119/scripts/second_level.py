@@ -65,6 +65,10 @@ def main():
             enroll, mixture = i["players"][0], i["players"][-1]
             items.append(i | {"players": [enroll, {"label": "混音前目标原句", "audio": {"path": str(clean[i["id"]])}}, mixture]})
         (work / "review-spec.json").write_text(json.dumps(spec | {"items": items}, ensure_ascii=False, indent=1))
+        if not items:
+            (audit / "answers-second-gpt.json").write_text(json.dumps({"answers": {}}))
+            print(f"{audit.name}: nothing for second-level GPT; {len(without)} need the user")
+            return
         with open(work / "codex.log", "w") as log:
             subprocess.run(CODEX + ["-C", str(work), "-o", str(work / "last.md"), "-"], input=PROMPT, text=True,
                            stdout=log, stderr=subprocess.STDOUT, timeout=3 * 3600)

@@ -28,7 +28,10 @@ PROMPT = """硬性约束：除当前目录外一切只读；不改任何仓库�
 """
 CODEX = ["/workspace/data/ts-overlap-20261119/task37-round9/plainenv.sh", "codex", "exec", "-m", "gpt-6.3-astra",
          "--enable", "file_backed_tool_audio", "--skip-git-repo-check"]
-MATCH, MINOR = "答案与音频一致", "只有零散字词错"
+MATCH, MINOR, UNSURE = "答案与音频一致", "只有零散字词错", "听不清 / 不该进训练"
+# A first-pass 「听不清」 is only triage: it goes to the second-level review (second_level.py, task README rule of
+# 2026-12-14) and counts toward stopping only once that review keeps it a gating error.
+GATING = lambda answers: sum(v["choice"] not in (MATCH, MINOR, UNSURE) for v in answers.values())
 
 
 def main():
@@ -46,7 +49,7 @@ def main():
     out = audit / "answers-gpt.json"
     answers = json.loads(out.read_text())["answers"] if out.exists() else {}
     for b in range(0, len(items), a.batch):
-        bad = sum(v["choice"] not in (MATCH, MINOR) for v in answers.values())
+        bad = GATING(answers)
         if bad > a.max_bad:
             print(f"{audit.name}: {bad} not matching > {a.max_bad}, the audit fails; stopped", flush=True)
             return
@@ -64,7 +67,8 @@ def main():
         out.write_text(json.dumps({"answers": answers}, ensure_ascii=False, indent=1))
         missing = [i["id"] for i in batch if i["id"] not in answers]
         print(f"{audit.name} batch {b // a.batch}: {len(batch) - len(missing)}/{len(batch)} answered, "
-              f"{sum(v['choice'] not in (MATCH, MINOR) for v in answers.values())} gating errors so far, missing {missing}", flush=True)
+              f"{GATING(answers)} gating errors so far (+{sum(v['choice'] == UNSURE for v in answers.values())} triaged), "
+              f"missing {missing}", flush=True)
     print(f"{audit.name}: done, {len(answers)} answered of {len(items)}", flush=True)
 
 
