@@ -374,6 +374,12 @@
 - 注意：D60 导出的 `audio_tower.json` 写的是 `causal_chunk_frames: 1`（另有 choices [1, 2, 3, 4]），加载时必须显式设 k=4，否则会用成 0 毫秒档。D60 的 SHA-256 前缀 24391d2941820a21；需要 dae54459 及以后的代码。
 - 真权重流式核对（k=4，6 段，帧数 181/170/155/172/46/25，覆盖超过 104 帧窗口和尾部余 1、2、3 帧）：`push/flush` 与并行前向的最大相对差 6.7e-5（FP32）；每交付一块（320 毫秒音频）耗时 p50 25 毫秒、p95 35 毫秒（BF16、单路、A100 7 号卡，与他人共用）。脚本 `scratch/fd-impl/bin/stream_check.py`（`STREAM_K=4`），复核 `scratch/fd-review-1214/pick-240-weights/REVIEW.md`。
 
+**S1 连接器结构（2026-12-14，用户定）**：用 LN + 两层 MLP（与 1.0 同形，MiMo 9B 上 22.0M 参数），取消原计划 8.9 的单线性层对照。依据（2026-12-14 核对原文和源码）：
+- 直接对比只在视觉侧：[LLaVA-1.5](https://arxiv.org/abs/2310.03744) 表 1 把线性投影换成两层 MLP，GQA 46.8→47.3、MME 1323.8→1355.2、MM-Vet 26.3→27.8。未找到语音大模型上线性对两层 MLP 的对照论文。[Yu et al. 2023](https://arxiv.org/abs/2309.13963) 比的是两层 FC、交叉注意力和 Q-Former。
+- 现行做法（transformers 5.27 源码）：两层 MLP 有 Qwen3-Omni、Qwen3-ASR、Voxtral、Audio Flamingo 3、GLM-ASR、FunASR-Nano、Phi-4-multimodal；[SLAM-ASR](https://arxiv.org/abs/2402.08846) 论文称“线性 projector”，[源码](https://github.com/X-LANCE/SLAM-LLM/blob/main/src/slam_llm/models/projector.py)是 Linear→ReLU→Linear（隐层 2048）；[LLaMA-Omni](https://arxiv.org/abs/2409.06666) 是两层 ReLU 感知机；[Ultravox](https://github.com/fixie-ai/ultravox/blob/main/ultravox/model/ultravox_model.py) 是 RMSNorm→Linear→SwiGLU→Linear。单线性层有 Qwen2-Audio、Qwen2.5-Omni（LN→池化→Linear，即原 B 臂）、Gemma 3n。Qwen 从 2.x 的单线性改成 3 代的两层 MLP。
+- 延迟：连接器每 80 ms 帧只算一个向量，约 0.04 GFLOP（22M 次乘加），是 9B 思考模型每 token 约 18 GFLOP 的 0.2%。
+- 原计划选 B 的理由“线性映射不丢信息”已被 GPT 6.3 评审否定（LN 会去掉部分统计量，`scratch/fd-review-1214/s1-data/last.md`）。
+
 **开发集指标（%）**
 
 | 模型 | 中文 CER | 英文 WER | 事件 mAP |
