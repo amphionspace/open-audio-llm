@@ -117,3 +117,25 @@ def test_per_item_scores_go_through_the_same_effect(tmp_path):
     runs = {n: evidence.load_scores(tmp_path / f"{n}.jsonl") for n in ("a", "b")}
     d = evidence.effect(runs, "value", "a")["differences"]["b"]
     assert d["verdict"] == "supported" and abs(d["difference"] - 1.0) < 1e-9 and d["n_eff"] == 60
+
+
+def test_synthetic_sources_judges_each_split(monkeypatch):
+    import types
+
+    import audio_data_contract as adc
+
+    # bench@v1 mixes splits: the version reads real + simulated, its splits read one each; "tts" is not in the catalog
+    splits = {"real": ("real_recording",), "sim": ("simulated_mix",), None: ("real_recording", "simulated_mix")}
+
+    def provenance_of(catalog, dataset_id, version, split=None):
+        if (dataset_id, version) != ("bench", "v1") or split not in splits:
+            raise ValueError(f"unknown {dataset_id}@{version}:{split}")
+        return types.SimpleNamespace(audio_construction=splits[split])
+
+    monkeypatch.setattr(adc, "load_catalog", lambda path: object())
+    monkeypatch.setattr(adc, "provenance_of", provenance_of)
+    keys, bad = evidence.synthetic_sources({"bench@v1:real/asr/zh", "bench@v1:real", "bench@v1:sim/asr/zh",
+                                            "bench@v1:tts", "bench@v1", "other@v2:x", "set/asr/zh", None})
+    assert keys == ["bench@v1", "bench@v1:real", "bench@v1:sim", "bench@v1:tts", "other@v2:x"]
+    assert bad == ["bench@v1", "bench@v1:sim", "bench@v1:tts", "other@v2:x"]
+    assert evidence.synthetic_sources({"bench@v1:real"}) == (["bench@v1:real"], [])
