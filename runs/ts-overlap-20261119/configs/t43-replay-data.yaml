@@ -9,6 +9,7 @@
 # 12-14 第五轮数据修复（RESULT-round5.md）：emilia2_dialog 去掉同一段话记在两个说话人名下的记录（123,881 条）。并集在 task43-stage2-a07/excl-r6/。
 # 12-14 r5b/r5c：emilia2_dialog 去掉注册人其实在窗口里说话的负样本（声纹）；emilia2_mix、emilia2_dialog 去掉只有语气词或一个词的答案；ts_real_train 和 aishell4 allspk-ts 去掉注册片段里别人说话累计 ≥0.5 秒的（用户定 0.5 秒）。并集在 task43-stage2-a07/excl-r6/。
 # 12-15 第六轮数据修复（RESULT-round6.md）：会议窗口去掉覆盖“没人标注的人声”的记录；阿语场景池和 emilia2 阿语去掉 whisper 不认的机器标注（>0.5）；噪声和非语音源排除能转出成句人声的文件，MUSAN music 取 task32 歌词名单和本轮名单的并集（补上 noise_sources 漏配）。并集在 task43-stage2-a07/excl-r7/。
+# 12-15 第七轮数据修复（RESULT-round7.md，夜间规则下交付线自定）：emilia2_dialog 去掉换人处写错人的记录（宽名单）；英语 cvaccent、西语场景池去掉注册音和目标句声纹 <0.25 的 Common Voice 记录；AISHELL-4 源标注记错说话人的窗口；远场 en 空答案、babble 池能听出词的补充名单。并集在 task43-stage2-a07/excl-r8/。
 augmentation:
   enrollment_noise_snr_db:
   - 10.0
@@ -390,19 +391,19 @@ train:
   version: mix-20261013-utts-final-v4-20261127
   weight: 1.6062
 - dataset_id: emilia2_dialog
-  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r6/emilia2_dialog@dialog-turn-taking-20261013-enroll-final-v4-20261127--excluded-records-emilia2_dialog-train_2spk-r6.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r8/emilia2_dialog@dialog-turn-taking-20261013-enroll-final-v4-20261127--6f63567ed3-r8.txt
   replay_kl: false
   split: train_2spk
   version: dialog-turn-taking-20261013-enroll-final-v4-20261127
   weight: 4.6292
 - dataset_id: emilia2_dialog
-  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r6/emilia2_dialog@dialog-turn-taking-20261013-enroll-final-v4-20261127--excluded-records-emilia2_dialog-train_3spk-r6.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r8/emilia2_dialog@dialog-turn-taking-20261013-enroll-final-v4-20261127--e188c8d228-r8.txt
   replay_kl: false
   split: train_3spk
   version: dialog-turn-taking-20261013-enroll-final-v4-20261127
   weight: 1.8021
 - dataset_id: emilia2_dialog
-  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r6/emilia2_dialog@dialog-turn-taking-20261013-enroll-final-v4-20261127--excluded-records-emilia2_dialog-train_neg-r6.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r8/emilia2_dialog@dialog-turn-taking-20261013-enroll-final-v4-20261127--c0728e1e93-r8.txt
   replay_kl: false
   split: train_neg
   version: dialog-turn-taking-20261013-enroll-final-v4-20261127
@@ -454,13 +455,13 @@ train:
   split: train_2spk
   version: turn-taking-20261014-utts-punc-20261102-final-v4-20261127
   weight: 0.411
-  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/aishell4@turn-taking-20261014-utts-punc-20261102-final-v4-20261127--513254a1b1-r7.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r8/aishell4@turn-taking-20261014-utts-punc-20261102-final-v4-20261127--5503228b4f-r8.txt
 - dataset_id: aishell4
   replay_kl: false
   split: train_3spk
   version: turn-taking-20261014-utts-punc-20261102-final-v4-20261127
   weight: 0.8577
-  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/aishell4@turn-taking-20261014-utts-punc-20261102-final-v4-20261127--513254a1b1-r7.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r8/aishell4@turn-taking-20261014-utts-punc-20261102-final-v4-20261127--5503228b4f-r8.txt
 - dataset_id: ami_sdm
   replay_kl: false
   split: train_2spk
@@ -498,7 +499,7 @@ train:
   version: turn-taking-20261014-utts-punc-20261102-final-v4-20261127
   weight: 0.2211
 - dataset_id: aishell4
-  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/aishell4@turn-taking-20261014-utts-punc-20261102-final-v4-20261127--1f7b73a752-r7.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r8/aishell4@turn-taking-20261014-utts-punc-20261102-final-v4-20261127--1389655a09-r8.txt
   replay_kl: false
   split: train_neg
   version: turn-taking-20261014-utts-punc-20261102-final-v4-20261127
@@ -668,13 +669,13 @@ train:
   split: train
   version: allspk-ts-v1-20261104-final-v4-20261127
   weight: 0.5
-  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/aishell4@allspk-ts-v1-20261104-final-v4-20261127--7c3a485ddc-r7.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r8/aishell4@allspk-ts-v1-20261104-final-v4-20261127--a1766cfec9-r8.txt
 - dataset_id: aishell4
   replay_kl: false
   split: train_neg
   version: allspk-ts-v1-20261104-final-v4-20261127
   weight: 0.4
-  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/aishell4@allspk-ts-v1-20261104-final-v4-20261127--7c3a485ddc-r7.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r8/aishell4@allspk-ts-v1-20261104-final-v4-20261127--a1766cfec9-r8.txt
 - dataset_id: alimeeting_sdm
   replay_kl: false
   split: train
@@ -725,21 +726,21 @@ train:
   task: asr
   version: babble-20261024-final-v1-20261120
   weight: 1.5
-  exclude_records: /workspace/data/datasets/ts_nonspeech_pool/versions/babble-20261024-final-v1-20261120/exclude-records-babble-intelligible.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r8/ts_nonspeech_pool@babble-20261024-final-v1-20261120--eea893039c-r8.txt
 - dataset_id: asr_babble_speech_pool
   replay_kl: false
   split: zh
   task: asr
   version: v1-20261024-punc-20261102-final-v4-20261127
   weight: 0.75
-  exclude_records: /workspace/data/datasets/asr_babble_speech_pool/versions/v1-20261024-punc-20261102-final-v4-20261127/exclude-records-babble-intelligible.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r8/asr_babble_speech_pool@v1-20261024-punc-20261102-final-v4-20261127--a68627ada5-r8.txt
 - dataset_id: asr_babble_speech_pool
   replay_kl: false
   split: en
   task: asr
   version: v1-20261024-punc-20261102-final-v4-20261127
   weight: 0.75
-  exclude_records: /workspace/data/datasets/asr_babble_speech_pool/versions/v1-20261024-punc-20261102-final-v4-20261127/exclude-records-babble-intelligible.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r8/asr_babble_speech_pool@v1-20261024-punc-20261102-final-v4-20261127--a68627ada5-r8.txt
 - dataset_id: asr_distant_talk_pool
   nonspeech:
     level_dbfs: &id001
@@ -750,7 +751,7 @@ train:
   task: asr
   version: v1-20261102-punc-20261102-final-v4-20261127
   weight: 1.5
-  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r5/asr_distant_talk_pool@v1-20261102-punc-20261102-final-v4-20261127--exclude-records-empty-intelligible-r5.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r8/asr_distant_talk_pool@v1-20261102-punc-20261102-final-v4-20261127--7429d6d7c5-r8.txt
 - dataset_id: asr_distant_talk_pool
   nonspeech:
     level_dbfs: *id001
@@ -759,14 +760,14 @@ train:
   task: asr
   version: v1-20261102-punc-20261102-final-v4-20261127
   weight: 0.75
-  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r5/asr_distant_talk_pool@v1-20261102-punc-20261102-final-v4-20261127--exclude-records-empty-intelligible-r5.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r8/asr_distant_talk_pool@v1-20261102-punc-20261102-final-v4-20261127--7429d6d7c5-r8.txt
 - dataset_id: asr_distant_talk_pool
   replay_kl: false
   split: text_zh
   task: asr
   version: v1-20261102-punc-20261102-final-v4-20261127
   weight: 0.75
-  exclude_records: /workspace/data/datasets/asr_distant_talk_pool/versions/v1-20261102-punc-20261102-final-v4-20261127/exclude-records-empty-heard.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r8/asr_distant_talk_pool@v1-20261102-punc-20261102-final-v4-20261127--8ae499b494-r8.txt
 - dataset_id: asr_distant_talk_pool
   replay_kl: false
   split: text_en
@@ -1145,7 +1146,7 @@ train:
   version: 960-current-audio-record-20260910-punc-20261102-final-v1-20261120
   weight: 0.63
 - dataset_id: ts_real_train
-  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/ts_real_train@v1-20261017-utts-punc-20261102-final-v4-20261127--5f4f53ab78-r7.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r8/ts_real_train@v1-20261017-utts-punc-20261102-final-v4-20261127--844010b5cb-r8.txt
   online_mix: &id002
     absent_interferer_probs:
     - 0.2
@@ -1212,7 +1213,7 @@ train:
   version: v1-20261017-utts-punc-20261102-final-v4-20261127
   weight: 1.5
 - dataset_id: ts_real_train
-  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/ts_real_train@v2-20261018-utts-punc-20261102-final-v4-20261127--3d363152da-r7.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r8/ts_real_train@v2-20261018-utts-punc-20261102-final-v4-20261127--e0a9b3384b-r8.txt
   online_mix:
     absent_interferer_probs:
     - 0.2
@@ -1279,7 +1280,7 @@ train:
   version: v2-20261018-utts-punc-20261102-final-v4-20261127
   weight: 2.0
 - dataset_id: ts_real_train
-  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/ts_real_train@v1-20261017-utts-punc-20261102-final-v4-20261127--02b09809a8-r7.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r8/ts_real_train@v1-20261017-utts-punc-20261102-final-v4-20261127--bf467c8450-r8.txt
   online_mix:
     absent_interferer_probs:
     - 0.2
@@ -1346,7 +1347,7 @@ train:
   version: v1-20261017-utts-punc-20261102-final-v4-20261127
   weight: 1.8
 - dataset_id: ts_real_train
-  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/ts_real_train@v2-20261018-utts-punc-20261102-final-v4-20261127--3ffbd84b23-r7.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r8/ts_real_train@v2-20261018-utts-punc-20261102-final-v4-20261127--d83e50e18e-r8.txt
   online_mix:
     absent_interferer_probs:
     - 0.2
@@ -1413,7 +1414,7 @@ train:
   version: v2-20261018-utts-punc-20261102-final-v4-20261127
   weight: 2.0
 - dataset_id: ts_real_train
-  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/ts_real_train@v1-20261017-utts-punc-20261102-final-v4-20261127--d6e0d018e1-r7.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r8/ts_real_train@v1-20261017-utts-punc-20261102-final-v4-20261127--7dc654d319-r8.txt
   online_mix:
     absent_interferer_probs:
     - 0.2
@@ -2278,30 +2279,35 @@ train:
   split: en
   version: cvaccent-near-20261101-punchw2-20261102-final-v1-20261120
   weight: 3.4283
+  exclude_records: /workspace/data/datasets/ts_scene_pool/versions/cvaccent-near-20261101-punchw2-20261102-final-v1-20261120/exclude-records-cv-enroll-mismatch-r7.txt
 - dataset_id: ts_scene_pool
   online_mix: *id003
   replay_kl: false
   split: en
   version: cvaccent-alt-twins-20261101-punchw2-20261102-final-v1-20261120
   weight: 0.9538
+  exclude_records: /workspace/data/datasets/ts_scene_pool/versions/cvaccent-alt-twins-20261101-punchw2-20261102-final-v1-20261120/exclude-records-cv-enroll-mismatch-r7.txt
 - dataset_id: ts_scene_pool
   online_mix: *id003
   replay_kl: false
   split: en
   version: cvaccent-hard-20261101-punchw2-20261102-final-v1-20261120
   weight: 0.2468
+  exclude_records: /workspace/data/datasets/ts_scene_pool/versions/cvaccent-hard-20261101-punchw2-20261102-final-v1-20261120/exclude-records-cv-enroll-mismatch-r7.txt
 - dataset_id: ts_scene_pool
   online_mix: *id003
   replay_kl: false
   split: en
   version: cvaccent-handover-20261101-punchw2-20261102-final-v1-20261120
   weight: 0.3711
+  exclude_records: /workspace/data/datasets/ts_scene_pool/versions/cvaccent-handover-20261101-punchw2-20261102-final-v1-20261120/exclude-records-cv-enroll-mismatch-r7.txt
 - dataset_id: ts_scene_pool
   online_mix: *id003
   replay_kl: false
   split: en
   version: cvaccent-solo-20261101-punchw2-20261102-final-v1-20261120
   weight: 1.0
+  exclude_records: /workspace/data/datasets/ts_scene_pool/versions/cvaccent-solo-20261101-punchw2-20261102-final-v1-20261120/exclude-records-cv-enroll-mismatch-r7.txt
 - dataset_id: ts_scene_pool
   online_mix: *id003
   replay_kl: false
@@ -2368,30 +2374,35 @@ train:
   split: es
   version: es-near-20261109-punchw-20261109-final-v1-20261120
   weight: 4.5
+  exclude_records: /workspace/data/datasets/ts_scene_pool/versions/es-near-20261109-punchw-20261109-final-v1-20261120/exclude-records-cv-enroll-mismatch-r7.txt
 - dataset_id: ts_scene_pool
   online_mix: *id003
   replay_kl: false
   split: es
   version: es-alt-twins-20261109-punchw-20261109-final-v1-20261120
   weight: 1.25
+  exclude_records: /workspace/data/datasets/ts_scene_pool/versions/es-alt-twins-20261109-punchw-20261109-final-v1-20261120/exclude-records-cv-enroll-mismatch-r7.txt
 - dataset_id: ts_scene_pool
   online_mix: *id003
   replay_kl: false
   split: es
   version: es-hard-20261109-punchw-20261109-final-v1-20261120
   weight: 0.35
+  exclude_records: /workspace/data/datasets/ts_scene_pool/versions/es-hard-20261109-punchw-20261109-final-v1-20261120/exclude-records-cv-enroll-mismatch-r7.txt
 - dataset_id: ts_scene_pool
   online_mix: *id003
   replay_kl: false
   split: es
   version: es-handover-20261109-punchw-20261109-final-v1-20261120
   weight: 0.5
+  exclude_records: /workspace/data/datasets/ts_scene_pool/versions/es-handover-20261109-punchw-20261109-final-v1-20261120/exclude-records-cv-enroll-mismatch-r7.txt
 - dataset_id: ts_scene_pool
   online_mix: *id003
   replay_kl: false
   split: es
   version: es-solo-20261109-punchw-20261109-final-v1-20261120
   weight: 1.3
+  exclude_records: /workspace/data/datasets/ts_scene_pool/versions/es-solo-20261109-punchw-20261109-final-v1-20261120/exclude-records-cv-enroll-mismatch-r7.txt
 - dataset_id: ts_scene_pool
   online_mix:
     absent_interferer_probs:
@@ -2462,6 +2473,7 @@ train:
   split: es
   version: es-1spk-v2-20261110-final-v1-20261120
   weight: 3.8182
+  exclude_records: /workspace/data/datasets/ts_scene_pool/versions/es-1spk-v2-20261110-final-v1-20261120/exclude-records-cv-enroll-mismatch-r7.txt
 - dataset_id: ts_scene_pool
   online_mix:
     absent_interferer_probs:
@@ -2528,6 +2540,7 @@ train:
   split: es
   version: es-1spk-v2-20261110-final-v1-20261120
   weight: 0.9
+  exclude_records: /workspace/data/datasets/ts_scene_pool/versions/es-1spk-v2-20261110-final-v1-20261120/exclude-records-cv-enroll-mismatch-r7.txt
 - dataset_id: ts_scene_pool
   online_mix:
     absent_interferer_probs:
@@ -2602,6 +2615,7 @@ train:
   split: es
   version: es-1spk-v2-20261110-final-v1-20261120
   weight: 0.63
+  exclude_records: /workspace/data/datasets/ts_scene_pool/versions/es-1spk-v2-20261110-final-v1-20261120/exclude-records-cv-enroll-mismatch-r7.txt
 - dataset_id: ts_nonspeech_pool
   nonspeech:
     level_dbfs:
