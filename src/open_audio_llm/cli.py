@@ -749,7 +749,7 @@ def experiment(options):
             "Experiment resume requires --task and an explicit attempt path"
         )
     completed = set()
-    pending_states = {"submitting", "submitted", "starting", "running"}
+    pending_states = {"submitting", "submission_unknown", "submitted", "starting", "running"}
     for task in tasks:
         recipe = Path(absolute(task["config"], path.parent))
         raw = yaml.safe_load(recipe.read_text())
