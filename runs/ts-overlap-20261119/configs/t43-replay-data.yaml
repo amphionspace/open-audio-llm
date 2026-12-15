@@ -8,6 +8,7 @@
 # 12-14：AMI 训练版本（单人切片、turn-taking）去掉 icefall AMI dev/test 会议的记录（评测会议混进训练，全部来自 dev，共 15,242 条）。
 # 12-14 第五轮数据修复（RESULT-round5.md）：emilia2_dialog 去掉同一段话记在两个说话人名下的记录（123,881 条）。并集在 task43-stage2-a07/excl-r6/。
 # 12-14 r5b/r5c：emilia2_dialog 去掉注册人其实在窗口里说话的负样本（声纹）；emilia2_mix、emilia2_dialog 去掉只有语气词或一个词的答案；ts_real_train 和 aishell4 allspk-ts 去掉注册片段里别人说话累计 ≥0.5 秒的（用户定 0.5 秒）。并集在 task43-stage2-a07/excl-r6/。
+# 12-15 第六轮数据修复（RESULT-round6.md）：会议窗口去掉覆盖“没人标注的人声”的记录；阿语场景池和 emilia2 阿语去掉 whisper 不认的机器标注（>0.5）；噪声和非语音源排除能转出成句人声的文件，MUSAN music 取 task32 歌词名单和本轮名单的并集（补上 noise_sources 漏配）。并集在 task43-stage2-a07/excl-r7/。
 augmentation:
   enrollment_noise_snr_db:
   - 10.0
@@ -85,18 +86,22 @@ noise_sources:
   split: all
   version: legacy-20260804
   weight: 10
+  exclude_media: /workspace/data/datasets/audioset_road_traffic/versions/legacy-20260804/exclude-media-voice-r6-all.txt
 - dataset_id: dns5_noise_train
   split: audioset
   version: v1-20261016
   weight: 12
+  exclude_media: /workspace/data/datasets/dns5_noise_train/source/v1-20261016/exclude-media-voice-r6-audioset.txt
 - dataset_id: dns5_noise_train
   split: freesound
   version: v1-20261016
   weight: 6
+  exclude_media: /workspace/data/datasets/dns5_noise_train/source/v1-20261016/exclude-media-voice-r6-freesound.txt
 - dataset_id: wham
   split: train
   version: tr-20261014
   weight: 30
+  exclude_media: /workspace/data/datasets/wham/versions/tr-20261014/exclude-media-voice-r6-train.txt
 - dataset_id: musan
   split: noise
   version: legacy-20260804
@@ -105,6 +110,7 @@ noise_sources:
   split: music
   version: legacy-20260804
   weight: 15
+  exclude_media: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/musan@legacy-20260804-music-exclude-media-r7.txt
 - dataset_id: meeting_room_noise
   split: train
   version: v2-20261014
@@ -114,6 +120,7 @@ nonspeech_sources:
   split: all
   version: legacy-20260804
   weight: 1
+  exclude_media: /workspace/data/datasets/audioset_road_traffic/versions/legacy-20260804/exclude-media-voice-r6-all.txt
 - dataset_id: musan
   split: noise
   version: legacy-20260804
@@ -122,6 +129,7 @@ nonspeech_sources:
   split: music
   version: legacy-20260804
   weight: 1
+  exclude_media: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/musan@legacy-20260804-music-exclude-media-r7.txt
 objective:
   reduction: token_mean
   replay_kl_weight: 2.0
@@ -434,69 +442,69 @@ train:
   split: train_2spk
   version: turn-taking-20261014-utts-punc-20261102-final-v4-20261127
   weight: 0.392
-  exclude_records: /workspace/data/datasets/alimeeting_sdm/versions/turn-taking-20261014-utts-punc-20261102-final-v4-20261127/exclude-records-window-edge.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/alimeeting_sdm@turn-taking-20261014-utts-punc-20261102-final-v4-20261127--6590f63c10-r7.txt
 - dataset_id: alimeeting_sdm
   replay_kl: false
   split: train_3spk
   version: turn-taking-20261014-utts-punc-20261102-final-v4-20261127
   weight: 1.8522
-  exclude_records: /workspace/data/datasets/alimeeting_sdm/versions/turn-taking-20261014-utts-punc-20261102-final-v4-20261127/exclude-records-window-edge.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/alimeeting_sdm@turn-taking-20261014-utts-punc-20261102-final-v4-20261127--6590f63c10-r7.txt
 - dataset_id: aishell4
   replay_kl: false
   split: train_2spk
   version: turn-taking-20261014-utts-punc-20261102-final-v4-20261127
   weight: 0.411
-  exclude_records: /workspace/data/datasets/aishell4/versions/turn-taking-20261014-utts-punc-20261102-final-v4-20261127/exclude-records-window-edge.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/aishell4@turn-taking-20261014-utts-punc-20261102-final-v4-20261127--513254a1b1-r7.txt
 - dataset_id: aishell4
   replay_kl: false
   split: train_3spk
   version: turn-taking-20261014-utts-punc-20261102-final-v4-20261127
   weight: 0.8577
-  exclude_records: /workspace/data/datasets/aishell4/versions/turn-taking-20261014-utts-punc-20261102-final-v4-20261127/exclude-records-window-edge.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/aishell4@turn-taking-20261014-utts-punc-20261102-final-v4-20261127--513254a1b1-r7.txt
 - dataset_id: ami_sdm
   replay_kl: false
   split: train_2spk
   version: turn-taking-20261014-utts-punc-20261102-final-v1-20261120
   weight: 0.1987
-  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r5/ami_sdm@turn-taking-20261014-utts-punc-20261102-final-v1-20261120--exclude-records-window-edge-r5.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/ami_sdm@turn-taking-20261014-utts-punc-20261102-final-v1-20261120--436fc05051-r7.txt
 - dataset_id: ami_sdm
   replay_kl: false
   split: train_3spk
   version: turn-taking-20261014-utts-punc-20261102-final-v1-20261120
   weight: 0.9331
-  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r5/ami_sdm@turn-taking-20261014-utts-punc-20261102-final-v1-20261120--exclude-records-window-edge-r5.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/ami_sdm@turn-taking-20261014-utts-punc-20261102-final-v1-20261120--436fc05051-r7.txt
 - dataset_id: magicdata_ramc
   replay_kl: false
   split: train_2spk
   version: turn-taking-20261014-utts-punc-20261102-final-v4-20261127
   weight: 1.1543
-  exclude_records: /workspace/data/datasets/magicdata_ramc/versions/turn-taking-20261014-utts-punc-20261102-final-v4-20261127/exclude-records-ramc-dropped-segment.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/magicdata_ramc@turn-taking-20261014-utts-punc-20261102-final-v4-20261127--56aaa4b78c-r7.txt
 - dataset_id: chime6
   replay_kl: false
   split: train_2spk
   version: turn-taking-20261014-final-v1-20261120
   weight: 0.0462
-  exclude_records: /workspace/data/datasets/chime6/versions/turn-taking-20261014-final-v1-20261120/exclude-records-window-edge.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/chime6@turn-taking-20261014-final-v1-20261120--92d938d17c-r7.txt
 - dataset_id: chime6
   replay_kl: false
   split: train_3spk
   version: turn-taking-20261014-final-v1-20261120
   weight: 0.9881
-  exclude_records: /workspace/data/datasets/chime6/versions/turn-taking-20261014-final-v1-20261120/exclude-records-window-edge.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/chime6@turn-taking-20261014-final-v1-20261120--92d938d17c-r7.txt
 - dataset_id: alimeeting_sdm
-  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r5/alimeeting_sdm@turn-taking-20261014-utts-punc-20261102-final-v4-20261127--excluded-records-train_neg-r5.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/alimeeting_sdm@turn-taking-20261014-utts-punc-20261102-final-v4-20261127--3c20480cba-r7.txt
   replay_kl: false
   split: train_neg
   version: turn-taking-20261014-utts-punc-20261102-final-v4-20261127
   weight: 0.2211
 - dataset_id: aishell4
-  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r5/aishell4@turn-taking-20261014-utts-punc-20261102-final-v4-20261127--excluded-records-train_neg-r5.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/aishell4@turn-taking-20261014-utts-punc-20261102-final-v4-20261127--1f7b73a752-r7.txt
   replay_kl: false
   split: train_neg
   version: turn-taking-20261014-utts-punc-20261102-final-v4-20261127
   weight: 0.1175
 - dataset_id: ami_sdm
-  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r5/ami_sdm@turn-taking-20261014-utts-punc-20261102-final-v1-20261120--excluded-records-train_neg-r5.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/ami_sdm@turn-taking-20261014-utts-punc-20261102-final-v1-20261120--ee2ac10693-r7.txt
   replay_kl: false
   split: train_neg
   version: turn-taking-20261014-utts-punc-20261102-final-v1-20261120
@@ -506,13 +514,13 @@ train:
   split: train_neg
   version: turn-taking-20261014-utts-punc-20261102-final-v4-20261127
   weight: 0.1279
-  exclude_records: /workspace/data/datasets/magicdata_ramc/versions/turn-taking-20261014-utts-punc-20261102-final-v4-20261127/exclude-records-ramc-dropped-segment.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/magicdata_ramc@turn-taking-20261014-utts-punc-20261102-final-v4-20261127--56aaa4b78c-r7.txt
 - dataset_id: chime6
   replay_kl: false
   split: train_neg
   version: turn-taking-20261014-final-v1-20261120
   weight: 0.0912
-  exclude_records: /workspace/data/datasets/chime6/versions/turn-taking-20261014-final-v1-20261120/exclude-records-window-edge.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/chime6@turn-taking-20261014-final-v1-20261120--92d938d17c-r7.txt
 - dataset_id: gigaspeech
   replay_kl: false
   split: train
@@ -628,53 +636,57 @@ train:
   task: asr
   version: allspk-asr-v1-20261103-final-v4-20261127
   weight: 1.2
-  exclude_records: /workspace/data/datasets/magicdata_ramc/versions/allspk-asr-v1-20261103-final-v4-20261127/exclude-records-ramc-dropped-segment.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/magicdata_ramc@allspk-asr-v1-20261103-final-v4-20261127--035a2c128d-r7.txt
 - dataset_id: aishell4
   replay_kl: false
   split: train
   task: asr
   version: allspk-asr-v1-20261103-final-v4-20261127
   weight: 0.5
+  exclude_records: /workspace/data/datasets/aishell4/versions/allspk-asr-v1-20261103-final-v4-20261127/exclude-records-unlabeled-speech-r6.txt
 - dataset_id: alimeeting_sdm
   replay_kl: false
   split: train
   task: asr
   version: allspk-asr-v1-20261103-final-v4-20261127
   weight: 0.3
+  exclude_records: /workspace/data/datasets/alimeeting_sdm/versions/allspk-asr-v1-20261103-final-v4-20261127/exclude-records-unlabeled-speech-r6.txt
 - dataset_id: magicdata_ramc
   replay_kl: false
   split: train
   version: allspk-ts-v1-20261104-final-v4-20261127
   weight: 1.2
-  exclude_records: /workspace/data/datasets/magicdata_ramc/versions/allspk-ts-v1-20261104-final-v4-20261127/exclude-records-ramc-dropped-segment.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/magicdata_ramc@allspk-ts-v1-20261104-final-v4-20261127--624f99b676-r7.txt
 - dataset_id: magicdata_ramc
   replay_kl: false
   split: train_neg
   version: allspk-ts-v1-20261104-final-v4-20261127
   weight: 0.2
-  exclude_records: /workspace/data/datasets/magicdata_ramc/versions/allspk-ts-v1-20261104-final-v4-20261127/exclude-records-ramc-dropped-segment.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/magicdata_ramc@allspk-ts-v1-20261104-final-v4-20261127--624f99b676-r7.txt
 - dataset_id: aishell4
   replay_kl: false
   split: train
   version: allspk-ts-v1-20261104-final-v4-20261127
   weight: 0.5
-  exclude_records: /workspace/data/datasets/aishell4/versions/allspk-ts-v1-20261104-final-v4-20261127/exclude-records-enroll-others-0p5-r5c.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/aishell4@allspk-ts-v1-20261104-final-v4-20261127--7c3a485ddc-r7.txt
 - dataset_id: aishell4
   replay_kl: false
   split: train_neg
   version: allspk-ts-v1-20261104-final-v4-20261127
   weight: 0.4
-  exclude_records: /workspace/data/datasets/aishell4/versions/allspk-ts-v1-20261104-final-v4-20261127/exclude-records-enroll-others-0p5-r5c.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/aishell4@allspk-ts-v1-20261104-final-v4-20261127--7c3a485ddc-r7.txt
 - dataset_id: alimeeting_sdm
   replay_kl: false
   split: train
   version: allspk-ts-v1-20261104-final-v4-20261127
   weight: 0.3
+  exclude_records: /workspace/data/datasets/alimeeting_sdm/versions/allspk-ts-v1-20261104-final-v4-20261127/exclude-records-unlabeled-speech-r6.txt
 - dataset_id: alimeeting_sdm
   replay_kl: false
   split: train_neg
   version: allspk-ts-v1-20261104-final-v4-20261127
   weight: 0.05
+  exclude_records: /workspace/data/datasets/alimeeting_sdm/versions/allspk-ts-v1-20261104-final-v4-20261127/exclude-records-unlabeled-speech-r6.txt
 - dataset_id: common_voice_zh
   replay_kl: false
   split: train
@@ -1133,7 +1145,7 @@ train:
   version: 960-current-audio-record-20260910-punc-20261102-final-v1-20261120
   weight: 0.63
 - dataset_id: ts_real_train
-  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r6/ts_real_train@v1-20261017-utts-punc-20261102-final-v4-20261127--ts_real_train@v1-20261017-utts-punc-20261102-final-v4-20261127--excluded-records-v7set11-ts_real_train-v1-20261017-alimeeting-r5-r6.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/ts_real_train@v1-20261017-utts-punc-20261102-final-v4-20261127--5f4f53ab78-r7.txt
   online_mix: &id002
     absent_interferer_probs:
     - 0.2
@@ -1200,7 +1212,7 @@ train:
   version: v1-20261017-utts-punc-20261102-final-v4-20261127
   weight: 1.5
 - dataset_id: ts_real_train
-  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r6/ts_real_train@v2-20261018-utts-punc-20261102-final-v4-20261127--ts_real_train@v2-20261018-utts-punc-20261102-final-v4-20261127--excluded-records-v7set11-ts_real_train-v2-20261018-alimeeting-r5-r6.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/ts_real_train@v2-20261018-utts-punc-20261102-final-v4-20261127--3d363152da-r7.txt
   online_mix:
     absent_interferer_probs:
     - 0.2
@@ -1267,7 +1279,7 @@ train:
   version: v2-20261018-utts-punc-20261102-final-v4-20261127
   weight: 2.0
 - dataset_id: ts_real_train
-  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r6/ts_real_train@v1-20261017-utts-punc-20261102-final-v4-20261127--ts_real_train@v1-20261017-utts-punc-20261102-final-v4-20261127--excluded-records-ts_real_train-v1-aishell4-enrolled-in-window-r5-r6.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/ts_real_train@v1-20261017-utts-punc-20261102-final-v4-20261127--02b09809a8-r7.txt
   online_mix:
     absent_interferer_probs:
     - 0.2
@@ -1334,7 +1346,7 @@ train:
   version: v1-20261017-utts-punc-20261102-final-v4-20261127
   weight: 1.8
 - dataset_id: ts_real_train
-  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r6/ts_real_train@v2-20261018-utts-punc-20261102-final-v4-20261127--ts_real_train@v2-20261018-utts-punc-20261102-final-v4-20261127--excluded-records-ts_real_train-v2-aishell4-enrolled-in-window-r5-r6.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/ts_real_train@v2-20261018-utts-punc-20261102-final-v4-20261127--3ffbd84b23-r7.txt
   online_mix:
     absent_interferer_probs:
     - 0.2
@@ -1401,7 +1413,7 @@ train:
   version: v2-20261018-utts-punc-20261102-final-v4-20261127
   weight: 2.0
 - dataset_id: ts_real_train
-  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r6/ts_real_train@v1-20261017-utts-punc-20261102-final-v4-20261127--ts_real_train@v1-20261017-utts-punc-20261102-final-v4-20261127--excluded-records-v7set11-ts_real_train-v1-20261017-ramc-r5-r6.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/ts_real_train@v1-20261017-utts-punc-20261102-final-v4-20261127--d6e0d018e1-r7.txt
   online_mix:
     absent_interferer_probs:
     - 0.2
@@ -1533,9 +1545,9 @@ train:
   split: emilia2_1spk
   version: v3-20261020-utts-punc-20261102-final-v4-20261127
   weight: 2.0
-  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r6/ts_real_train@v3-20261020-utts-punc-20261102-final-v4-20261127--exclude-records-window-edge-r6.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/ts_real_train@v3-20261020-utts-punc-20261102-final-v4-20261127--e3b2aa1598-r7.txt
 - dataset_id: ts_real_train
-  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r6/ts_real_train@v3-20261020-utts-punc-20261102-final-v4-20261127--ts_real_train@v3-20261020-utts-punc-20261102-final-v4-20261127--excluded-records-v7set11-ts_real_train-v3-20261020-alimeeting_en_mn-r5-r6.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/ts_real_train@v3-20261020-utts-punc-20261102-final-v4-20261127--f411951da4-r7.txt
   online_mix:
     absent_interferer_probs:
     - 0.2
@@ -1602,7 +1614,7 @@ train:
   version: v3-20261020-utts-punc-20261102-final-v4-20261127
   weight: 1.5
 - dataset_id: ts_real_train
-  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r6/ts_real_train@v3-20261020-utts-punc-20261102-final-v4-20261127--ts_real_train@v3-20261020-utts-punc-20261102-final-v4-20261127--excluded-records-v7set11-ts_real_train-v3-20261020-alimeeting_en_mf-r5-r6.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/ts_real_train@v3-20261020-utts-punc-20261102-final-v4-20261127--e70cd49bf8-r7.txt
   online_mix:
     absent_interferer_probs:
     - 0.2
@@ -1674,7 +1686,7 @@ train:
   split: ami
   version: en-v1-20261101-utts-punc-20261102-final-v1-20261120
   weight: 3.0
-  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r6/ts_real_train@en-v1-20261101-utts-punc-20261102-final-v1-20261120--exclude-records-window-edge-r6.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/ts_real_train@en-v1-20261101-utts-punc-20261102-final-v1-20261120--8e027c0f58-r7.txt
 - dataset_id: ts_real_train
   online_mix: *id002
   replay_kl: false
@@ -1693,7 +1705,7 @@ train:
   split: dipco
   version: en-v1-20261101-utts-punc-20261102-final-v1-20261120
   weight: 0.06
-  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r6/ts_real_train@en-v1-20261101-utts-punc-20261102-final-v1-20261120--exclude-records-window-edge-r6.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/ts_real_train@en-v1-20261101-utts-punc-20261102-final-v1-20261120--8e027c0f58-r7.txt
 - dataset_id: ts_scene_pool
   online_mix:
     absent_prob: 0.0

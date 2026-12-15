@@ -8,6 +8,7 @@
 # 12-14 第四轮数据修复（数据线 RESULT-round4.md）：RAMC allspk-asr 去掉源标注删段（MOSS 听到有话）的窗口；远场空答案改用“任一存下的引擎写出 ≥4 字/3 词”名单（3,993 条，含第三轮 2,161 条）。并集在 task43-stage2-a07/excl-r5/。
 # 12-14 第五轮数据修复（RESULT-round5.md）：MASC、yodas 逐字版再去掉只有一个引擎听出的句首/句尾切口（MASC 20,147 条、yodas 1,511 条）。并集在 task43-stage2-a07/excl-r6/。
 # 12-14 r5b：阿语 ar-* 场景池去掉只有语气词或一个词的答案（目标句是 Emilia2 机器转写）。并集在 task43-stage2-a07/excl-r6/。
+# 12-15 第六轮数据修复（RESULT-round6.md）：会议窗口去掉覆盖“没人标注的人声”的记录；阿语场景池和 emilia2 阿语去掉 whisper 不认的机器标注（>0.5）；噪声和非语音源排除能转出成句人声的文件，MUSAN music 取 task32 歌词名单和本轮名单的并集（补上 noise_sources 漏配）。并集在 task43-stage2-a07/excl-r7/。
 augmentation:
   enrollment_noise_snr_db:
   - 10.0
@@ -82,18 +83,22 @@ noise_sources:
   split: all
   version: legacy-20260804
   weight: 10
+  exclude_media: /workspace/data/datasets/audioset_road_traffic/versions/legacy-20260804/exclude-media-voice-r6-all.txt
 - dataset_id: dns5_noise_train
   split: audioset
   version: v1-20261016
   weight: 12
+  exclude_media: /workspace/data/datasets/dns5_noise_train/source/v1-20261016/exclude-media-voice-r6-audioset.txt
 - dataset_id: dns5_noise_train
   split: freesound
   version: v1-20261016
   weight: 6
+  exclude_media: /workspace/data/datasets/dns5_noise_train/source/v1-20261016/exclude-media-voice-r6-freesound.txt
 - dataset_id: wham
   split: train
   version: tr-20261014
   weight: 30
+  exclude_media: /workspace/data/datasets/wham/versions/tr-20261014/exclude-media-voice-r6-train.txt
 - dataset_id: musan
   split: noise
   version: legacy-20260804
@@ -102,6 +107,7 @@ noise_sources:
   split: music
   version: legacy-20260804
   weight: 15
+  exclude_media: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/musan@legacy-20260804-music-exclude-media-r7.txt
 - dataset_id: meeting_room_noise
   split: train
   version: v2-20261014
@@ -111,6 +117,7 @@ nonspeech_sources:
   split: all
   version: legacy-20260804
   weight: 1
+  exclude_media: /workspace/data/datasets/audioset_road_traffic/versions/legacy-20260804/exclude-media-voice-r6-all.txt
 - dataset_id: musan
   split: noise
   version: legacy-20260804
@@ -119,7 +126,7 @@ nonspeech_sources:
   split: music
   version: legacy-20260804
   weight: 1
-  exclude_media: /workspace/data/ts-overlap-20261119/task32-stage2/exclude-r7-musan-lyrics/musan-music-exclude-media.txt
+  exclude_media: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/musan@legacy-20260804-music-exclude-media-r7.txt
 record_index: lance
 rir_sources:
 - dataset_id: dns5_noise_train
@@ -197,7 +204,7 @@ train:
   task: asr
   require_clean_pass: true
   weight: 11896
-  exclude_records: /workspace/data/ts-overlap-20261119/task32-stage2/exclude-r7-ar-empty-audio/emilia2-exclude.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/emilia2@ar-train-v1-20261128--78fad90c5f-r7.txt
 - dataset_id: common_voice_ar
   version: ar-train-v1-20261128
   split: train
@@ -315,7 +322,7 @@ train:
     - 0.5
     - 6.0
   weight: 24415
-  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r6/ts_scene_pool@ar-1spk-v1-20261129--ts_scene_pool@ar-1spk-v1-20261129-exclude-r4-r6.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/ts_scene_pool@ar-1spk-v1-20261129--4e1e3ba822-r7.txt
 - dataset_id: ts_scene_pool
   version: ar-1spk-v1-20261129
   split: ar
@@ -381,7 +388,7 @@ train:
     - 0.5
     - 6.0
   weight: 5755
-  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r6/ts_scene_pool@ar-1spk-v1-20261129--ts_scene_pool@ar-1spk-v1-20261129-exclude-r4-r6.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/ts_scene_pool@ar-1spk-v1-20261129--4e1e3ba822-r7.txt
 - dataset_id: ts_scene_pool
   version: ar-1spk-v1-20261129
   split: ar
@@ -455,7 +462,7 @@ train:
     - 0.5
     - 6.0
   weight: 4028
-  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r6/ts_scene_pool@ar-1spk-v1-20261129--ts_scene_pool@ar-1spk-v1-20261129-exclude-r4-r6.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/ts_scene_pool@ar-1spk-v1-20261129--4e1e3ba822-r7.txt
 - dataset_id: ts_scene_pool
   version: ar-alt-twins-20261129-punchw-20261129
   split: ar
@@ -495,7 +502,7 @@ train:
     speaker_rir_prob: 0.5
     telephony_prob: 0.05
   weight: 7993
-  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r6/ts_scene_pool@ar-alt-twins-20261129-punchw-20261129--ts_scene_pool@ar-alt-twins-20261129-punchw-20261129-exclude-r4-r6.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/ts_scene_pool@ar-alt-twins-20261129-punchw-20261129--baf63467cd-r7.txt
 - dataset_id: ts_scene_pool
   version: ar-handover-20261129-punchw-20261129
   split: ar
@@ -535,7 +542,7 @@ train:
     speaker_rir_prob: 0.5
     telephony_prob: 0.05
   weight: 3197
-  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r6/ts_scene_pool@ar-handover-20261129-punchw-20261129--ts_scene_pool@ar-handover-20261129-punchw-20261129-exclude-r4-r6.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/ts_scene_pool@ar-handover-20261129-punchw-20261129--a77a69c6d2-r7.txt
 - dataset_id: ts_scene_pool
   version: ar-hard-20261129-punchw-20261129
   split: ar
@@ -575,7 +582,7 @@ train:
     speaker_rir_prob: 0.5
     telephony_prob: 0.05
   weight: 2238
-  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r6/ts_scene_pool@ar-hard-20261129-punchw-20261129--ts_scene_pool@ar-hard-20261129-punchw-20261129-exclude-r4-r6.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/ts_scene_pool@ar-hard-20261129-punchw-20261129--1d568cddcf-r7.txt
 - dataset_id: ts_scene_pool
   version: ar-near-20261129-punchw-20261129
   split: ar
@@ -615,7 +622,7 @@ train:
     speaker_rir_prob: 0.5
     telephony_prob: 0.05
   weight: 28774
-  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r4/ts_scene_pool@ar-near-20261129-punchw-20261129-exclude-r4.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/ts_scene_pool@ar-near-20261129-punchw-20261129--02b1ab9f34-r7.txt
 - dataset_id: ts_scene_pool
   version: ar-solo-20261129-punchw-20261129
   split: ar
@@ -655,7 +662,7 @@ train:
     speaker_rir_prob: 0.5
     telephony_prob: 0.05
   weight: 8313
-  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r6/ts_scene_pool@ar-solo-20261129-punchw-20261129--ts_scene_pool@ar-solo-20261129-punchw-20261129-exclude-r4-r6.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/ts_scene_pool@ar-solo-20261129-punchw-20261129--25fe32dc19-r7.txt
 - dataset_id: ts_nonspeech_pool
   version: ar-babble-20261129
   split: all
@@ -688,17 +695,19 @@ train:
   split: train
   task: asr
   weight: 9764
-  exclude_records: /workspace/data/datasets/magicdata_ramc/versions/allspk-asr-v1-20261103-final-v4-20261127/exclude-records-ramc-dropped-segment.txt
+  exclude_records: /workspace/data/ts-overlap-20261119/task43-stage2-a07/excl-r7/magicdata_ramc@allspk-asr-v1-20261103-final-v4-20261127--035a2c128d-r7.txt
 - dataset_id: aishell4
   version: allspk-asr-v1-20261103-final-v4-20261127
   split: train
   task: asr
   weight: 4208
+  exclude_records: /workspace/data/datasets/aishell4/versions/allspk-asr-v1-20261103-final-v4-20261127/exclude-records-unlabeled-speech-r6.txt
 - dataset_id: alimeeting_sdm
   version: allspk-asr-v1-20261103-final-v4-20261127
   split: train
   task: asr
   weight: 2492
+  exclude_records: /workspace/data/datasets/alimeeting_sdm/versions/allspk-asr-v1-20261103-final-v4-20261127/exclude-records-unlabeled-speech-r6.txt
 - dataset_id: gigaspeech
   split: train
   task: asr
