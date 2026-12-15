@@ -7,31 +7,19 @@ Use with:
 
 from __future__ import annotations
 
+from open_audio_llm.integrations.ms_swift import apply_patches
 from open_audio_llm.integrations.ms_swift.template import AudioLLMTemplate
 
-
-try:
-    from swift.model import ModelLoader
-except ImportError:  # pragma: no cover - newer ms-swift API path
-    ModelLoader = object
-
-
-class AudioLLMLoader(ModelLoader):
-    def get_model(self, model_dir: str, *args, **kwargs):
-        from transformers import AutoModelForCausalLM
-
-        self.auto_model_cls = self.auto_model_cls or AutoModelForCausalLM
-        return super().get_model(model_dir, *args, **kwargs)
+apply_patches()
 
 
 def register():
-    loader = None
     try:
         from swift.llm import (
             Model,
             ModelGroup,
             ModelMeta,
-            get_model_tokenizer_with_flash_attn,
+            get_model_tokenizer_with_flash_attn as loader,
             register_model,
         )
         from swift.llm.model.model_arch import MultiModelKeys, register_model_arch
@@ -39,13 +27,13 @@ def register():
         from swift.model import (
             Model,
             ModelGroup,
+            ModelLoader as loader,
             ModelMeta,
             MultiModelKeys,
             register_model,
             register_model_arch,
         )
 
-        loader = AudioLLMLoader
     from swift.template import TemplateMeta, register_template
 
     try:
@@ -69,7 +57,7 @@ def register():
         ModelMeta(
             "audio_llm",
             [ModelGroup([Model("audio_llm", "audio_llm")], "audio_llm")],
-            loader or get_model_tokenizer_with_flash_attn,
+            loader,
             template="audio_llm",
             model_arch="audio_llm",
             architectures=["AudioLLMForConditionalGeneration"],

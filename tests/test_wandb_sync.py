@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from open_audio_llm.scripts.sync_wandb import (
-    aggregate_metrics, collect_events, evaluation_metrics, read_jsonl,
+    TrainingLogTail, aggregate_metrics, collect_events, evaluation_metrics, read_jsonl,
     run_config, upload_events,
 )
 
@@ -26,6 +26,54 @@ def test_partial_log_record_is_read_only_after_writer_finishes(tmp_path):
     with path.open("ab") as stream:
         stream.write(b'2}\n')
     assert read_jsonl(path) == [{"loss": 1}, {"loss": 2}]
+
+
+@pytest.mark.parametrize("rotation", ["truncate", "replace"])
+def test_training_tail_follows_complete_lines_and_reloads_rotated_logs(tmp_path, rotation):
+    training = tmp_path / "training"
+    training.mkdir()
+    log = training / "logging.jsonl"
+    tail = TrainingLogTail()
+    log.write_bytes(b'{"global_step/max_steps":"10/100","loss":2}\n{"global_step/max_steps":')
+    assert set(collect_events(tmp_path, tail=tail)) == {"train:10"}
+    assert collect_events(tmp_path, tail=tail) == {}
+    with log.open("ab") as stream:
+        stream.write(b'"20/100","loss":1}\n')
+    assert set(collect_events(tmp_path, tail=tail)) == {"train:20"}
+    assert set(collect_events(tmp_path)) == {"train:10", "train:20"}
+    if rotation == "replace":
+        log.rename(log.with_suffix(".old"))
+    row = '{"global_step/max_steps":"30/100","loss":0.5}\n'
+    log.write_text(row * (2 if rotation == "replace" else 1))
+    assert set(collect_events(tmp_path, tail=tail)) == {"train:30"}
+
+
+def test_training_tail_matches_out_of_order_ranks_and_releases_complete_windows(tmp_path):
+    training = tmp_path / "training"
+    training.mkdir()
+    tail = TrainingLogTail()
+    first = dict(step=10, updates=10, session="current", world_size=2, rank=0,
+                 audio_seconds=30, samples=3, interval_wall_s=2, batch_fetch_fraction=0.1)
+    leader = training / "performance-rank0.jsonl"
+    other = training / "performance-rank1.jsonl"
+    leader.write_text(json.dumps(first) + "\n")
+    other.write_text(json.dumps(dict(first, rank=1, session="previous")) + "\n" +
+                     json.dumps(dict(first, rank=1, step=20)) + "\n")
+    history = collect_events(tmp_path, tail=tail)
+    assert set(history) == {"performance:10"}
+    with leader.open("a") as stream:
+        stream.write(json.dumps(dict(first, step=20)) + "\n")
+    new = collect_events(tmp_path, tail=tail)
+    assert set(new) == {"performance:20", "global-performance:20"}
+    history.update(new)
+    with other.open("a") as stream:
+        stream.write(json.dumps(dict(first, rank=1)) + "\n")
+    new = collect_events(tmp_path, tail=tail)
+    assert set(new) == {"global-performance:10"}
+    history.update(new)
+    assert history == collect_events(tmp_path)
+    assert not tail.pending
+    assert collect_events(tmp_path, tail=tail) == {}
 
 
 @pytest.mark.parametrize("events", [{}, {"performance:0": {"global_step": 0}}])
@@ -93,6 +141,79 @@ def test_training_rows_carry_the_speaker_activity_metrics(tmp_path):
         "global_step": 20, "train/loss": 0.23, "train/ts_activity_loss": 1.38,
         "train/ts_activity_acc": 0.39, "train/ts_activity_frames": 19770.4,
     }
+
+
+def test_global_performance_needs_matching_ranks_session_and_window(tmp_path):
+    training = tmp_path / "training"
+    training.mkdir()
+    first = dict(step=20, updates=10, session="current", world_size=2, rank=0,
+                 audio_seconds=30, samples=3, interval_wall_s=2, batch_fetch_fraction=0.1,
+                 audio_frames=9, audio_frames_capacity=10)
+    second = dict(first, rank=1, audio_seconds=10, samples=2, interval_wall_s=4,
+                  audio_frames=6, audio_frames_capacity=20)
+    (training / "performance-rank0.jsonl").write_text(json.dumps(first) + "\n")
+    path = training / "performance-rank1.jsonl"
+    path.write_text(json.dumps(dict(second, session="previous")) + "\n" +
+                    json.dumps(dict(second, updates=5)) + "\n" + json.dumps(second))
+    assert set(collect_events(tmp_path)) == {"performance:20"}
+    with path.open("a") as stream:
+        stream.write("\n")
+    event = collect_events(tmp_path)["global-performance:20"]
+    assert event["perf/global/audio_seconds_per_s"] == 10
+    assert event["perf/global/audio_hours_per_gpu_hour"] == 5
+    assert event["perf/global/audio_frames_padding_fraction"] == 0.5
+    assert event["perf/global/samples_per_s"] == 1.25
+    assert event["perf/global/slowest_rank"] == 1
+
+
+def test_parallel_trainers_keep_independent_histories_at_the_same_step(tmp_path):
+    from open_audio_llm.run_tracking import collect_metrics
+
+    training = tmp_path / "training"
+    task = {"kind": "train", "executable": "env", "arguments": {"--output_dir": str(training)}}
+    config = {"task": task, "tracking": {}}
+    for name, loss in (("seed0", 1.2), ("seed1", 0.8), ("backup", 2.0)):
+        checkpoint = training / name / "checkpoint-50"
+        checkpoint.mkdir(parents=True)
+        if name != "backup":
+            (checkpoint.parent / "train.log").touch()
+        rows = [{"step": 50, "loss": loss}, {"step": 50, "eval_loss": loss}]
+        (checkpoint / "trainer_state.json").write_text(json.dumps({"log_history": rows}))
+    (training / "seed1/checkpoint-100").mkdir()
+    (training / "seed1/checkpoint-100/trainer_state.json").write_text('{"log_history":')
+    assert collect_metrics(config) == {
+        "train:seed0:50": {"global_step": 50, "train/seed0/loss": 1.2},
+        "train:seed1:50": {"global_step": 50, "train/seed1/loss": 0.8},
+        "validation:seed0:50": {"global_step": 50, "validation/seed0/loss": 1.2},
+        "validation:seed1:50": {"global_step": 50, "validation/seed1/loss": 0.8},
+    }
+    (training / "logging.jsonl").write_text('{"global_step/max_steps":"50/100","loss":0.5}\n')
+    assert collect_metrics(config) == {"train:50": {"global_step": 50, "train/loss": 0.5}}
+
+
+def test_plain_trainer_recovers_only_this_attempt_from_the_latest_complete_state(tmp_path):
+    from open_audio_llm.run_tracking import collect_metrics
+
+    training = tmp_path / "training"
+    arguments = {"--output_dir": str(training), "--resume_from_checkpoint": str(tmp_path / "old/checkpoint-8")}
+    config = {"task": {"kind": "train", "arguments": arguments}, "tracking": {}}
+    rows = [{"step": 8, "loss": 1.2}, {"step": 9, "loss": 0.8, "cosine": 0.7, "norm_ratio": 0.9}]
+    for step in (9, 10):
+        checkpoint = training / f"checkpoint-{step}"
+        checkpoint.mkdir(parents=True)
+        (checkpoint / "trainer_state.json").write_text(json.dumps({"log_history": rows}) if step == 9 else '{"log_history":')
+    assert collect_metrics(config) == {
+        "train:9": {"global_step": 9, "train/loss": 0.8, "train/cosine": 0.7, "train/norm_ratio": 0.9},
+    }
+    (training / "checkpoint-10/trainer_state.json").write_text('{"global_step": 10}')
+    assert set(collect_metrics(config)) == {"train:9"}
+    rows.append({"step": 10, "loss": 0.6})
+    (training / "checkpoint-10/trainer_state.json").write_text(json.dumps({"log_history": rows}))
+    assert set(collect_metrics(config)) == {"train:9", "train:10"}
+    arguments["--resume_from_checkpoint"] = str(training / "checkpoint-9")
+    assert set(collect_metrics(config)) == {"train:8", "train:9", "train:10"}
+    (training / "logging.jsonl").write_text('{"global_step/max_steps":"10/10","loss":0.5}\n')
+    assert collect_metrics(config) == {"train:10": {"global_step": 10, "train/loss": 0.5}}
 
 
 def test_incomplete_or_failed_evaluations_are_not_uploaded(tmp_path):

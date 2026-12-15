@@ -18,6 +18,37 @@ from transformers import TrainerCallback
 LOG = logging.getLogger(__name__)
 
 
+class TrainingProgressCallback(TrainerCallback):
+    """Publish the latest completed update independently of the metric recorder."""
+
+    def __init__(self, directory, session):
+        self.directory = directory
+        self.session = session
+        self.next_write = 0
+
+    def _publish(self, args, state, phase):
+        from open_audio_llm.cli import write_json
+
+        self.next_write = time.monotonic() + 60
+        try:
+            write_json(self.directory / f"progress-rank{args.process_index}.json", {
+                "session": self.session, "rank": args.process_index, "world_size": args.world_size,
+                "step": state.global_step, "phase": phase, "timestamp": time.time(),
+            })
+        except OSError as error:
+            LOG.warning("Could not write training progress: %s", error)
+
+    def on_train_begin(self, args, state, control, **kwargs):
+        self._publish(args, state, "starting")
+
+    def on_step_end(self, args, state, control, **kwargs):
+        if state.global_step == 1 or time.monotonic() >= self.next_write:
+            self._publish(args, state, "training")
+
+    def on_train_end(self, args, state, control, **kwargs):
+        self._publish(args, state, "finished")
+
+
 class PerformanceCollator:
     def __init__(self, collator):
         self.collator = collator
@@ -88,8 +119,9 @@ class PerformanceCallback(TrainerCallback):
         self.gc_path = output / f"gc-rank{args.process_index}.json"
         gc.callbacks.append(self.record_gc)
         self.gc_registered = True
-        if state.is_world_process_zero and torch.cuda.is_available() and shutil.which("nvidia-smi"):
-            self.gpu_file = (output / "gpu.csv").open("a")
+        if state.is_local_process_zero and torch.cuda.is_available() and shutil.which("nvidia-smi"):
+            filename = "gpu.csv" if state.is_world_process_zero else f"gpu-rank{args.process_index}.csv"
+            self.gpu_file = (output / filename).open("a")
             command = ["nvidia-smi", "--query-gpu=timestamp,index,uuid,utilization.gpu,utilization.memory,memory.used,power.draw,clocks.sm,clocks.mem", "--format=csv,nounits", "--loop-ms=1000"]
             if os.environ.get("CUDA_VISIBLE_DEVICES"):
                 command += ["--id=" + os.environ["CUDA_VISIBLE_DEVICES"]]
@@ -114,6 +146,7 @@ class PerformanceCallback(TrainerCallback):
         row.update(self.maxima)
         row.update({k: logs[k] for k in ("loss", "grad_norm", "learning_rate") if k in logs})
         row.update(timestamp=time.time(), rank=args.process_index, step=state.global_step,
+                   world_size=args.world_size, session=os.environ.get("OPEN_AUDIO_LLM_TRAINING_SESSION"),
                    updates=state.global_step - self.last_step, interval_wall_s=wall,
                    samples_per_s=row["samples"] / wall,
                    audio_seconds_per_s=row["audio_seconds"] / wall,

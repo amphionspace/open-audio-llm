@@ -7,7 +7,7 @@ Catalog SFT 默认开启 `--performance_logging true`。计数来自真正进入
 | 文件 | 内容 |
 | --- | --- |
 | `performance-rank0.jsonl`、`performance-rank1.jsonl` | 每个 rank 的真实吞吐和阶段耗时，频率跟随 `logging_steps` |
-| `gpu.csv` | 每秒采样可见 GPU 的利用率、显存、功耗、SM / 显存时钟和设备 UUID |
+| `gpu.csv`、`gpu-rankN.csv` | 各节点的本地 rank 0 每秒采样可见 GPU 的利用率、显存、功耗、时钟和设备 UUID。首节点沿用 `gpu.csv`，其他节点的 N 为采样进程的全局 rank |
 | `logging.jsonl` | ms-swift 原有的 loss、梯度范数、学习率、验证指标 |
 
 控制台也会输出 rank 0 的 `Training performance` 行。启动时额外记录 Catalog 元数据加载耗时和训练／验证样本数。GPU 监控使用系统已有的 `nvidia-smi`，训练结束或抛出异常后由训练入口停止监控进程；没有 CUDA 或 `nvidia-smi` 时保留 CPU 和数据统计。
@@ -46,6 +46,10 @@ Catalog SFT 默认开启 `--performance_logging true`。计数来自真正进入
 CUDA event 只在日志区间结束时同步，不在每个微批次强制同步。GPU CSV 是设备级采样；如同卡另有任务，利用率和显存会混入其他任务，因此性能对照必须独占 GPU。
 
 比较多卡吞吐时，先对齐各 rank 的 step 区间，用总样本数或总音频秒数除以最慢 rank 的区间墙钟时间。不要把某个 rank 的音频吞吐直接乘 world size，也不要拿 Trainer 按静态 batch 推算的 `train_samples_per_second` 代替真实计数。
+
+通过启动器训练时，W&B 保留 `perf/rank0/*`，并在各 rank 的执行标识 `session`、进程数、步数及更新区间一致后写入 `perf/global/*`。缺少 rank 时等待下一轮采集。旧日志没有执行标识时只保留原指标。`audio_hours_per_gpu_hour` 为全局音频秒吞吐除以训练进程数，适用于每卡一个进程。补零率按所有 rank 的有效帧和容量求和后计算。`slowest_rank`、`interval_skew_s` 和 `max_batch_fetch_fraction` 分别表示区间墙钟耗时最大的 rank、最长与最短耗时之差、最高取数时间占比。排查慢卡时还要结合各节点 GPU 记录和通信时间线。
+
+在线记录器只读取 `logging.jsonl` 和 `performance-rank*.jsonl` 新增的完整行。读取位置只保存在记录器进程内。发现文件被替换或缩短时会重新读取。记录器重启、训练结束核对和手动补录都会读取完整日志，已上传的事件按内容去重。
 
 ## 本次 Qwen3-ASR 配方调整
 

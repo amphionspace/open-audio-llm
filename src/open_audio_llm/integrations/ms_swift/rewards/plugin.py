@@ -3,17 +3,20 @@
 from __future__ import annotations
 
 import json
-import re
 
 # Absolute: ms-swift also loads this file by path, outside its package.
+from open_audio_llm.integrations.ms_swift import apply_patches
 from open_audio_llm.integrations.ms_swift.rewards.base import (
     char_error_rate,
     hotword_f1,
     hotword_match_accuracy,
     parse_hotwords_from_instruction,
     parse_structured_answer,
+    structured_answer_fields,
 )
 from open_audio_llm.integrations.ms_swift.rewards import qwen3_asr
+
+apply_patches()
 
 try:
     from swift.rewards import ORM, orms
@@ -25,20 +28,11 @@ except Exception:  # pragma: no cover - optional ms-swift dependency
 class ASRFormatReward(ORM):
     """Reward whether output follows Language/Hotwords/Transcription format."""
 
-    _FIELD_PATTERNS = [
-        re.compile(r"Language:\s*\S+"),
-        re.compile(r"Hotwords:\s*\S+"),
-        re.compile(r"Transcription:\s*\S+"),
-    ]
-
     def __call__(self, completions, **kwargs):
         rewards = []
         for text in completions:
-            if not text or not str(text).strip():
-                rewards.append(0.0)
-                continue
-            hits = sum(1 for pattern in self._FIELD_PATTERNS if pattern.search(text))
-            rewards.append(round(hits / len(self._FIELD_PATTERNS), 4))
+            fields = structured_answer_fields(str(text or ""))
+            rewards.append(round(sum(map(bool, fields)) / len(fields), 4))
         return rewards
 
 

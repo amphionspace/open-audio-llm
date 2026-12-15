@@ -13,3 +13,19 @@ SPECIAL_TOKENS = [
     START_SPEECH_TOKEN,
     END_SPEECH_TOKEN,
 ]
+
+CHAT_CONTENT_MACRO = """\
+{%- macro render_content(content, user=false) -%}
+    {%- if content is string -%}
+        {{- content.replace('<audio>', '<start_speech><speech><end_speech>') if user else content -}}
+    {%- elif content -%}
+        {%- for part in content -%}
+            {%- if part.type == 'text' -%}
+                {{- part.text -}}
+            {%- elif part.type in ['audio', 'input_audio', 'audio_url'] -%}
+                {{- '<start_speech><speech><end_speech>' -}}
+            {%- endif -%}
+        {%- endfor -%}
+    {%- endif -%}
+{%- endmacro -%}
+"""

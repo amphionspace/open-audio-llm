@@ -5,49 +5,40 @@ from __future__ import annotations
 import re
 
 
+def _field(text: str, name: str) -> str | None:
+    match = re.search(rf"{name}:([^\r\n]*)", text)
+    return match.group(1).strip() if match else None
+
+
+def structured_answer_fields(text: str) -> tuple[str | None, str | None, str | None]:
+    """Read single-line metadata and the complete final transcription field."""
+    header, marker, transcript = text.partition("Transcription:")
+    return _field(header, "Language"), _field(header, "Hotwords"), transcript.strip() if marker else None
+
+
+def _split_hotwords(raw: str | None) -> list[str]:
+    if not raw or raw.upper() == "N/A":
+        return []
+    return [item.strip() for item in raw.split(",") if item.strip()]
+
+
 def parse_structured_answer(text: str | None) -> dict[str, object]:
     """Extract Language / Hotwords / Transcription from a structured answer."""
 
-    result: dict[str, object] = {
-        "language": None,
-        "transcription": "",
-        "hotwords": [],
+    text = str(text or "")
+    language, hotwords, transcript = structured_answer_fields(text)
+    return {
+        "language": language or None,
+        "transcription": text.strip() if transcript is None else transcript,
+        "hotwords": _split_hotwords(hotwords),
     }
-    if not text:
-        return result
-
-    lang_match = re.search(r"Language:\s*(.+?)(?:\n|$)", str(text))
-    if lang_match:
-        result["language"] = lang_match.group(1).strip()
-
-    hotword_match = re.search(r"Hotwords:\s*(.+?)(?:\n|$)", str(text))
-    if hotword_match:
-        raw = hotword_match.group(1).strip()
-        if raw and raw.upper() != "N/A":
-            result["hotwords"] = [
-                item.strip() for item in raw.split(",") if item.strip()
-            ]
-
-    transcription_match = re.search(r"Transcription:\s*(.+)", str(text))
-    if transcription_match:
-        result["transcription"] = transcription_match.group(1).strip()
-    elif text:
-        result["transcription"] = str(text).strip()
-    return result
 
 
 def parse_hotwords_from_instruction(instruction: str | None) -> list[str] | None:
     """Extract candidate hotwords from a user instruction when present."""
 
-    if not instruction:
-        return None
-    hotword_match = re.search(r"Hotwords:\s*(.+?)(?:\n|$)", instruction)
-    if not hotword_match:
-        return None
-    raw = hotword_match.group(1).strip()
-    if not raw or raw.upper() == "N/A":
-        return []
-    return [item.strip() for item in raw.split(",") if item.strip()]
+    raw = _field(instruction or "", "Hotwords")
+    return None if raw is None else _split_hotwords(raw)
 
 
 def char_error_rate(pred: str, ref: str) -> float:

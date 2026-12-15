@@ -51,6 +51,21 @@ def test_vllm_serving_dockerfile_documents_runtime_compiler_boundary():
     assert "qwen3_asr.py" in dockerfile
 
 
+def test_compose_builds_the_runtime_used_by_both_model_bundles():
+    import yaml
+    from open_audio_llm.deployment import render
+
+    version = _pins()["vllm"].split("+", 1)[0]
+    expected = f"open-audio-llm/vllm-serving:{version}"
+    default = yaml.safe_load((ROOT / "compose.vllm.yaml").read_text())
+    _, generated = render(ROOT / "examples/configs/deploy/vllm.yaml")
+    for compose in (default, generated):
+        assert compose["services"]["vllm-serving"]["image"] == expected
+    for model in ("amphion-spec", "qwen3-asr"):
+        dockerfile = ROOT / f"docker/Dockerfile.{model}-bundle"
+        assert f"ARG SERVING_IMAGE={expected}" in dockerfile.read_text().splitlines()
+
+
 def test_vllm_compose_profile_enables_embedding_bypass():
     import yaml
     from open_audio_llm.run_config import load_config

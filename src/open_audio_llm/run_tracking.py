@@ -6,12 +6,13 @@ import argparse
 import hashlib
 import json
 import math
+import re
+import sys
 import time
 from pathlib import Path
 
-import yaml
-
-from .cli import write_json
+from .cli import TRACKER_FORBIDDEN, TRACKING_DENIED, TRACKING_PENDING, attempt_lock, read_status, write_json
+from .run_config import load_effective_config, tracking_run_id
 
 
 def numeric_tree(value, prefix=""):
@@ -27,16 +28,24 @@ def numeric_tree(value, prefix=""):
     return result
 
 
-def collect_metrics(config):
+def collect_metrics(config, *, tail=None):
     events = {}
     task = config["task"]
-    output = task.get("arguments", {}).get("--output_dir")
+    arguments = task.get("arguments", {})
+    output = arguments.get("--output_dir")
     if task["kind"] == "train" and output:
-        from .scripts.sync_wandb import collect_events
+        from .scripts.sync_wandb import collect_events, training_events
 
-        if Path(output).name != "training":
+        training = Path(output)
+        if training.name != "training":
             raise ValueError("Tracked training output must end in /training")
-        events.update(collect_events(Path(output).parent))
+        resume = arguments.get("--resume_from_checkpoint")
+        events.update(collect_events(training.parent, resume_from_checkpoint=resume, tail=tail))
+        if (task.get("executable") and not (training / "logging.jsonl").exists()
+                and not (training / "trainer-history.json").exists() and not any(training.glob("checkpoint-*"))):
+            for log in sorted(training.glob("*/train.log")):
+                if log.is_file() and not log.parent.is_symlink():
+                    events.update(training_events(log.parent, resume, name=log.parent.name))
     for source in config["tracking"].get("metrics", []):
         path = Path(source["file"])
         if not path.exists():
@@ -59,14 +68,21 @@ def collect_metrics(config):
     return events
 
 
+def forbidden(error):
+    response = getattr(getattr(error, "exc", None), "response", None)
+    return getattr(response, "status_code", None) == 403 or bool(
+        re.search(r"\b(?:returned error|HTTP(?: Error)?|status code)[: ]+403\b|\b403 Forbidden\b", str(error), re.I)
+    )
+
+
 def verify(wandb, run, expected, timeout, terminal=None):
     deadline = time.monotonic() + timeout
     while True:
         try:
             remote = wandb.Api().run(f"{run.entity}/{run.project}/{run.id}")
-        except wandb.errors.CommError:
+        except wandb.errors.CommError as error:
             # A busy W&B service is transient; keep polling until the deadline.
-            if time.monotonic() >= deadline:
+            if forbidden(error) or time.monotonic() >= deadline:
                 raise
             time.sleep(1)
             continue
@@ -100,19 +116,68 @@ HISTORY_READ_ATTEMPTS = 5
 HISTORY_READ_RETRY_SECONDS = 60
 
 
+def backfill_eligible(attempt, status):
+    return (attempt / "tracking-stop.json").is_file() and str(status.get("tracking")).startswith(
+        (TRACKING_PENDING, TRACKING_DENIED)
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--attempt", type=Path, required=True)
+    parser.add_argument("--backfill", action="store_true", help="Update a finished attempt after remote verification")
+    parser.add_argument("--dry-run", action="store_true", help="Preview local events without contacting W&B or writing files")
     options = parser.parse_args()
     attempt = options.attempt
-    config = yaml.safe_load((attempt / "effective.yaml").read_text())
+    if options.dry_run:
+        status = read_status(attempt)
+        try:
+            config = load_effective_config(attempt)
+        except ValueError as exc:
+            parser.error(str(exc))
+        events = collect_metrics(config)
+        steps = [values["global_step"] for key, values in events.items()
+                 if key.startswith("train:") and "global_step" in values]
+        print(json.dumps({
+            "execution": status.get("execution"),
+            "backfill_eligible": backfill_eligible(attempt, status),
+            "metric_events": len(events),
+            "training_events": len(steps),
+            "first_train_step": min(steps, default=None),
+            "last_train_step": max(steps, default=None),
+        }))
+        return
+    if not options.backfill:
+        import wandb
+
+        try:
+            record(attempt)
+        except wandb.errors.CommError as error:
+            if not forbidden(error):
+                raise
+            print("W&B returned HTTP 403. Check credentials and project access before backfill.", file=sys.stderr)
+            raise SystemExit(TRACKER_FORBIDDEN) from None
+        return
+    with attempt_lock(attempt):
+        status = read_status(attempt)
+        if not backfill_eligible(attempt, status):
+            parser.error("Backfill requires a stopped attempt with unverified W&B tracking")
+        status["tracking"] = record(attempt)
+        status.pop("tracking_error", None)
+        write_json(attempt / "status.json", status)
+
+
+def record(attempt):
+    from .scripts.sync_wandb import TrainingLogTail
+
+    config = load_effective_config(attempt)
     tracking = config["tracking"]
     import wandb
 
     run = wandb.init(
         entity=tracking["entity"],
         project=tracking["project"],
-        id=tracking.get("run_id") or f"{tracking['name']}-{attempt.name}",
+        id=tracking_run_id(tracking, attempt),
         name=f"{tracking['name']}-{attempt.name}",
         resume="allow",
         mode="online",
@@ -147,16 +212,21 @@ def main():
                 if "sync_event" in row
             }
             break
-        except wandb.errors.CommError:
-            if attempt_number + 1 == HISTORY_READ_ATTEMPTS:
+        except wandb.errors.CommError as error:
+            if forbidden(error) or attempt_number + 1 == HISTORY_READ_ATTEMPTS:
                 raise
             time.sleep(HISTORY_READ_RETRY_SECONDS)
+    tail = TrainingLogTail()
+    latest_steps = {}
+    stop = attempt / "tracking-stop.json"
     try:
         while True:
-            events = collect_metrics(config)
+            final_pass = stop.exists()
+            events = collect_metrics(config, tail=None if final_pass else tail)
+            previous_count = len(seen)
             for key, values in sorted(
                 events.items(),
-                key=lambda pair: (pair[1].get("global_step", 0), pair[0]),
+                key=lambda pair: pair[1].get("global_step", 0),
             ):
                 signature = (
                     key
@@ -167,24 +237,28 @@ def main():
                 )
                 if signature not in seen:
                     run.log({"sync_event": signature, **values})
-                    run.summary.update(values)
-                    expected.update(values)
                     seen.add(signature)
-            stop = attempt / "tracking-stop.json"
-            if stop.exists():
+                step = values.get("global_step", 0)
+                for metric, value in values.items():
+                    if final_pass or step >= latest_steps.get(metric, 0):
+                        expected[metric] = value
+                        latest_steps[metric] = step
+            if final_pass:
                 code = json.loads(stop.read_text())["exit_code"]
                 break
-            time.sleep(tracking.get("interval", 5))
+            if len(seen) != previous_count:
+                run.summary.update(expected)
+            if not stop.exists():
+                time.sleep(tracking.get("interval", 5))
         expected.update(
             {"launcher/exit_code": code, "launcher/metric_events": len(seen)}
         )
         run.summary.update(expected)
         run.finish(exit_code=code)
         terminal = "finished" if code == 0 else "failed"
-        write_json(
-            attempt / "wandb-verification.json",
-            verify(wandb, run, expected, tracking.get("finish_timeout", 90), terminal),
-        )
+        verification = verify(wandb, run, expected, tracking.get("finish_timeout", 90), terminal)
+        write_json(attempt / "wandb-verification.json", verification)
+        return verification
     except BaseException:
         run.finish(exit_code=1)
         raise

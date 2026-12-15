@@ -25,6 +25,7 @@ from audio_data_contract import (
     source_key_specs,
 )
 
+from ..run_config import resolve_data_paths
 from .augment import (
     AugmentConfig, augment_waveform, direct_to_reverberant_db, for_slot, limit_peak, speed_ratio,
 )
@@ -60,6 +61,7 @@ from .ts_online import (
     degrade_enrollment,
     degrade_mixture,
     nonspeech_window,
+    point_at_speaker,
     set_level,
     slot_level,
 )
@@ -92,41 +94,10 @@ def read_data_config(path):
     config = yaml.safe_load(path.read_text(encoding="utf-8"))
     if not isinstance(config, dict):
         raise TypeError("data config must be a YAML mapping")
-    for field in ("catalog", "roots", "metadata_cache"):
-        value = config.get(field)
-        if not value:
-            if field == "metadata_cache":
-                continue
+    for field in ("catalog", "roots"):
+        if not config.get(field):
             raise ValueError(f"Set {field!r} in {path}")
-        selected = Path(value).expanduser()
-        config[field] = str(
-            selected if selected.is_absolute() else path.parent / selected
-        )
-    holdouts = config.get("holdouts")
-    if holdouts is not None:
-        if not isinstance(holdouts, dict) or not holdouts or set(holdouts) - {"catalog", "roots"}:
-            raise ValueError("holdouts takes a catalog and/or roots path")
-        for key, value in holdouts.items():
-            selected = Path(value).expanduser()
-            holdouts[key] = str(selected if selected.is_absolute() else path.parent / selected)
-    think = config.get("think")
-    if think is not None:
-        if not isinstance(think, dict) or not isinstance(think.get("files"), list):
-            raise ValueError("think takes files (a list of think.jsonl.gz paths) and probabilities")
-        for index, value in enumerate(think["files"]):
-            selected = Path(value).expanduser()
-            think["files"][index] = str(selected if selected.is_absolute() else path.parent / selected)
-    for source in config.get("train", []) + config.get("validation", []) + config.get('evaluation', []):
-        for key in ("sot_alignment_index", "exclude_records", "include_records"):
-            if source.get(key):
-                selected = Path(source[key]).expanduser()
-                source[key] = str(selected if selected.is_absolute() else path.parent / selected)
-    for source in (config.get("noise_sources", []) + config.get("rir_sources", [])
-                   + config.get("interference_sources", [])):
-        for key in ("exclude_media", "lookalike_table"):
-            if source.get(key):
-                selected = Path(source[key]).expanduser()
-                source[key] = str(selected if selected.is_absolute() else path.parent / selected)
+    resolve_data_paths(config, path.parent)
     if not config.get("train"):
         raise ValueError("data config requires at least one train source")
     return config
@@ -415,6 +386,8 @@ class CatalogSwiftDataset(OnlineAudioDataset):
         self.clean_teacher = bool(training and not grpo and (
             objective.get("clean_teacher_kl_weight") or objective.get("clean_teacher_feature_weight")))
         self._clean = None
+        # The enrolled speech of the enrollment slot being built, followed through its augmentation (point_at_speaker).
+        self._enrolled = None
         # Twin enrollments for the paired look-alike loss (integrations.ms_swift.paired_lookalike).
         self.paired_lookalike = config.get("objective", {}).get("paired_lookalike") if training and not grpo else None
         if self.paired_lookalike is not None:
@@ -900,6 +873,10 @@ class CatalogSwiftDataset(OnlineAudioDataset):
             augmentation = replace(augmentation, level_prob=0.0)
         if dataset_id in augmentation.noise_exclude_datasets:
             augmentation = replace(augmentation, noise_prob=0.0)
+        elif record.task != "ts_asr" and not record.metadata.get("online_mix") and not (record.target or "").strip():
+            # An empty plain-ASR answer must stay empty: added noise may hold intelligible talkers
+            # (docs/guides/empty-audio.md); a target-speaker answer stays empty whoever else talks.
+            augmentation = replace(augmentation, noise_prob=0.0)
         return augmentation
 
     def _think(self, record_idx, record, seed):
@@ -909,7 +886,7 @@ class CatalogSwiftDataset(OnlineAudioDataset):
         return self.think.choose(self._source_keys[source], record, seed)
 
     def _resolve_audio(self, resolved, rng):
-        import soundfile as sf
+        from .qwen3_asr import _wav_bytes
 
         result = {}
         plan = resolved.record.metadata.get("meeting_plan") if self.training else None
@@ -922,9 +899,7 @@ class CatalogSwiftDataset(OnlineAudioDataset):
                 if self.collect_metrics:
                     self._sample_metrics["wave_augment_s"] += time.perf_counter() - started
                     self._sample_metrics["audio_seconds"] += len(audio) / self.sampling_rate
-                buffer = BytesIO()
-                sf.write(buffer, audio, self.sampling_rate, format="WAV", subtype="FLOAT")
-                result[slot.name] = buffer.getvalue()
+                result[slot.name] = _wav_bytes(audio, self.sampling_rate)
                 continue
             release = self._lance_release(ref.dataset_id, ref.version, ref.split)
             if release is None:
@@ -957,7 +932,7 @@ class CatalogSwiftDataset(OnlineAudioDataset):
                         and "window_utts" in metadata and "target_speaker" in metadata):
                     # Noise and direct-path reverberation keep the window's timeline.
                     self._window_activity(resolved.record, len(audio), 0)
-                audio = augment_waveform(
+                augmented = augment_waveform(
                     audio,
                     self.sampling_rate,
                     rng,
@@ -966,7 +941,15 @@ class CatalogSwiftDataset(OnlineAudioDataset):
                         choose_from_groups(r, self.noise_groups, self.noise_weights), sr
                     ),
                     rir_loader=self._rir_loader(),
+                    # An online enrollment's speech was followed through its mixing; any other is its own speech.
+                    reference=(self._enrolled if online else audio) if slot.name == "enrollment" else None,
                 )
+                if slot.name == "enrollment":
+                    # Noise and reverberation of the slot are judged with the rest of what was added.
+                    audio = point_at_speaker(*augmented, self.sampling_rate)
+                    self._enrolled = None
+                else:
+                    audio = augmented
             if online:
                 unleveled = audio
                 audio = set_level(rng, audio, slot_level(
@@ -991,9 +974,7 @@ class CatalogSwiftDataset(OnlineAudioDataset):
                 audio = limit_peak(audio)
                 if online and slot.name != "enrollment" and self._clean is not None:
                     self._clean = self._level_like_mixture(resolved.record, self._clean, unleveled, audio)
-                buffer = BytesIO()
-                sf.write(buffer, audio, self.sampling_rate, format="WAV", subtype="FLOAT")
-                result[slot.name] = buffer.getvalue()
+                result[slot.name] = _wav_bytes(audio, self.sampling_rate)
             else:
                 result[slot.name] = np.ascontiguousarray(audio, dtype=np.float32)
         return result
@@ -1184,13 +1165,20 @@ class CatalogSwiftDataset(OnlineAudioDataset):
                 start = twin_rng.randrange(len(audio) - length + 1)
                 audio = audio[start:start + length]
                 config = OnlineMixConfig(**meta["online_mix"])
-                audio = degrade_enrollment(twin_rng, audio, config, self._nonspeech_loader(floor=True), rate)
-                audio = augment_waveform(
+                audio, speech = degrade_enrollment(twin_rng, audio, config, self._nonspeech_loader(floor=True), rate,
+                                                   speech=audio)
+                audio, speech = augment_waveform(
                     audio, rate, twin_rng, augmentation,
                     noise_loader=lambda r, sr: load_mono(choose_from_groups(r, self.noise_groups, self.noise_weights), sr),
-                    rir_loader=self._rir_loader())
+                    rir_loader=self._rir_loader(), reference=speech)
+                before = float(np.sqrt(np.mean(audio**2)))
                 audio = set_level(twin_rng, audio, slot_level(config, None, "enrollment"))
-                audio = np.pad(audio[:length], (0, max(0, length - len(audio))))  # speed perturbation
+                speech = speech * (float(np.sqrt(np.mean(audio**2))) / before) if before > 0 else speech
+                # Cut both to the enrollment's length (speed perturbation) before judging what is left of the twin.
+                audio, speech = (np.pad(x[:length], (0, max(0, length - len(x)))) for x in (audio, speech))
+                if not np.any(speech):
+                    continue  # nothing of the look-alike speaker would be left
+                audio = point_at_speaker(audio, speech, rate)
                 return np.ascontiguousarray(limit_peak(audio), dtype=np.float32)
         return None
 
@@ -1265,8 +1253,9 @@ class CatalogSwiftDataset(OnlineAudioDataset):
         if name == "enrollment":
             audio = self._tts_enrollment(record, audio, rng)
             audio = crop_enrollment(rng, audio, config, self.sampling_rate)
+            enrolled = audio  # the enrolled speech alone: whatever is added below must stay under it
             audio = contaminate_enrollment(rng, audio, config, speech, self.sampling_rate)
-            audio = degrade_enrollment(rng, audio, config, floor, self.sampling_rate)
+            audio, self._enrolled = degrade_enrollment(rng, audio, config, floor, self.sampling_rate, speech=enrolled)
             self._mix_info["enrollment"] = {"seconds": round(len(audio) / rate, 3),
                                             "contamination": [t["clip"] for t in trace]}
             return audio, self.augmentation
@@ -1333,6 +1322,7 @@ class CatalogSwiftDataset(OnlineAudioDataset):
         self._mix_info = {}
         self._twin = None
         self._clean = None
+        self._enrolled = None
         sample = super().__getitem__(idx)
         if self._twin is not None:
             from .qwen3_asr import MEL_HOP_SECONDS

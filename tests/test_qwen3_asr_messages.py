@@ -129,6 +129,24 @@ def test_ts_clips_keep_arrays_without_rewriting_wav():
     np.testing.assert_array_equal(mix, mixture)
 
 
+def test_ts_stereo_arrays_match_wav_downmix_before_hop_padding():
+    from io import BytesIO
+
+    import numpy as np
+    import soundfile as sf
+
+    from open_audio_llm.data.qwen3_asr import prepare_ts_clips
+
+    stereo = np.tile([0.25, 0.75], (161, 1))
+    buffer = BytesIO()
+    sf.write(buffer, stereo, 16000, format="WAV", subtype="FLOAT")
+    reference, _ = prepare_ts_clips([buffer.getvalue()] * 2, 16000)
+    expected, _ = sf.read(BytesIO(reference), dtype="float32")
+    assert expected.shape == (320,)
+    for clip in prepare_ts_clips([stereo, stereo.T], 16000):
+        np.testing.assert_array_equal(clip, expected)
+
+
 def test_ts_clips_pad_each_clip_to_whole_mel_hops():
     import numpy as np
 

@@ -12,8 +12,7 @@ audio 路径与 Triton embedding 路径输出一致。
   `audio_embeds`，需要目标仓库 plugin 覆盖注册。
 - 中风险：Triton `PROJECTOR_OUT` 必须已经是 LLM hidden size 维度的
   post-projector frames。当前 Amphion-1.7B 验证样本为 `(T, 2048)`。
-- 低风险：验证客户端可在 `triton` 环境运行；该环境已有 `tritonclient`、
-  `soundfile` 和 vLLM 的 tensor serialization helper。
+- 验证客户端使用 `vllm-serving-032` 环境，依赖 `tritonclient`、`soundfile` 和 vLLM 的 tensor serialization helper。
 
 ## 实现入口
 
@@ -26,37 +25,15 @@ audio 路径与 Triton embedding 路径输出一致。
 - `src/open_audio_llm/integrations/vllm/triton_audio_embed.py`
   提供 Triton HTTP client 和 vLLM `audio_embeds` content block 构造。
 - `examples/serve/vllm/serve.sh`
-  提供 `-e` 与 `-q` 服务启动开关。
+  默认读取 `examples/configs/serve/vllm.yaml`，其中已开启 `--enable-mm-embeds` 和 Qwen3-ASR 插件。
 - `examples/serve/vllm/validate_triton_bypass.py`
-  用同一条音频分别请求 raw `input_audio` 和 Triton `audio_embeds`。
+  用同一条音频分别请求 raw `input_audio` 和 Triton `audio_embeds`。示例由 vLLM 按实际 embedding 内容计算缓存键，切换 Triton 编码器后可以区分同一条音频的新旧特征。
 
 ## 安装
 
-在 vLLM 服务环境安装目标仓库，确保 vLLM 能发现 `vllm.general_plugins`
-entry point。服务环境必须固定 vLLM/PyTorch 的 CUDA 版本；在 CUDA 12.8
-驱动机器上不要直接安装未约束的最新版 vLLM，否则可能解析到 CUDA 13 的
-PyTorch wheel 并在启动时报 `Failed to infer device type`。
-
-```bash
-source /path/to/miniconda3/etc/profile.d/conda.sh
-conda create -n vllm python=3.12 -y
-conda activate vllm
-cd /path/to/open-audio-llm
-python -m pip install -U pip
-python -m pip install -e ".[vllm]" -c constraints/vllm-cu128.txt
-python -m pip check
-python - <<'PY'
-import torch
-import vllm
-
-print("torch", torch.__version__, torch.version.cuda)
-print("cuda", torch.cuda.is_available(), torch.cuda.device_count())
-print("vllm", vllm.__version__)
-PY
-```
-
-上面的 `.[vllm]` 路径保留远端 CUDA 12.8 通用约束线。Qwen3-ASR serving 和
-Compose 镜像使用 `constraints/vllm-serving.txt` 中的 vLLM 0.32 已验证线。
+按[安装指南](../get-started/installation.md#vllm-serving-环境)安装 `.[vllm]`，
+确保 vLLM 能发现 `vllm.general_plugins` entry point。推理和 Compose 镜像均使用
+`constraints/vllm-serving.txt` 中的 vLLM 0.32.0、CUDA 12.9 组合。
 constraints 文件只写 canonical
 package pins，不写 extras；需要 HTTP client 时在 install 命令中请求
 `tritonclient[http]`。运行时镜像还必须包含 C 编译器，例如
@@ -77,7 +54,7 @@ vLLM、Torch、Transformers 或 CUDA wheel。
 
 ```bash
 source /path/to/miniconda3/etc/profile.d/conda.sh
-conda activate triton
+conda activate vllm-serving-032
 cd /path/to/open-audio-llm
 python -m pip install -e .
 ```
@@ -86,11 +63,14 @@ python -m pip install -e .
 
 ```bash
 source /path/to/miniconda3/etc/profile.d/conda.sh
-conda activate vllm
+conda activate vllm-serving-032
 
 cd /path/to/open-audio-llm
 open-audio-llm serve --config examples/configs/serve/vllm.yaml
 ```
+
+通过 Python 直接传入二维 `torch.Tensor` 时，启用 embedding 且末维等于模型隐藏维度的输入按单条 embedding 处理，其余按一批波形处理。
+如果采样点数恰好等于隐藏维度，原始音频请传一维波形列表。预计算特征可显式传 `{"audio": {"audio_embeds": frames}}`，宽度不匹配时会报错。
 
 启动日志应出现类似信息：
 
@@ -120,7 +100,7 @@ PY
 
 ```bash
 source /path/to/miniconda3/etc/profile.d/conda.sh
-conda activate triton
+conda activate vllm-serving-032
 cd /path/to/open-audio-llm
 
 python examples/serve/vllm/validate_triton_bypass.py \
@@ -145,9 +125,9 @@ python examples/serve/vllm/validate_triton_bypass.py \
   使用 `constraints/vllm-serving.txt` 中的 vLLM 0.32 已验证线。
 - `Failed to find C compiler`：运行时缺少 C 编译器；镜像需要安装
   `build-essential` 或等价包。
-- `You must set --enable-mm-embeds`：服务启动时没有传 `-e`。
+- 遇到 `You must set --enable-mm-embeds`，检查服务 YAML 的 `task.flags` 是否包含 `--enable-mm-embeds`。
 - `Failed to apply Qwen3ASRProcessor`：plugin 没有覆盖 Qwen3-ASR 原生类，
-  通常是没有安装目标仓库、entry point 没加载，或没有传 `-q`。
+  检查根项目安装、entry point 加载和服务 YAML 中的 `runtime.environment.OPEN_AUDIO_LLM_ENABLE_QWEN3_ASR_EMBEDS` 是否为 `'1'`。
 - `KeyError: audio_feature_lengths`：请求已进入模型侧，但仍在用原生 MRoPE
   逻辑；确认日志中覆盖注册的是
   `open_audio_llm.integrations.vllm.plugin.qwen3_asr_embeds:Qwen3ASRForVLLMWithEmbeds`。

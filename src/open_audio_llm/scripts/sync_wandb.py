@@ -32,12 +32,48 @@ SOURCE_KEYS = ("dataset_id", "version", "split", "weight", "require_clean_pass",
                "sot_timestamps", "sot_alignment_sha256")
 
 
+class TrainingLogTail:
+    """Follow complete training log lines and keep only unfinished rank groups between polls."""
+
+    def __init__(self):
+        self.positions = {}
+        self.pending = {}
+
+    def check_files(self):
+        for path, (identity, offset) in self.positions.items():
+            try:
+                stat = path.stat()
+            except FileNotFoundError:
+                break
+            if identity != (stat.st_dev, stat.st_ino) or stat.st_size < offset:
+                break
+        else:
+            return
+        self.positions.clear()
+        self.pending.clear()
+
+    def rows(self, path):
+        try:
+            stream = path.open("rb")
+        except FileNotFoundError:
+            return
+        with stream:
+            stat = os.fstat(stream.fileno())
+            identity = (stat.st_dev, stat.st_ino)
+            previous, offset = self.positions.get(path, (None, 0))
+            if previous != identity or stat.st_size < offset:
+                offset = 0
+            stream.seek(offset)
+            for line in stream:
+                if not line.endswith(b"\n"):
+                    break
+                yield json.loads(line)
+                offset += len(line)
+            self.positions[path] = identity, offset
+
+
 def read_jsonl(path):
-    if not path.exists():
-        return []
-    # The training writer may still be appending the last record.
-    lines = path.read_bytes().splitlines(keepends=True)
-    return [json.loads(line) for line in lines if line.endswith(b"\n")]
+    return list(TrainingLogTail().rows(path))
 
 
 def numeric(values):
@@ -121,28 +157,134 @@ def evaluation_metrics(summary, task):
     return values
 
 
-def collect_events(root):
-    events = {}
-    for row in read_jsonl(root / "training/logging.jsonl"):
-        if "global_step/max_steps" not in row:
+def latest_trainer_history(training):
+    saved = training / "trainer-history.json"
+    history = json.loads(saved.read_bytes()) if saved.is_file() else {}
+    checkpoints = [path for path in training.glob("checkpoint-*") if re.fullmatch(r"checkpoint-\d+", path.name)]
+    for checkpoint in sorted(checkpoints, key=lambda path: int(path.name.split("-")[1]), reverse=True):
+        step = int(checkpoint.name.split("-")[1])
+        if step < history.get("global_step", -1):
+            break
+        source = checkpoint / "trainer_state.json"
+        if checkpoint.is_symlink() or source.is_symlink():
             continue
-        step = int(row["global_step/max_steps"].split("/")[0])
+        try:
+            state = json.loads(source.read_bytes())
+        except (FileNotFoundError, json.JSONDecodeError):
+            continue
+        if "log_history" in state:
+            return {"global_step": step, "log_history": state["log_history"]}
+    return history
+
+
+def preserve_trainer_history(training):
+    if (training / "logging.jsonl").exists():
+        return
+    history = latest_trainer_history(training)
+    if history:
+        target = training / "trainer-history.json"
+        temporary = target.with_suffix(".tmp")
+        temporary.write_text(json.dumps(history) + "\n")
+        temporary.replace(target)
+
+
+def training_rows(training, resume_from_checkpoint, tail=None):
+    """Read the live Swift log or the newest complete Transformers Trainer history."""
+    log = training / "logging.jsonl"
+    if log.exists():
+        for row in (tail or TrainingLogTail()).rows(log):
+            if "global_step/max_steps" in row:
+                yield int(row["global_step/max_steps"].split("/")[0]), row
+        return
+
+    previous_step = -1
+    if isinstance(resume_from_checkpoint, str):
+        source = Path(resume_from_checkpoint)
+        match = re.fullmatch(r"checkpoint-(\d+)", source.name)
+        if match and source.parent.resolve() != training.resolve():
+            previous_step = int(match[1])
+    for row in latest_trainer_history(training).get("log_history", []):
+        if row["step"] > previous_step:
+            yield row["step"], row
+
+
+def training_events(training, resume_from_checkpoint, *, name=None, tail=None):
+    events = {}
+    metric_prefix = f"{name}/" if name else ""
+    event_prefix = f"{name}:" if name else ""
+    for step, row in training_rows(training, resume_from_checkpoint, tail):
         if "loss" in row:
             kind = "train"
-            values = {f"train/{key}": value for key, value in row.items()
-                      if key in TRAIN_KEYS or key.startswith(TRAIN_PREFIXES)}
+            keys = TRAIN_KEYS if "global_step/max_steps" in row else (*TRAIN_KEYS, "cosine", "norm_ratio")
+            values = {f"train/{metric_prefix}{key}": value for key, value in row.items()
+                      if key in keys or key.startswith(TRAIN_PREFIXES)}
         elif "eval_loss" in row:
             kind = "validation"
-            values = {f"validation/{key.removeprefix('eval_')}": value
+            values = {f"validation/{metric_prefix}{key.removeprefix('eval_')}": value
                       for key, value in row.items() if key.startswith("eval_")}
         else:
             continue
-        events[f"{kind}:{step}"] = {"global_step": step, **numeric(values)}
-    for row in read_jsonl(root / "training/performance-rank0.jsonl"):
+        events[f"{kind}:{event_prefix}{step}"] = {"global_step": step, **numeric(values)}
+    return events
+
+
+def performance_events(training, tail=None):
+    tail = tail or TrainingLogTail()
+    events = {}
+    intervals = tail.pending
+
+    def same_window(first, row):
+        return all(row.get(key) == first[key] for key in ("session", "world_size", "updates"))
+
+    for row in tail.rows(training / "performance-rank0.jsonl"):
         step = row["step"]
         values = {f"perf/rank0/{key}": value for key, value in row.items()
                   if key not in {"step", "timestamp", "rank", "loss", "learning_rate"}}
         events[f"performance:{step}"] = {"global_step": step, **numeric(values)}
+        if row.get("world_size") and row.get("session"):
+            group = intervals.get(step, {})
+            intervals[step] = {rank: other for rank, other in group.items() if same_window(row, other)}
+            intervals[step][0] = row
+    if not intervals:
+        return events
+    for path in training.glob("performance-rank*.jsonl"):
+        if path.name == "performance-rank0.jsonl":
+            continue
+        for row in tail.rows(path):
+            if row.get("world_size") and row.get("session"):
+                group = intervals.setdefault(row["step"], {})
+                if 0 not in group or same_window(group[0], row):
+                    group[row["rank"]] = row
+    for step, group in list(intervals.items()):
+        if 0 not in group or group.keys() != set(range(group[0]["world_size"])):
+            continue
+        del intervals[step]
+        rows = [group[rank] for rank in range(len(group))]
+        slowest = max(rows, key=lambda row: row["interval_wall_s"])
+        wall = slowest["interval_wall_s"]
+        audio = sum(row["audio_seconds"] for row in rows)
+        values = {
+            "audio_seconds_per_s": audio / wall,
+            "audio_hours_per_gpu_hour": audio / (wall * len(rows)),
+            "samples_per_s": sum(row["samples"] for row in rows) / wall,
+            "slowest_rank": slowest["rank"],
+            "interval_skew_s": wall - min(row["interval_wall_s"] for row in rows),
+            "max_batch_fetch_fraction": max(row["batch_fetch_fraction"] for row in rows),
+        }
+        for name in ("audio_frames", "tokens"):
+            if all(row.get(name + "_capacity") for row in rows):
+                used = sum(row[name] for row in rows)
+                values[name + "_padding_fraction"] = 1 - used / sum(row[name + "_capacity"] for row in rows)
+        events[f"global-performance:{step}"] = {
+            "global_step": step, **{f"perf/global/{key}": value for key, value in numeric(values).items()}}
+    return events
+
+
+def collect_events(root, *, resume_from_checkpoint=None, tail=None):
+    tail = tail or TrainingLogTail()
+    tail.check_files()
+    events = training_events(root / "training", resume_from_checkpoint, tail=tail)
+    events.update(performance_events(root / "training", tail))
     for folder in (root / "training/retention-evaluations").glob("checkpoint-*"):
         status = folder / "runner-exit.json"
         if not status.exists():

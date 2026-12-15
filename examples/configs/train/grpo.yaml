@@ -4,7 +4,6 @@ runtime:
   cwd: {path: ../../..}
   pythonpath:
     - {path: ../../../src}
-    - {path: ../../../../audio-data-contract/src}
   gpus: [2, 3]
   distributed: {processes: 2, port: 29502}
   threads: {omp: 2, openblas: 1}
@@ -20,6 +19,9 @@ task:
   arguments:
     --rlhf_type: "grpo"
     --model: {path: "../../../models/open-audio-llm"}
+    --model_type: audio_llm
+    --max_length: 1024
+    --truncation_strategy: delete
     --external_plugins: [{path: "../../../src/open_audio_llm/integrations/ms_swift/register_audio_llm.py"}, {path: "../../../src/open_audio_llm/integrations/ms_swift/rewards/plugin.py"}]
     --reward_funcs: ["asr_format_reward", "asr_accuracy_reward", "hotword_reward"]
     --dataloader_num_workers: 2
@@ -45,7 +47,7 @@ task:
     --logging_steps: 1
     --log_completions: true
     --report_to: "none"
-    --ddp_timeout: 180000000
+    --ddp_timeout: 7200
     --use_vllm: true
     --vllm_mode: "server"
     --vllm_server_host: "127.0.0.1"
@@ -61,6 +63,16 @@ storage:
   local_root: {path: ../../..}
 recording:
   attempts_dir: {path: ../../../runs/grpo-smoke/tasks/run/attempts}
+# 证据门（docs/guides/experiments.md）：针对回退的轮次改成 {record: {path: evidence.yaml}}。
+evidence:
+  waiver: 示例配方，不针对具体回退；照此起训修回退时须换成证据记录
+# 数据来源风险（docs/guides/experiments.md）：data.config 各来源的登记风险逐项写理由，来源补登后删去对应项。
+data_risks_accepted:
+  undeclared: 示例配方：来源登记早于来源字段（audio-data-contract#462），补登前按现有清洗结果使用
+  unknown_audio: 示例配方：来源登记早于来源字段（audio-data-contract#462），补登前按现有清洗结果使用
+  unknown_text: 示例配方：来源登记早于来源字段（audio-data-contract#462），补登前按现有清洗结果使用
+  unknown_speaker: 示例配方：来源登记早于来源字段（audio-data-contract#462），补登前按现有清洗结果使用
+  not_for_training: 示例配方：来源登记早于来源字段（audio-data-contract#462），补登前按现有清洗结果使用
 tracking:
   pythonpath: [{path: ../../../src}]
   enabled: true

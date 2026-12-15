@@ -19,9 +19,10 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
-from audio_data_contract import AudioRecord, resolve_artifact, source_key_specs
+from audio_data_contract import AudioRecord, source_key_specs
 from lhotse.serialization import deserialize_item
 
+from .catalog_inputs import manifest_paths, replay_quotas
 from .holdouts import config_holdouts
 from .hotwords import is_valid_hotword
 from .records import ResolvedAudioRecord
@@ -92,6 +93,7 @@ class AudioIndex:
                     temporary.unlink(missing_ok=True)
                     db = sqlite3.connect(temporary)
                     try:
+                        db.execute("PRAGMA cache_size = -32768")
                         db.execute(
                             "CREATE TABLE audio (id TEXT PRIMARY KEY, duration REAL, payload TEXT)"
                         )
@@ -152,9 +154,6 @@ class AudioIndex:
         return {"path": self.path, "_connection": None, "_pid": None}
 
 
-READ_ROLES = ("cuts", "recordings", "supervisions", "records", "audio_index", "samples")
-
-
 def _legacy_source_identity(dataset, source):
     spec = dataset.resolver.catalog.get(source["dataset_id"], source["version"])
     split = spec.splits[source["split"]]
@@ -167,17 +166,7 @@ def _legacy_source_identity(dataset, source):
         if source.get(key):
             # The ID list changes the indexed records; its size/mtime keys the cache.
             paths.append(Path(source[key]))
-    # Only roles the loader reads key the index; declared alternatives such as
-    # punctuated or clean supervisions may be absent locally and never change it.
-    for role in READ_ROLES:
-        for artifact in split.artifacts.get(role, ()):
-            paths.append(resolve_artifact(
-                dataset.resolver.catalog,
-                spec.dataset_id,
-                spec.version,
-                artifact,
-                dataset.resolver.roots,
-            ))
+    paths.extend(manifest_paths(dataset.resolver.catalog, dataset.resolver.roots, source))
     return {
         "format": 1,
         **({"sot_timestamp_format": TIMESTAMP_FORMAT}
@@ -555,6 +544,8 @@ def main():
         parser.error("batch-size and world-size must be positive")
     if args.level_samples is not None and args.level_samples < 0:
         parser.error("level-samples must be non-negative")
+    if args.preflight_report and config.get("replay") is not None:
+        replay_quotas(config["replay"], config["train"], drop_last=config.get("batching", {}).get("drop_last", False))
     reused = []
     if args.reuse_config:
         previous = read_data_config(args.reuse_config)
@@ -564,15 +555,18 @@ def main():
     sources = [(source, True) for source in config["train"]]
     sources += [(source, False) for source in config.get("validation", [])]
     workers = args.workers or min(os.cpu_count() or 1, len(sources))
-    with ProcessPoolExecutor(
+    pool = ProcessPoolExecutor(
         max_workers=workers, mp_context=multiprocessing.get_context("spawn")
-    ) as pool:
+    )
+    try:
         futures = [
             pool.submit(_prepare_source, config, source, args.message_format, training)
             for source, training in sources
         ]
         for future in as_completed(futures):
             print("Catalog index ready:", *future.result(), flush=True)
+    finally:
+        pool.shutdown(cancel_futures=True)
     if args.preflight_report:
         from .catalog_preflight import check_data
 

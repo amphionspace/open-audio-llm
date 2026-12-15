@@ -32,6 +32,9 @@ BUSINESS_ENV = {
     "OPENBLAS_NUM_THREADS",
     "TOKENIZERS_PARALLELISM",
     "OPEN_AUDIO_LLM_MODEL",
+    "OPEN_AUDIO_LLM_TARGET_SOT",
+    "OPEN_AUDIO_LLM_TARGET_SOT_VLLM",
+    "AMPHION_CONFIDENCE_THRESHOLD",
     "PORT",
     "ROLLOUT_MODEL",
     "TP_SIZE",
@@ -50,6 +53,7 @@ BUSINESS_ENV = {
     "AMPHION_SPEC_PORT",
     "WANDB_MODE",
     "WANDB_DISABLED",
+    "WANDB_RUN_ID",
 }
 
 
@@ -57,6 +61,38 @@ def absolute(value, base):
     path = Path(value).expanduser()
     # Keep symlink names: resolving them would erase snapshot provenance.
     return str(Path(os.path.abspath(path if path.is_absolute() else base / path)))
+
+
+def resolve_data_paths(config, base):
+    def resolve_fields(mapping, fields):
+        for field in fields:
+            if mapping.get(field):
+                mapping[field] = absolute(mapping[field], base)
+
+    resolve_fields(config, ("catalog", "roots", "metadata_cache", "experiment_plan"))
+    holdouts = config.get("holdouts")
+    if holdouts is not None:
+        if not isinstance(holdouts, dict) or not holdouts or set(holdouts) - {"catalog", "roots"}:
+            raise ValueError("holdouts takes a catalog and/or roots path")
+        for key, value in holdouts.items():
+            holdouts[key] = absolute(value, base)
+    think = config.get("think")
+    if think is not None:
+        if not isinstance(think, dict) or not isinstance(think.get("files"), list):
+            raise ValueError("think takes files (a list of think.jsonl.gz paths) and probabilities")
+        think["files"] = [absolute(value, base) for value in think["files"]]
+    for section in ("train", "validation", "evaluation"):
+        sources = config.get(section, [])
+        if isinstance(sources, dict):
+            from .data_streams import manifest_files
+
+            sources["manifests"] = [absolute(name, base) for name in manifest_files(section, sources)]
+            continue
+        for source in sources:
+            resolve_fields(source, ("sot_alignment_index", "exclude_records", "include_records"))
+    for section in ("noise_sources", "rir_sources", "interference_sources"):
+        for source in config.get(section, []):
+            resolve_fields(source, ("exclude_media", "lookalike_table"))
 
 
 def resolve_values(value, base, attempt=None):
@@ -74,7 +110,80 @@ def resolve_values(value, base, attempt=None):
     return value
 
 
+def check_environment_credentials(environment):
+    for name in environment:
+        if name in {
+            "TOKENIZERS_PARALLELISM",
+            "VLLM_USE_FASTOKENS",
+            "VLLM_MAX_BAD_WORDS_TOTAL_TOKENS",
+            "VLLM_MAX_TOKENS_PER_EXPERT_FP4_MOE",
+            "VLLM_SHARED_EXPERTS_STREAM_TOKEN_THRESHOLD",
+            "VLLM_MULTI_STREAM_GEMM_TOKEN_THRESHOLD",
+        }:
+            continue
+        if any(marker in name.upper() for marker in ("KEY", "TOKEN", "SECRET", "PASSWORD")):
+            raise ValueError("Credentials belong in the inherited environment, not YAML")
+
+
+def check_argument_credentials(tokens):
+    for index, token in enumerate(tokens):
+        name, separator, _ = str(token).partition("=")
+        name = name.replace("_", "-")
+        if name not in {"--api-key", "--hf-token"}:
+            continue
+        has_value = index + 1 < len(tokens) and not str(tokens[index + 1]).startswith("--")
+        if name == "--api-key" or separator or has_value:
+            raise ValueError("Pass credentials through the VLLM_API_KEY or HF_TOKEN environment variable")
+
+
+def check_credentials(config):
+    for section in ("runtime", "cluster"):
+        check_environment_credentials(config.get(section, {}).get("environment", {}))
+    for task in (config["task"], *config.get("preflight", [])):
+        check_argument_credentials(task_arguments(task, task.get("arguments", {})))
+
+
+def load_effective_config(attempt, *, allow_parameters_only=False):
+    """Read the frozen task without re-resolving the current recipe."""
+    path = attempt / "effective.yaml"
+    try:
+        config = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (UnicodeDecodeError, yaml.YAMLError):
+        config = None
+    if isinstance(config, dict):
+        task = config.get("task")
+        if isinstance(task, dict) and task.get("kind"):
+            return config
+        if allow_parameters_only and "task" not in config and isinstance(config.get("parameters"), dict):
+            return config
+    raise ValueError(f"{path} is empty or invalid. Recover the saved task configuration before retrying.")
+
+
 def load_config(path, attempt=None):
+    config = load_record_config(path, attempt)
+    task = config["task"]
+    if task["kind"] == "train":
+        from .data_streams import launch_problems as stream_problems
+        from .evidence import launch_problems
+
+        problems = launch_problems(config)
+        if problems:
+            raise ValueError("Evidence gate: " + "; ".join(problems))
+        problems = stream_problems(config)
+        if problems:
+            raise ValueError("Data stream gate: " + "; ".join(problems))
+        options = task.get("arguments", {})
+        if (
+            attempt is not None
+            and task.get("module") == "open_audio_llm.integrations.ms_swift.train"
+            and options.get("--output_dir") == str(Path(attempt) / "artifacts/training")
+        ):
+            options.setdefault("--add_version", False)
+    return config
+
+
+def load_record_config(path, attempt):
+    """Resolve and validate a recipe for record operations. Launches use load_config."""
     path = Path(path).expanduser().absolute()
     config = yaml.safe_load(path.read_text(encoding="utf-8"))
     if not isinstance(config, dict) or config.get("version") != 1:
@@ -131,6 +240,7 @@ def load_config(path, attempt=None):
     task = config.get("task", {})
     if not task.get("kind"):
         raise ValueError(f"{path}: task.kind is required")
+    check_credentials(config)
     if task["kind"] in {"eval", "serve", "rollout"} and task.get("backend") != "vllm":
         raise ValueError("ASR evaluation, serving and rollout require backend: vllm")
     if task["kind"] in {"train", "eval"} and not config.get("tracking", {}).get(
@@ -171,18 +281,36 @@ def arguments(options):
     return result
 
 
-def runtime_environment(config):
+def task_arguments(task, options):
+    tokens = [str(item) for item in task.get("positional", [])]
+    tokens += arguments(options) + task.get("flags", [])
+    for flag, values in task.get("repeated_arguments", {}).items():
+        for value in values:
+            tokens += arguments({flag: value})
+    return tokens
+
+
+def tracking_run_id(tracking, attempt):
+    if tracking.get("run_id"):
+        return str(tracking["run_id"])
+    if tracking.get("name"):
+        return f"{tracking['name']}-{attempt.name}"
+    return None
+
+
+def runtime_environment(config, effective_file=None):
     runtime = config["runtime"]
-    settings = {
-        k: str(v).lower() if isinstance(v, bool) else str(v)
-        for k, v in runtime.get("environment", {}).items()
-    }
-    if any(
-        "KEY" in k or "TOKEN" in k or "SECRET" in k or "PASSWORD" in k
-        for k in settings
-        if k != "TOKENIZERS_PARALLELISM"
-    ):
-        raise ValueError("Credentials belong in the inherited environment, not YAML")
+    settings = {}
+    for name, value in runtime.get("environment", {}).items():
+        if isinstance(value, bool):
+            numeric = (
+                name.startswith("OPEN_AUDIO_LLM_ENABLE_")
+                or name in {"OPEN_AUDIO_LLM_TARGET_SOT", "OPEN_AUDIO_LLM_TARGET_SOT_VLLM"}
+                or (name.startswith("VLLM_") and name != "VLLM_DEBUG_LOG_API_SERVER_RESPONSE")
+            )
+            value = int(value) if numeric else str(value).lower()
+        settings[name] = str(value)
+    check_environment_credentials(settings)
     settings["CUDA_VISIBLE_DEVICES"] = ",".join(map(str, runtime.get("gpus", [])))
     if "pythonpath" in runtime:
         settings["PYTHONPATH"] = os.pathsep.join(runtime["pythonpath"])
@@ -197,13 +325,23 @@ def runtime_environment(config):
     if distributed:
         settings["NPROC_PER_NODE"] = str(distributed["processes"])
         settings["MASTER_PORT"] = str(distributed["port"])
+    if config["task"]["kind"] == "train" and effective_file is not None:
+        # Trainers check online streams against the declared ones (data_streams.approve).
+        from .data_streams import ENV
+
+        settings[ENV] = str(effective_file)
+        tracking = config.get("tracking", {})
+        if tracking.get("enabled"):
+            run_id = tracking_run_id(tracking, Path(effective_file).parent)
+            if run_id:
+                settings["WANDB_RUN_ID"] = run_id
     if config["task"]["kind"] == "train":
         # The CPU recorder owns W&B; DDP workers only write their existing metrics.
         settings.update(WANDB_MODE="disabled", WANDB_DISABLED="true")
     return settings
 
 
-def child_environment(config):
+def child_environment(config, effective_file=None):
     env = {
         k: v
         for k, v in os.environ.items()
@@ -213,8 +351,33 @@ def child_environment(config):
         and not k.startswith("AMPHION_TSASR_")
         and k not in {"COT_AUDIO_CHUNKED_ATTN", "COT_TSASR_ENROLL_RANDOM"}
     }
-    env.update(runtime_environment(config))
+    env.update(runtime_environment(config, effective_file))
+    if effective_file and config.get("cluster") and config["task"]["kind"] == "train":
+        processes = config["runtime"].get("distributed", {}).get("processes", 1)
+        if processes * config["cluster"].get("nodes", 1) > 1:
+            if "TORCH_FR_BUFFER_SIZE" not in env:
+                env.setdefault("TORCH_NCCL_TRACE_BUFFER_SIZE", "2000")
+            env.setdefault("TORCH_NCCL_DUMP_ON_TIMEOUT", "1")
+            env.setdefault("TORCH_NCCL_ENABLE_MONITORING", "1")
+            if "TORCH_FR_DUMP_TEMP_FILE" not in env:
+                env.setdefault("TORCH_NCCL_DEBUG_INFO_TEMP_FILE", str(Path(effective_file).parent / "logs/nccl-rank"))
     return env
+
+
+def with_credentials(cmd, credentials_file):
+    if not credentials_file:
+        return cmd
+    return [
+        "bash",
+        "-c",
+        (
+            'source "$1" >/dev/null 2>&1 || { echo "Failed to load credentials file" >&2; exit 1; }; '
+            'shift; exec "$@"'
+        ),
+        "credentials",
+        credentials_file,
+        *cmd,
+    ]
 
 
 def command(config, effective_file=None):
@@ -256,7 +419,6 @@ def command(config, effective_file=None):
             cmd = [python, "-m", task["module"]]
     else:
         raise ValueError("task requires module, script or executable")
-    cmd += [str(x) for x in task.get("positional", [])]
     options = dict(task.get("arguments", {}))
     data = config.get("data", {})
     if data.get("config"):
@@ -274,36 +436,34 @@ def command(config, effective_file=None):
         }
     if task.get("accepts_config"):
         options["--config"] = str(effective_file or "<effective.yaml>")
-    cmd += arguments(options) + task.get("flags", [])
-    for flag, values in task.get("repeated_arguments", {}).items():
-        for value in values:
-            cmd += arguments({flag: value})
-    if runtime.get("credentials_file"):
-        cmd = [
-            "bash",
-            "-c",
-            'source "$1" >/dev/null 2>&1; shift; exec "$@"',
-            "credentials",
-            runtime["credentials_file"],
-            *cmd,
-        ]
-    return cmd
+    cmd += task_arguments(task, options)
+    return with_credentials(cmd, runtime.get("credentials_file"))
 
 
 def preview(config, effective_file=None):
     if "cluster" in config:
         from .cluster import submit_command
+        from .code_snapshot import pin_source
 
         attempt = Path(effective_file).parent
+        config = pin_source(config, dry_run=True)
         return {
             "config": config,
             "cluster_submit_command": submit_command(config, attempt),
         }
+    from .gpu_guard import guarded_gpus, policy
+
+    rule = policy()
     return {
         "config": config,
+        "gpu_cap": (
+            {**rule, "guarded": guarded_gpus(config["runtime"].get("gpus", []), rule),
+             "declared_peak_mib": config["runtime"].get("gpu_memory_mib")}
+            if rule and guarded_gpus(config["runtime"].get("gpus", []), rule) else None
+        ),
         "command": command(config, effective_file),
         "shell_command": shlex.join(command(config, effective_file)),
-        "runtime_settings": runtime_environment(config),
+        "runtime_settings": runtime_environment(config, effective_file),
         "preflight_commands": [
             command({**config, "task": task}, effective_file)
             for task in config.get("preflight", [])

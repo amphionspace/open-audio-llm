@@ -4,15 +4,10 @@ import math
 import re
 from dataclasses import replace
 
+from open_audio_llm import sot_prompts
+
 TIMESTAMP_FORMAT = "aligned_utterance_timestamps_v1"
-TIMESTAMP_SYSTEM = (
-    "Transcribe every utterance from every speaker, including overlapping speech. "
-    "Output one line per utterance as [S1][0.00-2.50] text, with start and end "
-    "times in seconds from the beginning of the audio. Sort lines by start time. "
-    "Keep the same speaker ID across turns; assign IDs by first speech. "
-    "Use the beginning of the first spoken word and the end of the last spoken "
-    "word as the utterance boundaries, excluding leading and trailing silence."
-)
+TIMESTAMP_SYSTEM = sot_prompts.TIMESTAMP_SYSTEM
 
 # Some annotated turns carry no text ("[S2][18.06-19.87] "); they are retimed like the others.
 _TIMED_LINE = re.compile(r"\[(S[1-9]\d*)\]\[(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)\] (.*)")

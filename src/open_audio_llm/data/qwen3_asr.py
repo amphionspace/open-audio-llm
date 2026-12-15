@@ -40,10 +40,11 @@ def native_language(language: str) -> str:
 def _wav_bytes(waveform, sampling_rate):
     from io import BytesIO
 
-    import soundfile as sf
+    import numpy as np
+    from scipy.io import wavfile
 
     buffer = BytesIO()
-    sf.write(buffer, waveform, sampling_rate, format="WAV", subtype="FLOAT")
+    wavfile.write(buffer, sampling_rate, np.asarray(waveform, dtype=np.float32))
     return buffer.getvalue()
 
 
@@ -52,7 +53,9 @@ def _clip_samples(value, sampling_rate):
     import numpy as np
 
     if isinstance(value, np.ndarray):
-        return np.ascontiguousarray(value, dtype=np.float32).reshape(-1), True
+        from open_audio_llm.tsasr.concat_audio import mono_waveform
+
+        return mono_waveform(value), True
     from io import BytesIO
 
     import soundfile as sf
@@ -111,10 +114,20 @@ def native_messages(record: AudioRecord, hotwords: str, think: str | None = None
     else:
         language = native_language(record.language)
     # Reject unknown language codes rather than teaching them as output tokens.
-    from qwen_asr.inference.utils import validate_language
-
     if record.target.strip():
-        validate_language(language)
+        from transformers import __version__ as transformers_version
+
+        if transformers_version.startswith("5."):
+            from transformers.models.qwen3_asr.processing_qwen3_asr import (
+                LANGUAGE_CODE_TO_NAME,
+            )
+
+            if language not in LANGUAGE_CODE_TO_NAME.values():
+                raise ValueError(f"Unsupported language: {language}")
+        else:
+            from qwen_asr.inference.utils import validate_language
+
+            validate_language(language)
     else:
         language = "None"
     context = ts_system(hotwords) if record.task == "ts_asr" else ""

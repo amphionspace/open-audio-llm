@@ -2,7 +2,7 @@
 name: open-audio-llm-serving
 services:
   vllm-serving:
-    image: open-audio-llm/vllm-serving:local
+    image: open-audio-llm/vllm-serving:0.32.0
     build:
       context: .
       dockerfile: docker/Dockerfile.vllm-serving
@@ -11,7 +11,7 @@ services:
     shm_size: 16g
     environment:
       NVIDIA_DRIVER_CAPABILITIES: compute,utility
-    ports: ['8009:8009']
+    ports: ['127.0.0.1:8009:8009']
     volumes:
       - type: bind
         source: ./models/qwen3-asr-1.7b

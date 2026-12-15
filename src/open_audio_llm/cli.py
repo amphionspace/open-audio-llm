@@ -13,18 +13,43 @@ import signal
 import subprocess
 import sys
 import time
+from contextlib import ExitStack, contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 
 import yaml
 
+from .gpu_guard import (
+    EXIT_BREACH,
+    ROOT_ENV,
+    Watchdog,
+    guarded_gpus,
+    policy,
+    register,
+    unregister,
+)
+from .gpu_guard import preflight as gpu_preflight
 from .handoff import HANDOFF_SCHEMA_VERSION
-from .run_config import absolute, child_environment, command, load_config, preview
-from .storage import StorageError, preflight_problems, pull, push, remote_path
+from .integrations.vllm import require_vllm_version
+from .run_config import (
+    absolute,
+    check_credentials,
+    child_environment,
+    command,
+    load_config,
+    load_effective_config,
+    load_record_config,
+    preview,
+    resolve_data_paths,
+    with_credentials,
+)
+from .storage import StorageError, archive_checkpoints, preflight_problems, push, remote_path, restored_input
 
 # W&B is only a record (user, 2026-12-04): a recorder that cannot reach W&B never fails, stops or delays the run. A dead
 # recorder is restarted this often; it resumes the same W&B run and uploads what it has not seen from the saved logs.
 TRACKER_RESTART_SECONDS = 600
+TRACKER_FORBIDDEN = 77
+TRACKING_DENIED = "W&B 未核实，HTTP 403，已停止自动重试。请检查访问权限后补录 "
 TRACKING_PENDING = "W&B 未核实，实验不受影响；记录进程会重试，也可事后补录："
 
 
@@ -32,10 +57,29 @@ def now():
     return datetime.now(timezone.utc).isoformat()
 
 
+def _write_atomic(path, text):
+    temporary = path.with_name(f"{path.name}.tmp")
+    try:
+        temporary.write_text(text)
+        temporary.replace(path)
+    except OSError:
+        temporary.unlink(missing_ok=True)
+        raise
+
+
 def write_json(path, value):
-    temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n")
-    temporary.replace(path)
+    _write_atomic(path, json.dumps(value, ensure_ascii=False, indent=2) + "\n")
+
+
+def write_yaml(path, value):
+    _write_atomic(path, yaml.safe_dump(value, allow_unicode=True, sort_keys=False))
+
+
+def handoff_summary(delivery):
+    return {
+        key: delivery.get(key)
+        for key in ("checkpoint", "checkpoint_remote", "selection", "global_step")
+    }
 
 
 def handoff_line(status):
@@ -80,9 +124,40 @@ def update_readme(path, status):
     path.write_text(content)
 
 
+@contextmanager
+def execution_lock(path):
+    with path.open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+
+
+def attempt_lock(attempt):
+    return execution_lock(attempt.parent / f".{attempt.name}.lock")
+
+
+@contextmanager
+def idle_task_lock(config_path, directory, selected):
+    from .cluster import TERMINAL_JOB_STATES, job_status, pending_jobs
+
+    previous = pending_jobs(directory, selected)
+    for prior in previous:
+        job = job_status(config_path, prior)
+        if job["acp_state"] not in TERMINAL_JOB_STATES:
+            raise ValueError(f"ACP job {job['job']} for {prior} is {job['acp_state']}. Wait for the job to finish")
+    with execution_lock(directory / ".execution.lock"):
+        if pending_jobs(directory, selected) != previous:
+            raise ValueError("The pending ACP jobs changed during the check. Verify the latest attempt before retrying")
+        yield
+
+
+def latest_attempt(directory):
+    return max((path for path in directory.glob("[0-9]*") if path.name.isdigit()),
+               key=lambda path: int(path.name), default=None)
+
+
 def next_attempt(directory):
-    numbers = [int(p.name) for p in directory.glob("[0-9]*") if p.name.isdigit()]
-    return directory / f"{max(numbers, default=0) + 1:03d}"
+    latest = latest_attempt(directory)
+    return directory / f"{int(latest.name) + 1 if latest else 1:03d}"
 
 
 def read_status(attempt):
@@ -101,7 +176,8 @@ def allocate(config_path, resume=None, dry_run=False):
         status = read_status(attempt)
         if status.get("execution") == "completed":
             raise ValueError("A completed attempt cannot be resumed")
-        config = yaml.safe_load((attempt / "effective.yaml").read_text())
+        config = load_effective_config(attempt)
+        check_credentials(config)
         if not config["task"].get("resume_supported"):
             raise ValueError(
                 "This task does not support in-place resume; select --task for a new attempt"
@@ -109,6 +185,8 @@ def allocate(config_path, resume=None, dry_run=False):
         config["recording"]["resuming"] = True
     else:
         config = load_config(config_path, attempt)
+    if config.get("storage"):
+        remote_path(attempt, config["storage"])
     if not dry_run:
         directory.mkdir(parents=True, exist_ok=True)
         if not resume:
@@ -118,25 +196,65 @@ def allocate(config_path, resume=None, dry_run=False):
     return config, attempt
 
 
-def sync_attempt(attempt, storage, status):
+def sync_attempt(attempt, storage, status, *, checkpoints=()):
     """Mirror the whole execution record; a storage failure never changes the exit code."""
     remote = remote_path(attempt, storage)
+    config = {}
+    if (attempt / "effective.yaml").is_file():
+        config = load_effective_config(attempt, allow_parameters_only=True)
+    if checkpoints:
+        from .scripts.sync_wandb import preserve_trainer_history
+
+        for output in {checkpoint.parent for checkpoint in checkpoints}:
+            preserve_trainer_history(output)
+    handoff = status.get("checkpoint_handoff")
+    delivery_path = None
+    if checkpoints and not (handoff or {}).get("checkpoint_remote"):
+        target = config.get("task", {}).get("arguments", {}).get("--checkpoint_handoff")
+        if target and Path(target).is_file():
+            path = Path(target)
+            if not path.resolve().is_relative_to(attempt.resolve()) or path.is_symlink():
+                raise ValueError("Checkpoint handoff must be a file within the attempt")
+            delivery = json.loads(path.read_text())
+            if handoff and delivery["checkpoint"] != handoff["checkpoint"]:
+                raise ValueError("Checkpoint handoff does not match the attempt status")
+            handoff = status["checkpoint_handoff"] = handoff_summary(delivery)
+            delivery_path = path
+        elif handoff:
+            raise ValueError("Checkpoint handoff is missing from the attempt")
+    previous = status.get("storage", {})
     status["storage"] = {"remote": remote}
-    # Training uploads checkpoints itself; surface what it could not upload.
-    failed = [
-        {"checkpoint": record["checkpoint"], "problem": record["problem"]}
-        for log in sorted(attempt.glob("artifacts/**/storage-uploads.json"))
-        for record in json.loads(log.read_text())
-        if "problem" in record
-    ]
-    if failed:
-        status["storage"]["checkpoint_problems"] = failed
+    if previous.get("remote") == remote:
+        failed = previous.get("checkpoint_problems", [])
+    else:
+        latest = {
+            record["checkpoint"]: record
+            for log in sorted(attempt.glob("artifacts/**/storage-uploads.json"))
+            for record in json.loads(log.read_text())
+        }
+        failed = [
+            {"checkpoint": checkpoint, "problem": record["problem"]}
+            for checkpoint, record in latest.items()
+            if "problem" in record
+        ]
     try:
         # Records (status, logs, README) legitimately change, so the remote mirrors local.
         transfer = push(attempt, remote, storage, overwrite=True)
+        failed = [item for item in failed if Path(item["checkpoint"]) not in checkpoints]
+        if delivery_path and not handoff.get("checkpoint_remote"):
+            for checkpoint in checkpoints:
+                if str(checkpoint.resolve()) != handoff["checkpoint"]:
+                    continue
+                delivery["checkpoint_remote"] = remote_path(checkpoint, storage)
+                write_json(delivery_path, delivery)
+                handoff["checkpoint_remote"] = delivery["checkpoint_remote"]
+                push(delivery_path, remote_path(delivery_path, storage), storage, overwrite=True)
+                break
         status["storage"].update(synced=now(), uploaded=transfer["uploaded"], unchanged=transfer["unchanged"])
     except StorageError as exc:
         status["storage"]["problem"] = exc.problem
+    if failed:
+        status["storage"]["checkpoint_problems"] = failed
     line = storage_line(status).strip()
     if "problem" in status["storage"] or failed:
         print(line, file=sys.stderr)
@@ -148,22 +266,76 @@ def sync_attempt(attempt, storage, status):
                 push(attempt / name, remote + "/", storage, overwrite=True)
             except StorageError as exc:
                 print(f"对象存储：{name} 同步失败：{exc}", file=sys.stderr)
-    return "problem" not in status["storage"]
+                status["storage"].pop("synced", None)
+                status["storage"]["problem"] = exc.problem
+                write_json(attempt / "status.json", status)
+                update_readme(attempt / "README.md", status)
+    return "problem" not in status["storage"] and not failed
+
+
+def needs_local_vllm(config):
+    task = config["task"]
+    if task.get("backend") == "vllm" and (
+        task["kind"] in {"serve", "rollout"} or not task.get("server_url")
+    ):
+        return True
+    if (
+        task["kind"] != "train"
+        or task.get("module") != "open_audio_llm.integrations.ms_swift.train"
+        or task.get("positional", [])[:1] != ["grpo"]
+    ):
+        return False
+    arguments = task.get("arguments", {})
+    if str(arguments.get("--use_vllm")).lower() in {"true", "1"} or "--use_vllm" in task.get("flags", []):
+        return True
+    data = config.get("data", {}).get("config") or arguments.get("--data_config")
+    if not data:
+        return False
+    catalog = yaml.safe_load((Path(config["runtime"]["cwd"]) / data).read_text())
+    rollout = catalog.get("rollout") if isinstance(catalog, dict) else None
+    return isinstance(rollout, dict) and rollout.get("engine") == "vllm"
+
+
+def training_runtime(config, env):
+    runtime = config["runtime"]
+    try:
+        process = subprocess.run(
+            [runtime["python"], str(Path(__file__).with_name("training_runtime.py")), config["task"].get("script", "")],
+            env=env, cwd=runtime["cwd"], capture_output=True, text=True, check=True, timeout=30,
+        )
+        description = json.loads(process.stdout)
+        snapshot = config.get("recording", {}).get("code_snapshot")
+        if snapshot and "source" in description:
+            source = description["source"]
+            for key in ("commit", "dirty"):
+                source.pop(key, None)
+                if key in snapshot:
+                    source[key] = snapshot[key]
+            source["snapshot_sha256"] = snapshot["sha256"]
+        return description
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        return {"python": runtime["python"], "error": type(exc).__name__}
 
 
 def backend_preflight(config, env):
     task = config["task"]
-    if task.get("backend") == "vllm" and not task.get("server_url"):
-        subprocess.run(
+    if needs_local_vllm(config):
+        process = subprocess.run(
             [
                 config["runtime"]["python"],
                 "-c",
-                "import importlib.util; assert importlib.util.find_spec('vllm'), 'vLLM is unavailable'",
+                "import importlib.util; from importlib.metadata import version; "
+                "assert importlib.util.find_spec('vllm'), 'vLLM is unavailable'; print(version('vllm'))",
             ],
             env=env,
             cwd=config["runtime"]["cwd"],
+            stdout=subprocess.PIPE,
+            text=True,
             check=True,
         )
+        version = process.stdout.strip()
+        require_vllm_version(version)
+        return {"backend": "vllm", "version": version}
     if task.get("server_url"):
         import urllib.request
 
@@ -171,26 +343,26 @@ def backend_preflight(config, env):
             task["server_url"].rstrip("/") + "/version", timeout=10
         ) as response:
             info = json.load(response)
-        if not info.get("version"):
+        version = info.get("version")
+        if not isinstance(version, str) or not version:
             raise ValueError("vLLM server did not return its runtime version")
+        require_vllm_version(version)
         return {
             "backend": "vllm",
             "server": task["server_url"],
-            "version": info["version"],
+            "version": version,
         }
     return {"backend": task.get("backend", "not-applicable")}
 
 
 def amphion_eval_check(config, attempt):
     """Refuse to train when AmphionEval would reject the evaluation or the handoff."""
+    from packaging.version import Version
+
     evaluation = config["evaluation"]
     cmd = [evaluation["python"], "-m", "amphion_eval.cli", "open-audio-llm", "check",
            "--config", evaluation["config"]]
-    credentials = config.get("tracking", {}).get("credentials_file")
-    if credentials:
-        # The evaluation logs to W&B with the same credentials as training.
-        cmd = ["bash", "-c", 'source "$1" >/dev/null 2>&1; shift; exec "$@"',
-               "credentials", credentials, *cmd]
+    cmd = with_credentials(cmd, config.get("tracking", {}).get("credentials_file"))
     env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
     process = subprocess.run(cmd, capture_output=True, text=True, env=env,
                              cwd=config["runtime"]["cwd"], timeout=600)
@@ -201,9 +373,16 @@ def amphion_eval_check(config, attempt):
             "AmphionEval check did not run (needs amphion-eval >= 0.3.0, see requirements-eval.txt): "
             + (process.stdout + process.stderr).strip()[-1000:]
         ) from None
+    if not isinstance(report, dict) or not isinstance(report.get("ok"), bool):
+        raise TypeError("AmphionEval check must return a JSON object with a boolean ok field")
+    if report["ok"] and process.returncode:
+        raise RuntimeError(f"AmphionEval check exited with code {process.returncode} despite reporting success")
     write_json(attempt / "amphion-eval-check.json", report)
-    if not report.get("ok"):
+    if not report["ok"] or report.get("problems"):
         raise ValueError("AmphionEval config check failed: " + "; ".join(report.get("problems", [])))
+    version = report.get("amphion_eval_version")
+    if not isinstance(version, str) or Version(version) < Version("0.3.0"):
+        raise ValueError("AmphionEval check requires amphion_eval_version >= 0.3.0")
     if report.get("handoff_schema") != HANDOFF_SCHEMA_VERSION:
         raise ValueError(
             f"AmphionEval {report.get('amphion_eval_version')} reads handoff schema "
@@ -215,25 +394,19 @@ def amphion_eval_check(config, attempt):
 def tracked_command(config, attempt):
     tracking = config["tracking"]
     python = tracking["python"]
-    credentials = tracking.get("credentials_file")
     cmd = [python, "-m", "open_audio_llm.run_tracking", "--attempt", str(attempt)]
-    if credentials:
-        # Positional arguments keep paths and credentials out of shell interpolation.
-        cmd = [
-            "bash",
-            "-c",
-            'source "$1" >/dev/null 2>&1; shift; exec "$@"',
-            "tracking",
-            credentials,
-            *cmd,
-        ]
-    return cmd
+    return with_credentials(cmd, tracking.get("credentials_file"))
 
 
 def execute(config, attempt):
-    env = child_environment(config)
     effective = attempt / "effective.yaml"
-    effective.write_text(yaml.safe_dump(config, allow_unicode=True, sort_keys=False))
+    env = child_environment(config, effective)
+    log_to_stderr = (
+        config["task"]["kind"] == "serve"
+        and config["recording"].get("process_log") == "stderr"
+    )
+    process_log = attempt / "logs/process.log"
+    write_yaml(effective, config)
     status = {
         "execution": "starting",
         "quality": "未核实",
@@ -251,12 +424,14 @@ def execute(config, attempt):
         ]
     write_json(attempt / "status.json", status)
     update_readme(attempt / "README.md", status)
+    if config["task"]["kind"] == "train":
+        env["OPEN_AUDIO_LLM_TRAINING_SESSION"] = status["started"]
     print(
         json.dumps(
             {
                 "attempt": str(attempt),
                 "execution": "starting",
-                "log": str(attempt / "logs/process.log"),
+                "log": "stderr" if log_to_stderr else str(process_log),
             },
             ensure_ascii=False,
         ),
@@ -276,19 +451,31 @@ def execute(config, attempt):
     original = {s: signal.signal(s, forward) for s in (signal.SIGINT, signal.SIGTERM)}
     code = 1
     tracker = None
+    backfill = None
     storage = config.get("storage")
+    inputs = ExitStack()
     restored = []
+    dog = None
     try:
+        # Per-card memory cap of a shared host (gpu_guard): refuse before anything starts.
+        gpus = config["runtime"].get("gpus", [])
+        problems = gpu_preflight(gpus, config["runtime"].get("gpu_memory_mib"))
+        if problems:
+            raise ValueError("GPU memory budget: " + "; ".join(problems))
+        if guarded_gpus(gpus, policy()):
+            register(os.getpid(), gpus, config["runtime"]["gpu_memory_mib"])
+            env[ROOT_ENV] = str(os.getpid())
+        if config["task"]["kind"] == "train" and not config["task"].get("executable"):
+            status["runtime"] = training_runtime(config, env)
+            write_json(attempt / "status.json", status)
         if storage:
             # Fail before training rather than at the first checkpoint upload.
             problems = preflight_problems(storage, attempt)
             if problems:
                 raise ValueError("Object storage is unusable: " + "; ".join(problems))
-        for target in (storage or {}).get("restore", []):
-            if not Path(target).exists():
-                # Restored inputs are a task-scoped copy; object storage stays authoritative.
+        for target in sorted(set((storage or {}).get("restore", []))):
+            if inputs.enter_context(restored_input(target, storage)):
                 restored.append(target)
-                pull(remote_path(target, storage), target, storage)
         if restored:
             status["storage_restored"] = restored
         if not config["recording"].get("resuming"):
@@ -301,33 +488,31 @@ def execute(config, attempt):
             source = Path(data["config"])
             raw = source.read_bytes()
             selected = yaml.safe_load(raw)
-            for key in ("catalog", "roots", "metadata_cache", "experiment_plan"):
-                if selected.get(key):
-                    selected[key] = absolute(selected[key], source.parent)
-            for item in (
-                selected.get("train", [])
-                + selected.get("validation", [])
-                + selected.get("evaluation", [])
-            ):
-                if item.get("sot_alignment_index"):
-                    item["sot_alignment_index"] = absolute(
-                        item["sot_alignment_index"], source.parent
-                    )
+            resolve_data_paths(selected, source.resolve().parent)
             data.update(
                 source_config=str(source), source_sha256=hashlib.sha256(raw).hexdigest()
             )
             frozen = attempt / "data-effective.yaml"
-            frozen.write_text(
-                yaml.safe_dump(selected, allow_unicode=True, sort_keys=False)
-            )
+            write_yaml(frozen, selected)
             data["config"] = str(frozen)
             for step in config.get("preflight", []):
                 if step.get("arguments", {}).get("--data_config") == str(source):
                     step["arguments"]["--data_config"] = str(frozen)
-            effective.write_text(
-                yaml.safe_dump(config, allow_unicode=True, sort_keys=False)
-            )
+            write_yaml(effective, config)
             status["command"] = command(config, effective)
+        if config["task"]["kind"] == "train" and (
+            data.get("config") or any(stream.get("data_config") for stream in config.get("data_streams") or [])
+        ):
+            check = subprocess.run(
+                [config["runtime"]["python"], str(Path(__file__).with_name("data_streams.py")), str(effective)],
+                env={**env, "CUDA_VISIBLE_DEVICES": ""},
+                cwd=config["runtime"]["cwd"],
+                stderr=subprocess.PIPE,
+                text=True,
+                check=False,
+            )
+            if check.returncode:
+                raise ValueError(f"Data stream gate: {check.stderr.strip() or check.returncode}")
         write_json(attempt / "backend.json", backend_preflight(config, env))
         if config.get("evaluation"):
             amphion_eval_check(config, attempt)
@@ -348,31 +533,33 @@ def execute(config, attempt):
                 stale = attempt / marker
                 if stale.exists():
                     stale.rename(attempt / f"{stale.stem}-{time.time_ns()}.json")
+
             def start_tracker():
-                with (attempt / "logs/wandb.log").open("a") as log:
-                    started = subprocess.Popen(
-                        tracked_command(config, attempt),
-                        env=tracking_env,
-                        stdout=log,
-                        stderr=subprocess.STDOUT,
-                        start_new_session=True,
-                    )
+                try:
+                    with (attempt / "logs/wandb.log").open("a") as log:
+                        started = subprocess.Popen(
+                            tracked_command(config, attempt),
+                            env=tracking_env,
+                            stdout=log,
+                            stderr=subprocess.STDOUT,
+                            start_new_session=True,
+                        )
+                except OSError as exc:
+                    status["tracking"] = TRACKING_PENDING + backfill
+                    print(f"W&B recorder could not start ({exc}); the run goes on", file=sys.stderr)
+                    return None, time.monotonic()
                 children.append(started)
                 return started, time.monotonic()
 
-            backfill = shlex.join(tracked_command(config, attempt))
+            backfill_env = ["env", "-u", "WANDB_DISABLED", "-u", "WANDB_MODE", "CUDA_VISIBLE_DEVICES="]
+            if config["tracking"].get("pythonpath") or "pythonpath" in config["runtime"]:
+                backfill_env.append(f"PYTHONPATH={tracking_env['PYTHONPATH']}")
+            backfill = shlex.join([*backfill_env, *tracked_command(config, attempt), "--backfill"])
             tracker, tracker_started = start_tracker()
             deadline = tracker_started + config["tracking"].get("startup_timeout", 180)
-            verification = attempt / "wandb-start-verification.json"
-            while not verification.exists():
-                if interrupted:
-                    raise KeyboardInterrupt()
-                if tracker.poll() is not None or time.monotonic() > deadline:
-                    status["tracking"] = TRACKING_PENDING + backfill
-                    print("W&B startup not verified (logs/wandb.log); the run goes on", file=sys.stderr)
-                    break
-                time.sleep(0.2)
         for preparation in config.get("preflight", []):
+            if interrupted:
+                raise KeyboardInterrupt()
             prepared = {**config, "task": preparation}
             prepared_env = {**env, "CUDA_VISIBLE_DEVICES": ""}
             with (attempt / "logs/preflight.log").open("a") as log:
@@ -390,7 +577,7 @@ def execute(config, attempt):
                 raise subprocess.CalledProcessError(code, process.args)
         if interrupted:
             raise KeyboardInterrupt()
-        with (attempt / "logs/process.log").open("a") as log:
+        with (nullcontext(sys.stderr) if log_to_stderr else process_log.open("a")) as log:
             process = subprocess.Popen(
                 command(config, effective),
                 env=env,
@@ -402,19 +589,38 @@ def execute(config, attempt):
             children.append(process)
             status.update(execution="running", pid=process.pid)
             write_json(attempt / "status.json", status)
+            dog = Watchdog(os.getpid(), config["runtime"].get("gpus", []))
             while process.poll() is None:
-                if (
-                    tracker is not None
-                    and tracker.poll() is not None
-                    and not interrupted
-                    and time.monotonic() - tracker_started >= TRACKER_RESTART_SECONDS
-                ):
-                    tracker, tracker_started = start_tracker()
+                breach = dog.check()
+                if breach:
+                    status["gpu_guard"] = f"stopped: {breach}"
+                    dog.terminate()
+                    break
+                if backfill is not None and not interrupted:
+                    stopped = tracker is None or tracker.poll() is not None
+                    if deadline is not None and (stopped or time.monotonic() >= deadline):
+                        deadline = None
+                        if tracker is not None and not (attempt / "wandb-start-verification.json").exists():
+                            status["tracking"] = TRACKING_PENDING + backfill
+                            write_json(attempt / "status.json", status)
+                            print("W&B startup not verified (logs/wandb.log); the run goes on", file=sys.stderr)
+                    if tracker is not None and tracker.returncode == TRACKER_FORBIDDEN:
+                        if "tracking_error" not in status:
+                            status["tracking_error"] = "http_403"
+                            status["tracking"] = TRACKING_DENIED + backfill
+                            write_json(attempt / "status.json", status)
+                            print("W&B returned HTTP 403. Automatic retries paused. Check access before backfill.", file=sys.stderr)
+                    elif stopped and time.monotonic() - tracker_started >= TRACKER_RESTART_SECONDS:
+                        tracker, tracker_started = start_tracker()
                 time.sleep(0.1)
-            code = process.returncode
+            code = process.wait()
             status["process_exit_code"] = code
             if code < 0:
                 code = 128 - code
+            if status.get("gpu_guard"):
+                code = EXIT_BREACH
+            if dog.active:
+                status["gpu_peak_mib"] = dog.peak
         result_path = config.get("recording", {}).get("result")
         if result_path and Path(result_path).exists():
             result = json.loads(Path(result_path).read_text())
@@ -424,11 +630,7 @@ def execute(config, attempt):
                 status["quality"] = "通过" if result[quality_field] else "未达标"
         handoff = config["task"].get("arguments", {}).get("--checkpoint_handoff")
         if handoff and Path(handoff).is_file():
-            delivered = json.loads(Path(handoff).read_text())
-            status["checkpoint_handoff"] = {
-                key: delivered.get(key)
-                for key in ("checkpoint", "checkpoint_remote", "selection", "global_step")
-            }
+            status["checkpoint_handoff"] = handoff_summary(json.loads(Path(handoff).read_text()))
         status["execution"] = "completed" if code == 0 else "failed"
     except (
         OSError,
@@ -449,16 +651,20 @@ def execute(config, attempt):
             status["execution"] = "interrupted"
         status.update(ended=now(), exit_code=code)
         write_json(attempt / "status.json", status)
-        if tracker is not None:
+        if backfill is not None:
             # also when the recorder is dead: a later backfill run stops at this marker
             write_json(attempt / "tracking-stop.json", {"exit_code": code})
-            if tracker.poll() is None:
+            if tracker is not None and tracker.poll() is None:
                 try:
                     tracker.wait(timeout=config["tracking"].get("finish_timeout", 90))
                 except subprocess.TimeoutExpired:
                     os.killpg(tracker.pid, signal.SIGTERM)
-            if (
-                tracker.poll() != 0
+            if tracker is not None and tracker.poll() == TRACKER_FORBIDDEN:
+                status["tracking_error"] = "http_403"
+                status["tracking"] = TRACKING_DENIED + backfill
+            elif (
+                tracker is None
+                or tracker.poll() != 0
                 or not (attempt / "wandb-verification.json").exists()
             ):
                 status["tracking"] = TRACKING_PENDING + backfill
@@ -476,8 +682,8 @@ def execute(config, attempt):
                     child.wait()
         for sig, handler in original.items():
             signal.signal(sig, handler)
-        for target in restored:
-            shutil.rmtree(target, ignore_errors=True)
+        unregister(os.getpid(), config["runtime"].get("gpus", []))
+        inputs.close()
         write_json(attempt / "status.json", status)
         update_readme(attempt / "README.md", status)
         if storage:
@@ -510,14 +716,25 @@ def run_recipe(path, resume=None, dry_run=False):
     raw = yaml.safe_load(path.read_text())
     directory = Path(absolute(raw["recording"]["attempts_dir"]["path"], path.parent))
     directory.mkdir(parents=True, exist_ok=True)
-    with (directory / ".execution.lock").open("w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with idle_task_lock(path, directory, resume):
         config, attempt = allocate(path, resume, dry_run)
-        if "cluster" in config:
-            from .cluster import submit
+        with attempt_lock(attempt):
+            if "cluster" in config:
+                from .cluster import submit
+                from .data_streams import data_risk_problems
 
-            return submit(config, attempt)
-        return execute(config, attempt)
+                # The node runs the launcher of runtime.pythonpath, which may predate the data gates: check the data
+                # risks here, where the catalogs are readable, before anything is submitted.
+                problems = data_risk_problems(config, before_submission=True)
+                if problems:
+                    error = "Data stream gate: " + "; ".join(problems)
+                    if resume:
+                        raise ValueError(error)
+                    write_json(attempt / "status.json", {"execution": "failed", "error": error, "ended": now()})
+                    print(error, file=sys.stderr)
+                    return 2
+                return submit(config, attempt)
+            return execute(config, attempt)
 
 
 def experiment(options):
@@ -532,14 +749,16 @@ def experiment(options):
             "Experiment resume requires --task and an explicit attempt path"
         )
     completed = set()
+    pending_states = {"submitting", "submission_unknown", "submitted", "starting", "running"}
     for task in tasks:
         recipe = Path(absolute(task["config"], path.parent))
         raw = yaml.safe_load(recipe.read_text())
         directory = Path(
             absolute(raw["recording"]["attempts_dir"]["path"], recipe.parent)
         )
-        statuses = [read_status(p) for p in sorted(directory.glob("[0-9]*"))]
-        finished = bool(statuses and statuses[-1].get("execution") == "completed")
+        last_attempt = latest_attempt(directory)
+        latest = read_status(last_attempt) if last_attempt else {}
+        finished = latest.get("execution") == "completed"
         if finished:
             completed.add(task["id"])
         if options.task and task["id"] != options.task:
@@ -549,7 +768,16 @@ def experiment(options):
             continue
         if not set(task.get("depends_on", [])) <= completed:
             raise ValueError(f"{task['id']}: dependencies have not completed")
-        if not options.task and statuses and not options.dry_run:
+        if not options.task and last_attempt and not options.dry_run:
+            state = latest.get("execution")
+            if state in pending_states:
+                message = f"{task['id']}: 上次执行记录为 {state}，请先核实任务状态，完成后再运行实验"
+                if raw.get("cluster", {}).get("kind") == "acp" and state != "submitting":
+                    message += "\n" + shlex.join([
+                        "open-audio-llm", "cluster", "status", "--config", str(recipe),
+                        "--attempt", str(last_attempt),
+                    ])
+                raise ValueError(message)
             raise ValueError(
                 f"{task['id']}: select --task for a new attempt or --task and --resume to resume"
             )
@@ -558,7 +786,7 @@ def experiment(options):
             latest = read_status(
                 Path(options.resume).absolute()
                 if options.resume
-                else max(directory.glob("[0-9]*"))
+                else latest_attempt(directory)
             )
             update_readme(directory.parent / "README.md", latest)
             states = []
@@ -570,9 +798,9 @@ def experiment(options):
                         settings["recording"]["attempts_dir"]["path"], source.parent
                     )
                 )
-                entries = sorted(records.glob("[0-9]*"))
+                entry = latest_attempt(records)
                 states.append(
-                    read_status(entries[-1]).get("execution") if entries else "pending"
+                    read_status(entry).get("execution") if entry else "pending"
                 )
             summary = {
                 "execution": "completed"
@@ -582,9 +810,12 @@ def experiment(options):
                 "last_task": task["id"],
             }
             update_readme(path.parent / "README.md", summary)
-            if latest.get("execution") == "submitted":
-                print(f"{task['id']}: 已提交到集群，完成后再运行后续任务")
+            state = latest.get("execution")
+            if state in pending_states:
+                print(f"{task['id']}: 执行记录为 {state}，完成后再运行后续任务")
                 return code
+            if state != "completed":
+                return code or latest.get("exit_code") or 1
         if code:
             return code
         completed.add(task["id"])
@@ -598,20 +829,96 @@ def storage_sync(config_path, attempt):
     directory = Path(absolute(raw["recording"]["attempts_dir"]["path"], config_path.parent))
     if attempt.parent != directory or not (attempt / "status.json").is_file():
         raise ValueError("--attempt must select an existing attempt of this task")
-    storage = load_config(config_path, attempt).get("storage")
+    storage = load_record_config(config_path, attempt).get("storage")
     if not storage:
         raise ValueError("The config has no storage section")
-    with (directory / ".execution.lock").open("w") as lock:
-        # run_recipe holds this lock for the whole execution.
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with idle_task_lock(config_path, directory, attempt), attempt_lock(attempt):
         status = read_status(attempt)
-        if not sync_attempt(attempt, storage, status):
+        checkpoints = archive_checkpoints(attempt)
+        if not sync_attempt(attempt, storage, status, checkpoints=checkpoints):
             return 1
-        for checkpoint in sorted(attempt.glob("artifacts/**/checkpoint-[0-9]*")):
-            if checkpoint.is_dir() and not checkpoint.is_symlink():
+        for checkpoint, original in checkpoints.items():
+            if checkpoint.exists() and os.path.samestat(original, checkpoint.lstat()):
                 shutil.rmtree(checkpoint)
     print(json.dumps({"attempt": str(attempt), "storage": status["storage"]}, ensure_ascii=False))
     return 0
+
+
+def gpu_guard_command(options):
+    from . import gpu_guard
+
+    if options.operation == "status":
+        rule = gpu_guard.policy()
+        state = gpu_guard.cards() if rule else {}
+        print(json.dumps({"policy": rule, "cards": {g: {k: state[g][k] for k in ("used", "total")}
+                                                    | {"guarded_claims_mib": gpu_guard._claims(g)}
+                                                    for g in (rule or {}).get("gpus", []) if g in state}}, indent=1))
+        return 0
+    gpus = [int(g) for g in options.gpus.split(",") if g.strip()]
+    if options.operation == "wait-free":
+        busy = gpu_guard.wait_free(gpus, below_mib=options.below_mib, timeout=options.timeout)
+        if busy:
+            print(f"still held by this user after {options.timeout:.0f}s (MiB): {busy}", file=sys.stderr)
+            return 3
+        return 0
+    command = options.command[1:] if options.command[:1] == ["--"] else options.command
+    if not command:
+        raise ValueError("gpu-guard run needs a command after --")
+    return gpu_guard.run(command, gpus, options.need_mib, options.log)
+
+
+def evidence_command(options):
+    from . import evidence
+
+    if options.operation == "check":
+        problems = evidence.check_record(options.record)
+        print("\n".join(problems) if problems else "evidence record passes")
+        return 1 if problems else 0
+
+    def load(spec):
+        name, run = spec.split("=", 1)
+        if run.startswith("scores:"):  # per-item scores of a white-box or custom analysis
+            return name, evidence.load_scores(run[len("scores:"):])
+        return name, evidence.load_run(run, options.select, options.cluster_key)
+
+    if options.operation == "profile":
+        (bname, base), (cname, cand) = load(options.base), load(options.cand)
+        result = evidence.profile(base, cand)
+        result.update(base=bname, cand=cname)
+        options.out.mkdir(parents=True, exist_ok=True)
+        write_json(options.out / "profile.json", result)
+        spec, unresolved = evidence.listening_spec(result, options.roots, f"{cname} vs {bname}")
+        if spec["items"]:
+            write_json(options.out / "listening-spec.json", spec)
+        lines = [f"# {cname} vs {bname}", "",
+                 (f"样本 {result['samples']}，独立录音（n_eff）{result['n_eff']}，参考类型 {result['reference_kinds']}，"
+                  f"变差 {result['worse']}、变好 {result['better']}"), ""]
+        if result["needs_listening"]:
+            lines += ["**需要人或音频模型听**：" + "；".join(result["needs_listening"])
+                      + ("（听审题：listening-spec.json，`amphion-data review build`）" if spec["items"] else ""), ""]
+        for c in result["cases"]:
+            lines += [f"- `{c['id']}`（{c['cluster']}，错字 +{c['delta_errors']}）多出：{' / '.join(c['inserted_by_cand']) or '无'}",
+                      f"  - 参考：{c['reference']}", f"  - {bname}：{c['base']}", f"  - {cname}：{c['cand']}"]
+        if unresolved:
+            lines += ["", f"未找到音频文件：{', '.join(unresolved[:10])}"]
+        (options.out / "profile.md").write_text("\n".join(lines) + "\n")
+        print(options.out / "profile.md")
+        return 0
+    if options.operation == "calibrate":
+        contrasts = []
+        for spec in options.contrast:
+            name, rest = spec.split("=", 1)
+            base_run, cand_run, expect = rest.split(",")
+            contrasts.append((name, load(f"b={base_run}")[1], load(f"c={cand_run}")[1], expect))
+        result = evidence.calibrate(contrasts, options.metric)
+    else:
+        (bname, base) = load(options.base)
+        runs = dict([(bname, base)] + [load(spec) for spec in options.run])
+        result = evidence.effect(runs, options.metric, bname)
+    options.out.parent.mkdir(parents=True, exist_ok=True)
+    write_json(options.out, result)
+    print(json.dumps(result, ensure_ascii=False, indent=1))
+    return 0 if result.get("pass", True) else 1
 
 
 def main(argv=None):
@@ -639,24 +946,109 @@ def main(argv=None):
     run_parser.add_argument("--task")
     run_parser.add_argument("--resume", type=Path)
     run_parser.add_argument("--dry-run", action="store_true")
-    sync_parser = sub.add_parser("storage").add_subparsers(
-        dest="operation", required=True
-    ).add_parser("sync")
+    storage = sub.add_parser("storage").add_subparsers(dest="operation", required=True)
+    sync_parser = storage.add_parser("sync")
     sync_parser.add_argument("--config", type=Path, required=True)
     sync_parser.add_argument("--attempt", type=Path, required=True)
-    # Runs inside a submitted cluster job; the attempt was allocated at submission.
+    inspect_parser = storage.add_parser("inspect", help="report local disk usage and checkpoint state without writing")
+    inspect_parser.add_argument("--path", type=Path, nargs="+", required=True)
+    inspect_parser.add_argument("--duplicates", action="store_true", help="hash same-size files to identify duplicate content")
     cluster_parser = sub.add_parser("cluster").add_subparsers(
         dest="operation", required=True
-    ).add_parser("run")
-    cluster_parser.add_argument("--attempt", type=Path, required=True)
+    )
+    cluster_parser.add_parser("run").add_argument("--attempt", type=Path, required=True)
+    status_parser = cluster_parser.add_parser("status", help="show the recorded and live ACP states")
+    status_parser.add_argument("--config", type=Path, required=True)
+    status_parser.add_argument("--attempt", type=Path, nargs="+", required=True)
+    detail = status_parser.add_mutually_exclusive_group()
+    detail.add_argument("--inspect", action="store_true", help="include stale records and local recovery options")
+    detail.add_argument("--brief", action="store_true", help="show job states and progress without scanning artifacts")
+    guard = sub.add_parser("gpu-guard", help="per-card GPU memory cap of a shared host").add_subparsers(
+        dest="operation", required=True
+    )
+    guard_run = guard.add_parser("run", help="run a command under the cap: refuse, or stop it on a breach")
+    guard_run.add_argument("--gpus", required=True, help="physical GPU indices, comma-separated")
+    guard_run.add_argument("--need-mib", type=int, help="measured per-card peak of the job")
+    guard_run.add_argument("--log", help="append the peak / stop line here")
+    guard_run.add_argument("command", nargs=argparse.REMAINDER)
+    guard_wait = guard.add_parser("wait-free", help="wait until this user's earlier processes released the cards")
+    guard_wait.add_argument("--gpus", required=True)
+    guard_wait.add_argument("--below-mib", type=int, default=512)
+    guard_wait.add_argument("--timeout", type=float, default=300)
+    guard.add_parser("status", help="the host's cap and what this user holds per card")
+    evidence = sub.add_parser("evidence", help="evidence gates for iterating on a regression").add_subparsers(
+        dest="operation", required=True
+    )
+
+    def runs_option(p, name, **kw):
+        p.add_argument(name, action="append", metavar="NAME=RUN_DIR", **kw)
+
+    prof = evidence.add_parser("profile", help="sample-by-sample comparison of the failing set + listening spec")
+    prof.add_argument("--base", required=True, metavar="NAME=RUN_DIR")
+    prof.add_argument("--cand", required=True, metavar="NAME=RUN_DIR")
+    prof.add_argument("--out", type=Path, required=True)
+    calib = evidence.add_parser("calibrate", help="does a proxy set reproduce the problem's known contrasts?")
+    calib.add_argument("--contrast", action="append", required=True,
+                       metavar="NAME=BASE_RUN,CAND_RUN,increase|decrease (a run may be scores:FILE.jsonl)")
+    calib.add_argument("--out", type=Path, required=True)
+    eff = evidence.add_parser("effect", help="differences vs a base run with recording-clustered intervals")
+    eff.add_argument("--base", required=True, metavar="NAME=RUN_DIR")
+    runs_option(eff, "--run", required=True)
+    eff.add_argument("--out", type=Path, required=True)
+    for p in (prof, calib, eff):
+        p.add_argument("--metric", default="error_rate", choices=["error_rate", "inserted_rate", "inserted", "nonempty", "value"])
+        p.add_argument("--select", help="keep samples whose id or source contains this")
+        p.add_argument("--cluster-key", help="record field naming the source recording, e.g. labels.scenario")
+        p.add_argument("--roots", default="/workspace/data/registry/roots.json", help="roots.json for audio paths")
+    check = evidence.add_parser("check", help="would a training launch with this evidence record pass?")
+    check.add_argument("record", type=Path)
+    audit = sub.add_parser("data-audit", help="listening audit of a training data stream's rendered samples").add_subparsers(
+        dest="operation", required=True
+    )
+    render = audit.add_parser("render", help="render a fixed-seed sample as an amphion-data review spec")
+    render.add_argument("--generator", required=True, metavar="FILE:FUNCTION")
+    render.add_argument("--files", required=True, help="generator files whose hash the audit binds, comma-separated")
+    render.add_argument("--n", type=int, default=124)  # 2 of 124 still bound the error rate below 5%
+    render.add_argument("--seed", type=int, default=0)
+    render.add_argument("--out", type=Path, required=True)
+    audit_check = audit.add_parser("check", help="audit.json from the answers of a person and/or an audio model")
+    audit_check.add_argument("--dir", type=Path, required=True)
+    audit_check.add_argument("--answers", action="append", required=True)
     options = parser.parse_args(argv)
     try:
         if options.action == "cluster":
-            from .cluster import run
+            from .cluster import inspect_jobs, job_status, run
 
+            if options.operation == "status":
+                if options.inspect or options.brief or len(options.attempt) > 1:
+                    results = inspect_jobs(options.config, options.attempt, brief=options.brief)
+                    print(json.dumps(results, ensure_ascii=False))
+                    return 2 if any("query_error" in row or "inspection_error" in row for row in results) else 0
+                print(json.dumps(job_status(options.config, options.attempt[0]), ensure_ascii=False))
+                return 0
             return run(options.attempt)
         if options.action == "storage":
+            if options.operation == "inspect":
+                from .run_inspection import inspect_storage
+
+                reports = [inspect_storage(path, duplicates=options.duplicates) for path in options.path]
+                print(json.dumps(reports, ensure_ascii=False))
+                return 0
             return storage_sync(options.config, options.attempt)
+        if options.action == "gpu-guard":
+            return gpu_guard_command(options)
+        if options.action == "evidence":
+            return evidence_command(options)
+        if options.action == "data-audit":
+            from . import data_streams
+
+            if options.operation == "render":
+                print(data_streams.render_audit(options.generator, options.files.split(","), options.n,
+                                                options.seed, options.out))
+                return 0
+            result = data_streams.check_audit(options.dir, options.answers)
+            print(json.dumps(result, ensure_ascii=False))
+            return 0 if result["pass"] else 1
         if options.action == "experiment":
             return experiment(options)
         if options.action == "deploy":
@@ -672,7 +1064,7 @@ def main(argv=None):
         KeyError,
         OSError,
         yaml.YAMLError,
-        subprocess.CalledProcessError,
+        subprocess.SubprocessError,
     ) as exc:
         print(str(exc), file=sys.stderr)
         return 2

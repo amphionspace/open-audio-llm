@@ -10,6 +10,8 @@ from itertools import islice
 
 from torch.utils.data import Sampler
 
+from .catalog_inputs import replay_quotas
+
 
 class CatalogBatchSampler(Sampler):
     def __init__(self, dataset, *, batch_size=1, rank=0, world_size=1, shuffle=True):
@@ -68,37 +70,9 @@ class CatalogBatchSampler(Sampler):
         self.full_coverage = False
         if self.replay is not None:
             self.replay = dict(self.replay)
-            if set(self.replay) != {"epoch_samples", "window_samples"}:
-                raise ValueError("replay requires epoch_samples and window_samples")
+            self.quotas = replay_quotas(self.replay, dataset.sources, drop_last=self.drop_last)
             self.full_coverage = self.replay["epoch_samples"] == "full_coverage"
-            if self.full_coverage and self.drop_last:
-                raise ValueError("full_coverage requires batching.drop_last=false")
-            for name, value in self.replay.items():
-                if name == "epoch_samples" and self.full_coverage:
-                    continue
-                if type(value) is not int or value <= 0:
-                    raise ValueError(f"replay.{name} must be a positive integer"
-                                     " (epoch_samples also accepts full_coverage)")
             window = self.replay["window_samples"]
-            if not self.full_coverage and self.replay["epoch_samples"] % window:
-                raise ValueError("replay.epoch_samples must be divisible by window_samples")
-            weights = []
-            for source in dataset.sources:
-                if any(k in source for k in ("samples", "reps", "shard_rotation")):
-                    raise ValueError("replay uses weight, not samples/reps/shard_rotation")
-                if self.full_coverage and "max_samples" in source:
-                    raise ValueError("full_coverage cannot use source max_samples")
-                weight = source.get("weight", 0)
-                if not math.isfinite(weight) or weight <= 0:
-                    raise ValueError("replay requires positive weight for every source")
-                weights.append(weight)
-            exact = [window * w / sum(weights) for w in weights]
-            self.quotas = [math.floor(q) for q in exact]
-            order = sorted(range(len(exact)), key=lambda i: exact[i] - self.quotas[i], reverse=True)
-            for i in order[:window - sum(self.quotas)]:
-                self.quotas[i] += 1
-            if min(self.quotas) == 0:
-                raise ValueError("Increase replay.window_samples to include every source")
             if self.full_coverage:
                 # Cover the slowest source; smaller sources cycle without replacement.
                 windows = max((len(indices) + quota - 1) // quota
@@ -156,8 +130,9 @@ class CatalogBatchSampler(Sampler):
     def migrate_state_dict(self, state, *, world_size, previous_paths):
         """Carry a cursor across a world-size or data-path change of the same recipe.
 
-        The global batch plan does not depend on world size, so a cursor of c
-        batches on each of W ranks covers the first c * W planned batches. The
+        In bucket mode a cursor of c batches on each of W ranks covers the
+        first c * W planned batches. Sorted mode groups and shuffles batches
+        by world size, so the same prefix need not contain the same records. The
         saved signature must match the current records and recipe once current
         paths are mapped back to the paths recorded with the checkpoint.
         """
@@ -165,6 +140,11 @@ class CatalogBatchSampler(Sampler):
         if self._signature(previous, world_size) != state["signature"]:
             raise ValueError(
                 "Cannot migrate Catalog sampler: records or recipe differ beyond the mapped paths and world size"
+            )
+        if self.packing == "sorted" and world_size != self.world_size and state["consumed"]:
+            raise ValueError(
+                "Cannot migrate a nonzero sorted packing cursor across world sizes; "
+                "resume with the original world size or start a new sampling plan"
             )
         planned = state["consumed"] * world_size
         if planned % self.world_size:

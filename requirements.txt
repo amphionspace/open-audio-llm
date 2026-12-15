@@ -2,6 +2,7 @@
 torch==2.10.0
 transformers>=4.45
 numpy
+packaging
 
 # Hugging Face conversion and audio utilities
 safetensors
@@ -10,7 +11,7 @@ librosa
 torchaudio==2.10.0
 
 # Data pipeline
-audio-data-contract>=0.2.1,<0.3
+audio-data-contract @ git+https://github.com/amphionspace/audio-data-contract@74f956da8d3f069e6fec776204177ec1806c5929
 PyYAML>=6
 lhotse
 scipy
@@ -21,8 +22,7 @@ deepspeed
 ujson
 pypinyin
 
-# vLLM serving integration
-vllm==0.17.0
+# Install vLLM separately with the CUDA indexes in docs/get-started/installation.md.
 
 # Development and validation
 pytest

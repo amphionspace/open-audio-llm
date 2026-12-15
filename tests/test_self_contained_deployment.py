@@ -7,9 +7,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_local_services_are_not_published_to_external_interfaces() -> None:
-    compose = yaml.safe_load((ROOT / "compose.asr-models.yaml").read_text())
-    for service in compose["services"].values():
-        assert all(port.startswith("127.0.0.1:") for port in service["ports"])
+    for filename in ("compose.asr-models.yaml", "compose.vllm.yaml"):
+        compose = yaml.safe_load((ROOT / filename).read_text())
+        for service in compose["services"].values():
+            assert all(port.startswith("127.0.0.1:") for port in service["ports"])
 
 
 def test_local_models_are_ignored_but_available_to_container_builds() -> None:
@@ -24,6 +25,26 @@ def test_local_models_are_ignored_but_available_to_container_builds() -> None:
         ROOT / "docker" / "Dockerfile.vllm-serving.dockerignore"
     ).read_text(encoding="utf-8").splitlines()
     assert "models" in runtime_dockerignore
+    for exclusions in (dockerignore, runtime_dockerignore):
+        assert ".venv" in exclusions
+        assert "third_party/amphionkeys" in exclusions
+
+
+def test_serving_image_copies_only_runtime_inputs() -> None:
+    dockerfile = (ROOT / "docker/Dockerfile.vllm-serving").read_text()
+    sources = {
+        source
+        for line in dockerfile.splitlines()
+        if line.startswith("COPY ")
+        for source in line.split()[1:-1]
+    }
+    assert sources == {
+        "constraints/vllm-serving.txt",
+        "pyproject.toml",
+        "README.md",
+        "src/",
+        "examples/configs/serve/",
+    }
 
 
 def test_amphion_spec_bundle_uses_repository_plugin_without_external_clone() -> None:

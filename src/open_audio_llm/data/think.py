@@ -22,9 +22,10 @@ from pathlib import Path
 
 from audio_data_contract import AudioRecord
 
+from open_audio_llm.constants import NO_EXPLANATION
+
 THINK_OPEN = "<think>\n"
 THINK_CLOSE = "\n</think>\n\n"
-NO_EXPLANATION = "这段没有说明字怎么写。"
 # The cleaning covered plain and target-speaker ASR records with a Chinese target.
 THINK_TASKS = frozenset({"asr", "ts_asr"})
 CHINESE = frozenset({"zh", "zh-cn", "chinese", "mandarin"})

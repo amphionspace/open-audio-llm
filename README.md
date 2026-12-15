@@ -62,7 +62,7 @@ flowchart LR
 | Connector | `mlp_downsample`、`mean_pool` | `qformer`（目前与 `mlp_downsample` 相同，占位） |
 | LLM | `AutoModelForCausalLM`（需支持 `inputs_embeds`） | 其他 LM 需 adapter |
 | 训练 | ms-swift SFT / GRPO，全参 / LoRA，DeepSpeed | — |
-| 推理 | vLLM 0.32（serving 与部署评测，CUDA 12.9）；GRPO 训练内 rollout 仍为 0.18 | HF `generate` |
+| 推理 | vLLM 0.32.0（推理、部署及 GRPO rollout，CUDA 12.9） | HF `generate` |
 | 任务 | ASR、热词偏置 ASR、目标说话人 ASR、多说话人 SOT 日志转写 | — |
 
 完整说明见 [兼容矩阵](docs/reference/compatibility-matrix.md)。默认路径不依赖 `k2`。
@@ -78,10 +78,13 @@ git clone https://github.com/amphionspace/open-audio-llm.git
 cd open-audio-llm
 
 # 训练 / 数据 / 开发
-pip install -e ".[hf,swift,data,dev]"
+pip install -e ".[hf,swift,data,tracking,dev]"
 
-# vLLM 推理（必须带 constraints，固定 CUDA 12.8 的 PyTorch）
-pip install -e ".[vllm]" -c constraints/vllm-cu128.txt
+# vLLM 推理（独立 Python 3.11 环境，CUDA 12.9）
+pip install -e ".[vllm]" -c constraints/vllm-serving.txt \
+  --extra-index-url https://wheels.vllm.ai/0.32.0/cu129 \
+  --extra-index-url https://download.pytorch.org/whl/cu129 \
+  --extra-index-url https://download.pytorch.org/whl/cpu
 ```
 
 > [!IMPORTANT]
@@ -166,7 +169,7 @@ open-audio-llm/
 - **数据**：适用的 clean 训练版本优先并设置 `require_clean_pass: true`；没有 clean 版本时允许原训练集。固定数据版本与真实开发/测试标签，不为通过门槛删难例。
 - **边界**：评测数据、请求与打分在 AmphionEval；顶层不再保留 `src/integrations/`，旧 AmphionASR 能力已合并到 `src/open_audio_llm/integrations/` 和 `examples/`。
 
-规范全文见 [实验目录与配置](docs/guides/experiments.md) 和 [AGENTS.md](AGENTS.md)。
+规范全文见 [实验目录与配置](docs/guides/experiments.md)。
 
 </details>
 

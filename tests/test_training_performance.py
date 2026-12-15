@@ -3,8 +3,50 @@ from types import SimpleNamespace
 import torch
 
 from open_audio_llm.integrations.ms_swift.performance import (
-    PerformanceCollator, install_performance_logging,
+    PerformanceCallback, PerformanceCollator, TrainingProgressCallback, install_performance_logging,
 )
+
+
+def test_acp_progress_tracks_completed_updates_only_in_current_session(tmp_path):
+    from open_audio_llm.cluster import training_progress
+
+    directory = tmp_path / 'logs'
+    directory.mkdir()
+    (tmp_path / 'status.json').write_text('{"started": "now"}')
+    state = SimpleNamespace(global_step=0)
+    TrainingProgressCallback(directory, 'previous').on_train_end(
+        SimpleNamespace(process_index=1, world_size=2), state, None)
+    assert training_progress(tmp_path) is None
+    callback = TrainingProgressCallback(directory, 'now')
+    args = SimpleNamespace(process_index=0, world_size=2)
+    callback.on_train_begin(args, state, None)
+    state.global_step = 1
+    callback.on_step_end(args, state, None)
+    progress = training_progress(tmp_path)
+    assert progress['missing_ranks'] == [1]
+    assert progress['ranks'][0]['step'] == 1
+    state.global_step = 2
+    callback.on_train_end(args, state, None)
+    assert training_progress(tmp_path)['ranks'][0]['phase'] == 'finished'
+
+
+def test_gpu_monitor_uses_one_file_per_node(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+    import shutil
+    import subprocess
+
+    monitor = Mock()
+    monkeypatch.setattr(torch.cuda, 'is_available', lambda: True)
+    monkeypatch.setattr(shutil, 'which', lambda binary: binary)
+    monkeypatch.setattr(subprocess, 'Popen', monitor)
+    for rank in range(4):
+        args = SimpleNamespace(process_index=rank, output_dir=str(tmp_path))
+        state = SimpleNamespace(global_step=0, is_local_process_zero=rank % 2 == 0, is_world_process_zero=rank == 0)
+        callback = PerformanceCallback(None)
+        callback.on_train_begin(args, state, None)
+        callback.close()
+    assert monitor.call_count == 2
+    assert {path.name for path in tmp_path.glob('*.csv')} == {'gpu.csv', 'gpu-rank2.csv'}
 
 
 def test_collator_counts_actual_samples_and_strips_metadata():

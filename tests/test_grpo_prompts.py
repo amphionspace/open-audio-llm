@@ -71,6 +71,7 @@ class _Rendering:
 
     def __init__(self, ds):
         self.__dict__.update(vars(ds))
+        self.sampling_rate = 16000
 
     def __getitem__(self, draw):
         _, record, _ = draw

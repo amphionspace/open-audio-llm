@@ -136,7 +136,7 @@ result = model.transcribe("meeting.wav", ["alice-2s.wav", "bob-4s.wav"], "all")
 print(result["prediction"])
 ```
 
-默认在 CPU 仅加载 checkpoint 音频塔，复用训练的独立分段编码，再将音频 embedding 交给 vLLM 解码。文本生成只用 vLLM，不加载 Transformers 文本模型作回退。入口要求完整本地 safetensors checkpoint；适配现有 vLLM 0.17.0／0.18.0 接口，当前环境验证了 0.18.0 适配器导入与 `enable_mm_embeds` 参数。**尚未执行 GPU vLLM 端到端验证，也没有训练后质量结论。**
+在 [vLLM 0.32 环境](../get-started/installation.md#vllm-serving-环境)中另装 `audio-data-contract>=0.2.1,<0.3` 和 `scipy`。推理不安装训练用的 `qwen-asr`。默认在 CPU 用 Transformers 的 `Qwen3OmniMoeAudioEncoder` 严格加载本地 safetensors 中的音频塔和 SEP 权重，复用训练的独立分段编码，再将音频 embedding 交给 vLLM 解码。不加载 Transformers 文本模型作回退。**尚未执行 GPU vLLM 端到端验证，也没有训练后质量结论。**
 
 评测按仓库边界属于 AmphionEval，见 [使用 AmphionEval 评测](evaluation.md)。已有预测用 `ae open-audio-llm rescore-target-sot --predictions <JSONL> --output <JSON>` 打分，每行含 `reference`、`prediction`、`duration`、`count`、`mode`、`language`：固定 `T1…TK` 身份，仅允许匿名 S 之间最优匹配，分别报告目标错误、目标漏词、缺席目标误触发、非目标输出、格式和句级边界指标。按语言、K、mode、注册时长分桶由调用方分组后分别打分。
 

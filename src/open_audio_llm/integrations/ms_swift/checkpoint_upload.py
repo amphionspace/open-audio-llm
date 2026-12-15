@@ -11,6 +11,7 @@ from pathlib import Path
 
 from transformers import TrainerCallback
 
+from open_audio_llm.scripts.sync_wandb import preserve_trainer_history
 from open_audio_llm.storage import StorageError, check, remote_path, upload_checkpoint
 
 LOG = logging.getLogger(__name__)
@@ -80,4 +81,10 @@ class CheckpointUploadCallback(TrainerCallback):
             self.uploaded.pop(self.latest, None)
             # The final checkpoint keeps its optimizer state so training can continue from storage.
             self._upload(Path(os.path.abspath(args.output_dir)) / self.latest.name, resume_state=True)
+        if self.latest in self.uploaded:
+            try:
+                preserve_trainer_history(self.latest.parent)
+            except OSError as exc:
+                LOG.warning("Keeping local checkpoints because Trainer history could not be saved: %s", exc)
+                return
         self._remove_confirmed(set())

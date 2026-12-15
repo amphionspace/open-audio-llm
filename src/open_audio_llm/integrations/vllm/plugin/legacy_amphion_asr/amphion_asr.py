@@ -13,6 +13,7 @@ backbone uses PagedAttention, loaded via ``init_vllm_registered_model``.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
+from functools import cached_property
 from typing import Annotated, Any, Literal, TypeAlias
 
 import torch
@@ -30,7 +31,7 @@ from vllm.multimodal.inputs import (
     MultiModalKwargsItems,
     NestedTensors,
 )
-from vllm.multimodal.parse import MultiModalDataDict, MultiModalDataItems, MultiModalDataParser
+from vllm.multimodal.parse import MultiModalDataDict, MultiModalDataItems
 from vllm.multimodal.processing import (
     BaseDummyInputsBuilder,
     BaseMultiModalProcessor,
@@ -52,6 +53,19 @@ from vllm.model_executor.models.utils import (
     init_vllm_registered_model,
     maybe_prefix,
 )
+
+from open_audio_llm.audio.qwen3_asr import Qwen3ASRAudioTower
+from open_audio_llm.audio.qwen3_omni import Qwen3OmniAudioTower
+from open_audio_llm.integrations.hf.processing_amphion_asr import (
+    extract_whisper_features,
+    kaldi_fbank_extract,
+    kaldi_feature_dim,
+)
+from open_audio_llm.integrations.vllm.plugin.audio_parser import (
+    MonoAudioDataParser,
+    load_whisper_extractor,
+)
+from open_audio_llm.merge import SlotMerger
 
 _AUDIO_PLACEHOLDER_TOKEN = "<speech>"
 _AUDIO_PLACEHOLDER_FULL = "<start_speech><speech><end_speech>"
@@ -118,7 +132,7 @@ class AmphionASRAudioEmbeddingInputs(TensorSchema):
     type: Literal["audio_embeds"]
     data: Annotated[
         torch.Tensor | list[torch.Tensor],
-        TensorShape("b", "t", "h"),
+        TensorShape("b", "t", "h", dynamic_dims={"t"}),
     ]
 
 
@@ -136,17 +150,27 @@ class AmphionASRProcessingInfo(BaseProcessingInfo):
         cfg = self.ctx.model_config.hf_config
         return getattr(cfg, "feature_extractor_type", "whisper")
 
+    @cached_property
+    def _whisper_extractor(self) -> WhisperFeatureExtractor:
+        model_config = self.ctx.model_config
+        encoder = model_config.hf_config.audio_encoder_config
+        width = encoder.get("num_mel_bins", 128) if isinstance(encoder, dict) else encoder.num_mel_bins
+        return load_whisper_extractor(model_config, width)
+
     def get_feature_extractor(self, **kwargs: object) -> WhisperFeatureExtractor | None:
         if self._get_feat_type() == "kaldi_fbank":
             return None
-        return WhisperFeatureExtractor.from_pretrained(
-            self.ctx.model_config.model,
-        )
+        return self._whisper_extractor
+
+    @property
+    def sampling_rate(self) -> int:
+        extractor = self.get_feature_extractor()
+        return extractor.sampling_rate if extractor is not None else _SAMPLING_RATE
 
     def get_data_parser(self):
-        return MultiModalDataParser(
-            target_sr=_SAMPLING_RATE,
-            target_channels=1,
+        return MonoAudioDataParser(
+            target_sr=self.sampling_rate,
+            expected_hidden_size=self._get_expected_hidden_size(),
         )
 
     def get_supported_mm_limits(self) -> Mapping[str, int | None]:
@@ -168,7 +192,8 @@ class AmphionASRDummyInputsBuilder(
         mm_options: Mapping[str, BaseDummyOptions],
     ) -> MultiModalDataDict:
         num_audios = mm_counts.get("audio", 0)
-        audio_len = 30 * _SAMPLING_RATE
+        extractor = self.info.get_feature_extractor()
+        audio_len = extractor.n_samples if extractor is not None else 30 * _SAMPLING_RATE
         audio_overrides = mm_options.get("audio")
         return {
             "audio": self._get_dummy_audios(
@@ -182,73 +207,31 @@ class AmphionASRDummyInputsBuilder(
 class AmphionASRMultiModalProcessor(
     BaseMultiModalProcessor[AmphionASRProcessingInfo],
 ):
-    @staticmethod
-    def _kaldi_fbank(audio_data, sr: int = 16000) -> torch.Tensor:
-        """Extract Kaldi-compatible log-mel fbank features (T, F)."""
-        import torchaudio
-        import numpy as np
-
-        if isinstance(audio_data, np.ndarray):
-            audio_data = torch.from_numpy(audio_data).float()
-        if audio_data.dim() == 1:
-            audio_data = audio_data.unsqueeze(0)
-
-        return torchaudio.compliance.kaldi.fbank(
-            audio_data,
-            sample_frequency=float(sr),
-            num_mel_bins=80,
-            frame_length=25.0,
-            frame_shift=10.0,
-            preemphasis_coefficient=0.97,
-            window_type="povey",
-            dither=0.0,
-            snip_edges=False,
-            energy_floor=1e-10,
-            raw_energy=True,
-            use_energy=False,
-            low_freq=20.0,
-            high_freq=-400.0,
-            remove_dc_offset=True,
-        )
-
     def _extract_features_single(self, audio_data, sr: int, feat_type: str):
         """Extract features for a single audio item.
 
         Returns (feats_tf, length) where feats_tf is (T, F) and length is T.
         """
+        if not len(audio_data):
+            raise ValueError("Cannot extract features from empty audio")
         if feat_type == "kaldi_fbank":
-            feats_tf = self._kaldi_fbank(audio_data, sr)
+            if len(audio_data) < int(sr * 0.025):
+                raise ValueError("Audio is too short for a 25 ms Kaldi frame")
+            encoder = self.info.ctx.model_config.hf_config.audio_encoder_config
+            feats_tf = kaldi_fbank_extract(
+                audio_data, num_mel_bins=kaldi_feature_dim(encoder), sample_frequency=float(sr),
+            )
             return feats_tf, feats_tf.shape[0]
 
-        feature_extractor = self.info.get_feature_extractor()
-        feat_out = feature_extractor(
-            audio_data,
-            sampling_rate=sr,
-            return_tensors="pt",
-            padding=True,
-            return_attention_mask=True,
-        )
-        feats_btf = feat_out["input_features"].transpose(1, 2)  # (1, T, F)
-        attn = feat_out["attention_mask"]
-        length = int(attn.sum(dim=-1).long().item())
-        return feats_btf.squeeze(0), length
+        batch = extract_whisper_features(self.info.get_feature_extractor(), audio_data, sr)
+        return batch["input_features"][0], int(batch["feature_lens"][0])
 
     def _call_hf_processor(
         self,
-        prompt: str,
-        mm_data: Mapping[str, object],
-        mm_kwargs: Mapping[str, object],
-        tok_kwargs: Mapping[str, object],
+        hf_data: Mapping[str, object],
+        hf_kwargs: Mapping[str, object],
     ) -> BatchFeature:
-        tokenizer = self.info.get_tokenizer()
-
-        audios = mm_data.get("audios", []) or []
-        if not audios:
-            prompt_ids = tokenizer.encode(prompt, add_special_tokens=False)
-            prompt_ids = self._apply_hf_processor_tokens_only(prompt_ids)
-            return BatchFeature(dict(input_ids=[prompt_ids]), tensor_type="pt")
-
-        assert isinstance(audios, list) and len(audios) > 0
+        audios = hf_data["audio"]
         feat_type = self.info._get_feat_type()
 
         feats_list = []
@@ -257,35 +240,18 @@ class AmphionASRMultiModalProcessor(
             if isinstance(audio_item, tuple):
                 audio_data, sr = audio_item
             else:
-                audio_data, sr = audio_item, _SAMPLING_RATE
+                audio_data, sr = audio_item, self.info.sampling_rate
             feats_tf, length = self._extract_features_single(
                 audio_data, sr, feat_type,
             )
             feats_list.append(feats_tf)
             lens_list.append(length)
 
-        # Right-pad to T_max and stack -> (N, T_max, F)
-        t_max = max(f.shape[0] for f in feats_list)
-        f_dim = feats_list[0].shape[-1]
-        padded = []
-        for f in feats_list:
-            if f.shape[0] < t_max:
-                pad = f.new_zeros(t_max - f.shape[0], f_dim)
-                padded.append(torch.cat([f, pad], dim=0))
-            else:
-                padded.append(f)
-        input_features = torch.stack(padded, dim=0)  # (N, T_max, F)
-        feature_lens = torch.tensor(lens_list, dtype=torch.long)
-
-        prompt_ids = tokenizer.encode(prompt, add_special_tokens=False)
-
         return BatchFeature(
             dict(
-                input_ids=[prompt_ids],
-                audio_features=input_features,
-                audio_lens=feature_lens,
+                audio_features=feats_list[0].unsqueeze(0) if len(feats_list) == 1 else feats_list,
+                audio_lens=torch.tensor(lens_list, dtype=torch.long),
             ),
-            tensor_type="pt",
         )
 
     def _get_mm_fields_config(
@@ -301,14 +267,18 @@ class AmphionASRMultiModalProcessor(
 
     @staticmethod
     def _encoder_output_lengths(
-        input_lengths: int, encoder_type: str,
+        input_lengths: int, config,
     ) -> int:
+        encoder_type = getattr(config, "encoder_type", "qwen3asr")
         if encoder_type == "zipformer":
-            return ((input_lengths - 7) // 2) // 2
-        # qwen3asr / qwen3omni / qwen3omni_captioner
-        leave = input_lengths % 100
-        feat = (leave - 1) // 2 + 1
-        return ((feat - 1) // 2 + 1 - 1) // 2 + 1 + (input_lengths // 100) * 13
+            from open_audio_llm.integrations.hf.modeling_amphion_asr import (
+                ZipformerAudioEncoderWrapper,
+            )
+
+            return ZipformerAudioEncoderWrapper.get_output_lengths(input_lengths)
+        encoder = getattr(config, "audio_encoder_config", {})
+        window = encoder.get("n_window", 50) if isinstance(encoder, dict) else getattr(encoder, "n_window", 50)
+        return Qwen3ASRAudioTower.get_output_lengths(input_lengths, window)
 
     def _get_prompt_updates(
         self,
@@ -320,7 +290,7 @@ class AmphionASRMultiModalProcessor(
         speech_token_id = config.default_speech_token_id
 
         out_mm_data = out_mm_kwargs.get_data()
-        audio_lens = out_mm_data.get("audio_lens", torch.zeros(0))
+        audio_lens = out_mm_data.get("audio_lens")
         audio_embeds = out_mm_data.get("audio_embeds")
 
         proj_cfg = config.projector_config
@@ -329,13 +299,12 @@ class AmphionASRMultiModalProcessor(
             if isinstance(proj_cfg, dict)
             else getattr(proj_cfg, "downsample_rate", 1)
         )
-        encoder_type = getattr(config, "encoder_type", "qwen3asr")
 
         def get_embed_len(item_idx: int) -> int | None:
             if audio_embeds is None:
                 return None
             if isinstance(audio_embeds, torch.Tensor):
-                if audio_embeds.ndim == 3:
+                if audio_embeds.ndim == 3 and item_idx < len(audio_embeds):
                     return int(audio_embeds[item_idx].shape[0])
                 if audio_embeds.ndim == 2 and item_idx == 0:
                     return int(audio_embeds.shape[0])
@@ -345,20 +314,20 @@ class AmphionASRMultiModalProcessor(
             return None
 
         def get_replacement(item_idx: int):
-            embed_len = get_embed_len(item_idx)
-            if embed_len is not None:
-                return [speech_token_id] * embed_len
-            raw_mel_len = int(audio_lens[item_idx].item()) if audio_lens.numel() > 0 else 100
-            encoder_out_len = self._encoder_output_lengths(
-                raw_mel_len, encoder_type,
-            )
-            token_len = encoder_out_len // downsample_rate
+            token_len = get_embed_len(item_idx)
+            if token_len is None:
+                if audio_lens is None or item_idx >= len(audio_lens):
+                    raise ValueError(f"Missing audio length or embedding at index {item_idx}")
+                raw_mel_len = int(audio_lens[item_idx])
+                token_len = self._encoder_output_lengths(raw_mel_len, config) // downsample_rate
+            if token_len < 1:
+                raise ValueError(f"Audio at index {item_idx} is too short for the configured encoder and projector")
             return [speech_token_id] * token_len
 
         return [
             PromptReplacement(
                 modality="audio",
-                target=_AUDIO_PLACEHOLDER_TOKEN,
+                target=[speech_token_id],
                 replacement=get_replacement,
             ),
         ]
@@ -382,6 +351,7 @@ class AmphionASRForVLLM(nn.Module, SupportsMultiModal, SupportsPP):
     hf_to_vllm_mapper = WeightsMapper(
         orig_to_new_prefix={
             "audio_encoder.": "audio_tower.",
+            "prompt_embedding.": "slot_merger.prompt_embedding.",
         },
     )
 
@@ -429,9 +399,7 @@ class AmphionASRForVLLM(nn.Module, SupportsMultiModal, SupportsPP):
             if hasattr(text_config, "hidden_size")
             else 2560
         )
-        self.prompt_embedding = nn.Embedding(
-            config.num_prompt_tokens, hidden_size,
-        )
+        self.slot_merger = SlotMerger(config, hidden_size)
 
         self.make_empty_intermediate_tensors = (
             self.language_model.make_empty_intermediate_tensors
@@ -442,6 +410,13 @@ class AmphionASRForVLLM(nn.Module, SupportsMultiModal, SupportsPP):
     # ------------------------------------------------------------------
 
     def _build_audio_tower(self, config: PretrainedConfig):
+        if config.encoder_type == "qwen3asr":
+            self.audio_tower = Qwen3ASRAudioTower(config.audio_encoder_config)
+            return
+        if config.encoder_type in ("qwen3omni", "qwen3omni_captioner"):
+            self.audio_tower = Qwen3OmniAudioTower(config.audio_encoder_config)
+            return
+
         import sys
         model_dir = self._vllm_config.model_config.model
         if model_dir not in sys.path:
@@ -463,12 +438,12 @@ class AmphionASRForVLLM(nn.Module, SupportsMultiModal, SupportsPP):
         Returns (projected_features, token_lens) where token_lens
         accounts for the projector's downsample rate.
         """
-        feature_lens = feature_lens.to(dtype=torch.long)
+        from open_audio_llm.integrations.hf.modeling_amphion_asr import (
+            normalize_audio_features,
+        )
 
-        if features.ndim == 3 and features.shape[1] in (80, 128):
-            pass  # already (B, T, F)
-        elif features.ndim == 3 and features.shape[-1] not in (80, 128):
-            features = features.transpose(1, 2).contiguous()
+        feature_lens = feature_lens.to(dtype=torch.long)
+        features = normalize_audio_features(features, self.config)
 
         # Zipformer uses custom ops (positional embeddings, etc.) that
         # produce float32 intermediates internally, so we must run the
@@ -518,6 +493,8 @@ class AmphionASRForVLLM(nn.Module, SupportsMultiModal, SupportsPP):
             )
 
         if audio_embeds is not None:
+            if isinstance(audio_embeds, torch.Tensor) and audio_embeds.ndim == 2:
+                audio_embeds = audio_embeds.unsqueeze(0)
             return AmphionASRAudioEmbeddingInputs(
                 type="audio_embeds",
                 data=audio_embeds,
@@ -564,14 +541,13 @@ class AmphionASRForVLLM(nn.Module, SupportsMultiModal, SupportsPP):
         *,
         is_multimodal: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        if multimodal_embeddings is None or is_multimodal is None:
-            return super().embed_input_ids(input_ids)
-
-        return super().embed_input_ids(
+        embeddings = super().embed_input_ids(
             input_ids,
             multimodal_embeddings=multimodal_embeddings,
             is_multimodal=is_multimodal,
         )
+        self.slot_merger._inject_prompt_embeddings(input_ids, embeddings)
+        return embeddings
 
     # ------------------------------------------------------------------
     # Module prefix mapping for multi-model weight loading

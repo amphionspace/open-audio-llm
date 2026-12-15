@@ -7,7 +7,7 @@ YAML 保留配方意图和关键约束，具体参数在这里查询；重复来
 启动与评估方法见 [原生模型配方](../../train/qwen3-asr/README.md)。
 
 AmphionASR v4 使用 [amphionasr_v4.yaml](amphionasr_v4.yaml)。Catalog 与 roots 指向
-`data/amphionasr`，起点是官方 Qwen3-ASR-1.7B，训练入口是
+`/workspace/data/registry`，起点是官方 Qwen3-ASR-1.7B，训练入口是
 [amphionasr-v4.yaml](../train/amphionasr-v4.yaml)。各来源的登记、时长和增强见
 [v4 数据配方](../../../docs/guides/amphionasr-v4-data.md)。
 
@@ -21,7 +21,8 @@ AmphionASR v4 使用 [amphionasr_v4.yaml](amphionasr_v4.yaml)。Catalog 与 root
 | `roots`（必填） | 本机音频和清单的根目录映射文件。 |
 | `metadata_cache`（可选） | 索引缓存位置；CPU 预检查需要设置。 |
 
-示例 YAML 显式引用相邻 `audio-data-contract` 的 Catalog 和 roots.json。
+训练示例使用共享发布目录 `/workspace/data/registry` 下的 `catalog/` 和 `roots.json`。
+在其他环境运行时，将数据 YAML 中的 `catalog` 和 `roots` 一起改为对应的发布路径。
 数据加载器只读取配置，不再接受环境变量覆盖；对齐索引和缓存路径也以 YAML 所在目录为基准。
 
 ## 数据来源

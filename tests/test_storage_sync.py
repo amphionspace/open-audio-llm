@@ -12,6 +12,45 @@ from open_audio_llm.integrations.ms_swift.checkpoint_upload import CheckpointUpl
 from open_audio_llm.run_config import command, load_config
 from open_audio_llm.storage import StorageError, push
 
+
+def test_storage_inspect_counts_unique_local_files_and_checks_shards(tmp_path, capsys):
+    checkpoint = tmp_path / "artifacts/training/checkpoint-2000"
+    checkpoint.mkdir(parents=True)
+    index = {"weight_map": {"a": "a.safetensors", "b": "b.safetensors"}}
+    (checkpoint / "model.safetensors.index.json").write_text(json.dumps(index))
+    (checkpoint / "a.safetensors").write_bytes(b"data")
+    cache = tmp_path / "metadata_cache"
+    cache.mkdir()
+    (cache / "file").write_bytes(b"data")
+    (cache / "link").hardlink_to(cache / "file")
+    (cache / "other").write_bytes(b"same")
+    (tmp_path / "alias").symlink_to(checkpoint, target_is_directory=True)
+    args = ["storage", "inspect", "--path", str(tmp_path)]
+    assert main(args) == 0
+    report, = json.loads(capsys.readouterr().out)
+    assert report["bytes"] == {"caches": 8, "checkpoints": len(json.dumps(index)) + 4, "other": 0}
+    assert report["checkpoints"][0]["state"] == "incomplete"
+    assert "duplicates" not in report
+    (checkpoint / "b.safetensors").write_bytes(b"weights")
+    assert main([*args, "--duplicates"]) == 0
+    report, = json.loads(capsys.readouterr().out)
+    assert report["checkpoints"][0]["state"] == "weights_only"
+    assert [entry["extra_bytes"] for entry in report["duplicates"]] == [4]
+
+
+def test_checkpoint_inspection_distinguishes_training_state_from_weights(tmp_path):
+    from open_audio_llm.run_inspection import checkpoint_info
+
+    for name in ("trained.safetensors", "optimizer.pt", "scheduler.pt", "rng_state_0.pth"):
+        (tmp_path / name).write_bytes(b"binary")
+    state = tmp_path / "trainer_state.json"
+    state.write_text('{"global_step": 2000}')
+    assert checkpoint_info(tmp_path)["state"] == "resume_candidate"
+    state.write_text('{"global_step":')
+    assert checkpoint_info(tmp_path)["missing"] == ["trainer_state.json"]
+    (tmp_path / "global_step2000").mkdir()
+    assert checkpoint_info(tmp_path)["state"] == "distributed_unverified"
+
 # Minimal stand-in for `ab --json` (AmphionBucket 0.5) on a local directory acting
 # as the bucket; FAKE_AB_FAIL selects a failure mode.
 FAKE_AB = r'''
@@ -160,6 +199,46 @@ def test_failed_upload_keeps_local_checkpoint(tmp_path, monkeypatch):
     assert "Could not connect" in problem["evidence"]
 
 
+@pytest.mark.parametrize("automatic", [True, False])
+def test_checkpoint_cleanup_preserves_native_training_events(tmp_path, automatic):
+    from open_audio_llm.run_tracking import collect_metrics
+
+    storage, _ = fake_storage(tmp_path)
+    attempt = tmp_path / "runs/prepare/attempts/001"
+    output = attempt / "artifacts/training"
+    config = {"task": {"kind": "train", "arguments": {
+        "--output_dir": str(output), "--resume_from_checkpoint": str(tmp_path / "old/checkpoint-8"),
+    }}, "tracking": {}}
+    uploads = CheckpointUploadCallback(storage)
+    args = SimpleNamespace(output_dir=str(output))
+    state = SimpleNamespace(is_world_process_zero=True, best_model_checkpoint=None)
+    rows = [{"step": 8, "loss": 2.0}]
+    for step in (9, 10):
+        checkpoint = save(output, step)
+        rows.append({"step": step, "loss": 1.0, "cosine": 0.7})
+        (checkpoint / "trainer_state.json").write_text(json.dumps({"log_history": rows}))
+        if automatic:
+            state.global_step = step
+            uploads.on_save(args, state, None)
+    expected = collect_metrics(config)
+    assert set(expected) == {"train:9", "train:10"}
+    if automatic:
+        uploads.on_train_end(args, state, None)
+    else:
+        (attempt / "status.json").write_text(json.dumps({"execution": "completed"}))
+        path = recipe(tmp_path, storage)
+        assert main(["storage", "sync", "--config", str(path), "--attempt", str(attempt)]) == 0
+    assert not list(output.glob("checkpoint-*"))
+    assert collect_metrics(config) == expected
+    older = save(output, 9)
+    (older / "trainer_state.json").write_text(json.dumps({"log_history": rows[:-1]}))
+    assert collect_metrics(config) == expected
+    newer = save(output, 11)
+    rows.append({"step": 11, "loss": 0.5})
+    (newer / "trainer_state.json").write_text(json.dumps({"log_history": rows}))
+    assert set(collect_metrics(config)) == {*expected, "train:11"}
+
+
 @pytest.mark.parametrize("case, cause", [
     ("missing-ab", "ab-missing"),
     ("other-bucket", "bucket-not-configured"),
@@ -241,10 +320,241 @@ def test_execution_restores_inputs_and_mirrors_the_record(tmp_path):
     assert json.loads((remote / "status.json").read_text())["storage"] == status["storage"]
 
 
-def test_storage_sync_uploads_attempt_then_drops_local_checkpoints(tmp_path):
+def test_restore_failure_does_not_remove_a_concurrent_local_copy(tmp_path, monkeypatch):
+    from open_audio_llm import storage
+
+    settings, _ = fake_storage(tmp_path)
+    target = tmp_path / "runs/train/checkpoint-5"
+    path = recipe(tmp_path, settings, restore=[{"path": str(target)}])
+    transfer = storage.transfer
+
+    def fail_download(command):
+        if "pull" not in command:
+            return transfer(command)
+        destination = Path(command[-1])
+        destination.mkdir(parents=True, exist_ok=True)
+        (destination / "partial").touch()
+        target.mkdir(parents=True, exist_ok=True)
+        (target / "local").write_text("keep")
+        raise OSError("download interrupted")
+
+    monkeypatch.setattr(storage, "transfer", fail_download)
+    assert main(["prepare", "--config", str(path)]) == 1
+    assert (target / "local").read_text() == "keep"
+    assert not (target / "partial").exists()
+    assert not (target.parent / ".checkpoint-5.restore.active").exists()
+
+
+def test_overlapping_restores_keep_the_copy_without_cross_host_flock(tmp_path, monkeypatch):
+    import fcntl
+    from contextlib import ExitStack
+    from open_audio_llm import storage
+
+    monkeypatch.setattr(fcntl, "flock", lambda *args: None)
+    settings, bucket = fake_storage(tmp_path)
+    target = tmp_path / "runs/train/checkpoint-5"
+    save(bucket / "runs/train", 5)
+    with ExitStack() as first, ExitStack() as second:
+        assert first.enter_context(storage.restored_input(target, settings))
+        monkeypatch.setattr(storage, "pull", lambda *args: pytest.fail("duplicate download"))
+        assert second.enter_context(storage.restored_input(target, settings))
+        first.close()
+        assert (target / "optimizer.pt").read_text() == "optimizer 5"
+    assert not target.exists()
+    save(tmp_path / "runs/train", 5)
+    with storage.restored_input(target, settings) as managed:
+        assert not managed
+    assert (target / "optimizer.pt").is_file()
+
+
+def test_restore_readers_wait_for_publication_without_cross_host_flock(tmp_path, monkeypatch):
+    import fcntl
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from open_audio_llm import storage
+
+    settings, _ = fake_storage(tmp_path)
+    target = tmp_path / "runs/train/checkpoint-5"
+    downloading, waiting, published, joined = Event(), Event(), Event(), Event()
+
+    def download(source, staging, config):
+        staging.mkdir()
+        downloading.set()
+        assert waiting.wait(5)
+        (staging / "weights").touch()
+
+    def first_reader():
+        with storage.restored_input(target, settings):
+            published.set()
+            assert joined.wait(5)
+
+    def wait_for_publication(seconds):
+        assert not target.exists()
+        waiting.set()
+        assert published.wait(5)
+
+    monkeypatch.setattr(fcntl, "flock", lambda *args: None)
+    monkeypatch.setattr(storage, "pull", download)
+    monkeypatch.setattr(storage, "time", SimpleNamespace(monotonic=lambda: 0, sleep=wait_for_publication))
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        first = pool.submit(first_reader)
+        assert downloading.wait(5)
+        with storage.restored_input(target, settings):
+            joined.set()
+            first.result(timeout=5)
+            assert (target / "weights").exists()
+    assert not target.exists()
+
+
+def test_restore_cleanup_leaves_a_replaced_directory_alone(tmp_path):
+    from open_audio_llm.storage import restored_input
+
+    settings, bucket = fake_storage(tmp_path)
+    target = tmp_path / "runs/train/checkpoint-5"
+    save(bucket / "runs/train", 5)
+    with restored_input(target, settings):
+        target.rename(target.with_name("previous"))
+        target.mkdir()
+        (target / "local").touch()
+    assert (target / "local").exists()
+
+
+@pytest.mark.parametrize("with_checkpoint", [False, True])
+def test_storage_sync_rejects_empty_config_before_overwriting_backup(tmp_path, capsys, with_checkpoint):
     storage, bucket = fake_storage(tmp_path)
     path = recipe(tmp_path, storage)
     attempt = tmp_path / "runs/prepare/attempts/001"
+    attempt.mkdir(parents=True)
+    (attempt / "status.json").write_text('{"execution": "failed"}')
+    (attempt / "effective.yaml").touch()
+    backup = bucket / attempt.relative_to(tmp_path) / "effective.yaml"
+    backup.parent.mkdir(parents=True)
+    backup.write_text(path.read_text())
+    if with_checkpoint:
+        save(attempt / "artifacts/training", 7)
+
+    code = main(["storage", "sync", "--config", str(path), "--attempt", str(attempt)])
+    assert backup.read_text() == path.read_text()
+    assert code == 2 and "effective.yaml" in capsys.readouterr().err
+    assert not (backup.parent / "status.json").exists()
+    if with_checkpoint:
+        assert (attempt / "artifacts/training/checkpoint-7/optimizer.pt").is_file()
+
+
+def test_storage_sync_preserves_historical_parameters_only_record(tmp_path):
+    storage, bucket = fake_storage(tmp_path)
+    path = recipe(tmp_path, storage)
+    attempt = tmp_path / "runs/prepare/attempts/001"
+    attempt.mkdir(parents=True)
+    (attempt / "status.json").write_text('{"execution": "completed"}')
+    saved = "version: 1\nparameters:\n  seed: 7\n"
+    (attempt / "effective.yaml").write_text(saved)
+    assert main(["storage", "sync", "--config", str(path), "--attempt", str(attempt)]) == 0
+    assert (bucket / attempt.relative_to(tmp_path) / "effective.yaml").read_text() == saved
+
+
+def test_storage_sync_leaves_a_replacement_after_upload(tmp_path, monkeypatch):
+    from open_audio_llm import cli
+
+    storage, bucket = fake_storage(tmp_path)
+    path = recipe(tmp_path, storage)
+    attempt = tmp_path / "runs/prepare/attempts/001"
+    target = save(attempt / "artifacts/training", 5)
+    (attempt / "status.json").write_text('{"execution": "completed"}')
+
+    def replace_after_push(source, *args, **kwargs):
+        result = push(source, *args, **kwargs)
+        if source == attempt:
+            target.rename(tmp_path / "previous")
+            target.mkdir()
+            (target / "new").touch()
+        return result
+
+    monkeypatch.setattr(cli, "push", replace_after_push)
+    assert main(["storage", "sync", "--config", str(path), "--attempt", str(attempt)]) == 0
+    assert (bucket / target.relative_to(tmp_path) / "optimizer.pt").is_file()
+    assert (target / "new").exists()
+
+
+def test_storage_sync_leaves_active_restored_checkpoint_to_its_readers(tmp_path, capsys):
+    from open_audio_llm.storage import restored_input
+
+    storage, bucket = fake_storage(tmp_path)
+    path = recipe(tmp_path, storage)
+    attempt = tmp_path / "runs/prepare/attempts/001"
+    attempt.mkdir(parents=True)
+    (attempt / "status.json").write_text('{"execution": "completed"}')
+    remote = bucket / attempt.relative_to(tmp_path)
+    save(remote / "artifacts/training", 5)
+    target = attempt / "artifacts/training/checkpoint-5"
+    with restored_input(target, storage):
+        assert main(["storage", "sync", "--config", str(path), "--attempt", str(attempt)]) == 2
+        assert "checkpoint-5" in capsys.readouterr().err
+        assert (target / "optimizer.pt").is_file()
+        assert not (remote / "status.json").exists()
+    assert not target.exists()
+
+
+@pytest.mark.parametrize("denied", ["adapter_model.safetensors", "global_step5"])
+def test_storage_sync_rejects_unreadable_checkpoint_before_upload(tmp_path, capsys, denied):
+    import os
+
+    storage, bucket = fake_storage(tmp_path)
+    path = recipe(tmp_path, storage)
+    attempt = tmp_path / "runs/prepare/attempts/001"
+    target = save(attempt / "artifacts/training", 5)
+    (attempt / "status.json").write_text('{"execution": "failed"}')
+    blocked = target / denied
+    mode = blocked.stat().st_mode
+    blocked.chmod(0)
+    try:
+        if os.access(blocked, os.R_OK):
+            pytest.skip("user can read files with mode 000")
+        assert main(["storage", "sync", "--config", str(path), "--attempt", str(attempt)]) == 2
+        assert denied in capsys.readouterr().err
+        assert not bucket.exists()
+        assert (target / "optimizer.pt").is_file()
+    finally:
+        blocked.chmod(mode)
+
+
+@pytest.mark.parametrize("restricted", ["training", "training/checkpoint-5/global_step5"])
+def test_storage_sync_requires_cleanup_access_before_pruning_any_checkpoint(tmp_path, capsys, restricted):
+    import os
+
+    storage, bucket = fake_storage(tmp_path)
+    path = recipe(tmp_path, storage)
+    attempt = tmp_path / "runs/prepare/attempts/001"
+    artifacts = attempt / "artifacts"
+    first = save(artifacts / "training", 4)
+    last = save(artifacts / "training", 5)
+    (attempt / "status.json").write_text('{"execution": "completed"}')
+    directory = artifacts / restricted
+    mode = directory.stat().st_mode
+    directory.chmod(0o555)
+    try:
+        if os.access(directory, os.W_OK):
+            pytest.skip("user can write to read-only directories")
+        assert main(["storage", "sync", "--config", str(path), "--attempt", str(attempt)]) == 2
+        assert str(directory) in capsys.readouterr().err
+        assert not bucket.exists()
+        assert (first / "optimizer.pt").is_file()
+        assert (last / "adapter_model.safetensors").is_file()
+    finally:
+        directory.chmod(mode)
+
+
+@pytest.mark.parametrize("kind", ["prepare", "train"])
+def test_storage_sync_uploads_attempt_then_drops_local_checkpoints(tmp_path, kind):
+    storage, bucket = fake_storage(tmp_path)
+    path = recipe(tmp_path, storage)
+    attempt = tmp_path / "runs/prepare/attempts/001"
+    if kind == "train":
+        config = yaml.safe_load(path.read_text())
+        config.update(task={"kind": "train", "module": "trainer"}, tracking={"enabled": True})
+        path.write_text(yaml.safe_dump(config))
+        with pytest.raises(ValueError, match="Evidence gate"):
+            load_config(path, attempt)
     attempt.mkdir(parents=True)
     (attempt / "status.json").write_text(json.dumps({"execution": "failed"}))
     save(attempt / "artifacts/training", 7)
@@ -252,6 +562,103 @@ def test_storage_sync_uploads_attempt_then_drops_local_checkpoints(tmp_path):
     remote = bucket / "runs/prepare/attempts/001/artifacts/training/checkpoint-7"
     assert (remote / "optimizer.pt").read_text() == "optimizer 7"
     assert not (attempt / "artifacts/training/checkpoint-7").exists()
+
+
+@pytest.mark.parametrize("failed_file, recorded", [
+    (None, False), (None, True), ("delivery.json", True), ("status.json", True), ("README.md", True),
+])
+def test_storage_retry_publishes_handoff_before_cleanup(tmp_path, monkeypatch, failed_file, recorded):
+    from open_audio_llm import cli
+
+    storage, bucket = fake_storage(tmp_path)
+    path = recipe(tmp_path, storage)
+    attempt = tmp_path / "runs/prepare/attempts/001"
+    output = attempt / "artifacts/training"
+    save(output, 7)
+    checkpoint = output / "checkpoint-7"
+    handoff = attempt / "artifacts/delivery.json"
+    delivery = {"checkpoint": str(checkpoint), "checkpoint_remote": None,
+                "selection": "final", "global_step": 7}
+    cli.write_json(handoff, {**delivery, "schema_version": 2, "base_model": "base"})
+    status = {"execution": "completed"}
+    if recorded:
+        status["checkpoint_handoff"] = delivery
+    cli.write_json(attempt / "status.json", status)
+    effective = load_config(path, attempt)
+    effective["task"]["arguments"] = {"--checkpoint_handoff": str(handoff)}
+    (attempt / "effective.yaml").write_text(yaml.safe_dump(effective))
+    error = {"cause": "bucket-unreachable", "detail": "offline"}
+    cli.write_json(output / "storage-uploads.json", [{"checkpoint": str(checkpoint), "problem": error}])
+
+    def fail_record(source, *args, **kwargs):
+        if source.name == failed_file:
+            raise StorageError(error)
+        return push(source, *args, **kwargs)
+
+    command_args = ["storage", "sync", "--config", str(path), "--attempt", str(attempt)]
+    if failed_file:
+        with monkeypatch.context() as patch:
+            patch.setattr(cli, "push", fail_record)
+            assert main(command_args) == 1
+        assert (checkpoint / "optimizer.pt").is_file()
+        failed = json.loads((attempt / "status.json").read_text())
+        assert failed["storage"]["problem"] == error and "synced" not in failed["storage"]
+    assert main(command_args) == 0
+    assert not checkpoint.exists()
+    if failed_file is None:
+        assert main(command_args) == 0
+    remote = bucket / attempt.relative_to(tmp_path)
+    assert (remote / checkpoint.relative_to(attempt) / "optimizer.pt").is_file()
+    location = "whai:open-audio-llm/runs/prepare/attempts/001/artifacts/training/checkpoint-7"
+    for root in (attempt, remote):
+        payload = json.loads((root / "artifacts/delivery.json").read_text())
+        assert payload["checkpoint_remote"] == location and payload["base_model"] == "base"
+        status = json.loads((root / "status.json").read_text())
+        assert status["checkpoint_handoff"]["checkpoint_remote"] == location
+        assert "checkpoint_problems" not in status["storage"]
+        assert location in (root / "README.md").read_text()
+
+
+def test_storage_sync_waits_for_acp_before_deleting_a_queued_checkpoint(tmp_path, monkeypatch, capsys):
+    from open_audio_llm import cluster
+
+    storage, bucket = fake_storage(tmp_path)
+    path = recipe(tmp_path, storage)
+    attempt = tmp_path / "runs/prepare/attempts/001"
+    checkpoint = save(attempt / "artifacts/training", 7)
+    record = attempt / "status.json"
+    status = {"execution": "submitted", "cluster": {"kind": "acp", "job": "pt-queued"}}
+    record.write_text(json.dumps(status))
+    job = {"job": "pt-queued", "acp_state": "STARTING"}
+    monkeypatch.setattr(cluster, "job_status", lambda config, prior: job)
+    args = ["storage", "sync", "--config", str(path), "--attempt", str(attempt)]
+    assert main(args) == 2
+    assert "pt-queued" in capsys.readouterr().err
+    assert json.loads(record.read_text()) == status
+    assert checkpoint.exists() and not bucket.exists()
+    job["acp_state"] = "SUSPENDED"
+    assert main(args) == 0
+    assert not checkpoint.exists()
+    assert (bucket / checkpoint.relative_to(tmp_path) / "optimizer.pt").is_file()
+
+
+def test_sync_reports_only_unresolved_checkpoint_uploads(tmp_path):
+    from open_audio_llm import cli
+
+    storage, _ = fake_storage(tmp_path)
+    attempt = tmp_path / "attempt"
+    output = attempt / "artifacts/training"
+    output.mkdir(parents=True)
+    first, last = str(output / "checkpoint-1"), str(output / "checkpoint-2")
+    error = {"cause": "bucket-unreachable", "detail": "offline"}
+    cli.write_json(output / "storage-uploads.json", [
+        {"checkpoint": first, "problem": error},
+        {"checkpoint": last, "problem": error},
+        {"checkpoint": last, "resume_state": True, "transfers": []},
+    ])
+    status = {"execution": "completed"}
+    assert not cli.sync_attempt(attempt, storage, status)
+    assert status["storage"]["checkpoint_problems"] == [{"checkpoint": first, "problem": error}]
 
 
 def test_training_command_receives_storage_from_yaml(tmp_path):
@@ -262,6 +669,7 @@ def test_training_command_receives_storage_from_yaml(tmp_path):
         "task": {"kind": "train", "module": "trainer"},
         "storage": storage,
         "tracking": {"enabled": True},
+        "evidence": {"waiver": "unit test of the trainer arguments only"},
     }
     path = tmp_path / "train.yaml"
     path.write_text(yaml.safe_dump(config))
