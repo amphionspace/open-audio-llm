@@ -501,19 +501,32 @@ def loudest_level(audio, sampling_rate, window_seconds=0.1):
     return math.sqrt(max(float((energy[hop:] - energy[:-hop]).max()) / hop, 0.0))
 
 
-def point_at_speaker(enrollment, speech, sampling_rate, margin_db=ENROLLMENT_MIN_SNR_DB):
+def point_at_speaker(enrollment, speech, sampling_rate, margin_db=ENROLLMENT_MIN_SNR_DB, *, metrics=None, final=False):
     """``enrollment`` (``speech`` plus what augmentation added) with the added part turned down, only if needed, so its
     loudest 100 ms stay margin_db below the speech level of ``speech``. With no speech to point at, nothing added
     may stay."""
     added = np.asarray(enrollment, dtype=np.float32) - speech
-    limit = speech_level(speech, sampling_rate) * 10 ** (-margin_db / 20)
+    reference = speech_level(speech, sampling_rate)
+    limit = reference * 10 ** (-margin_db / 20)
     level = loudest_level(added, sampling_rate)
+    if metrics is not None:
+        if level > limit:
+            metrics["enrollment_guard"] = 1
+            if margin_db == ENROLLMENT_MIN_SIR_DB:
+                metrics["enrollment_sir_clamp"] = 1
+        if final:
+            metrics["enrollment_slots"] = 1
+            metrics["enrollment_zero_speech"] = int(reference == 0)
+            if reference > 0:
+                snr = 20 * math.log10(reference / min(level, limit)) if level else math.inf
+                band = "clean" if not level else "lt10" if snr < 10 else "10_20" if snr < 20 else "ge20"
+                metrics[f"enrollment_snr_{band}"] = 1
     if level <= limit:
         return enrollment
     return (speech + added * (limit / level)).astype(np.float32)
 
 
-def degrade_enrollment(rng, enrollment, config, noise_loader, sampling_rate, speech=None):
+def degrade_enrollment(rng, enrollment, config, noise_loader, sampling_rate, speech=None, *, metrics=None):
     """Turn the enrollment down over a noise floor, band-limit it and/or give it a quiet start, then keep what was
     added (here and before) under the enrolled speech. With ``speech`` (the enrolled speech alone, before anything was
     added) it returns (enrollment, speech as transformed alongside); without, the input is the speech and only the
@@ -537,7 +550,7 @@ def degrade_enrollment(rng, enrollment, config, noise_loader, sampling_rate, spe
         pad = int(rng.uniform(*config.enrollment_lead_silence_seconds) * sampling_rate)
         enrollment = np.concatenate([noise_floor(rng, pad, config, noise_loader, sampling_rate), enrollment])
         speech = np.concatenate([np.zeros(pad, dtype=np.float32), speech])
-    enrollment = point_at_speaker(enrollment, speech, sampling_rate)
+    enrollment = point_at_speaker(enrollment, speech, sampling_rate, metrics=metrics)
     return (enrollment, speech) if tracked else enrollment
 
 
@@ -552,20 +565,24 @@ def degrade_mixture(rng, mixture, config, noise_loader, sampling_rate):
     return mixture
 
 
-def crop_enrollment(rng, enrollment, config, sampling_rate):
+def crop_enrollment(rng, enrollment, config, sampling_rate, *, metrics=None):
     """Take a random window of 1–20 s (by default) from the enrollment."""
     enrollment = np.asarray(enrollment, dtype=np.float32)
     seconds = rng.uniform(*config.enrollment_seconds)
     length = min(len(enrollment), max(1, int(round(seconds * sampling_rate))))
     start = rng.randrange(len(enrollment) - length + 1)
     crop = enrollment[start : start + length]
+    if metrics is not None:
+        metrics["enrollment_crops"] = 1
     # A window that caught a pause instead of the speaker names nobody: keep the whole enrollment then.
     if speech_level(crop, sampling_rate) < speech_level(enrollment, sampling_rate) * 10 ** (-ENROLLMENT_MIN_SIR_DB / 20):
+        if metrics is not None:
+            metrics["enrollment_crop_fallback"] = 1
         return enrollment
     return crop
 
 
-def contaminate_enrollment(rng, enrollment, config, speech_loader, sampling_rate):
+def contaminate_enrollment(rng, enrollment, config, speech_loader, sampling_rate, *, metrics=None):
     """Occasionally leak another speaker into the enrollment, as real recordings do; never closer than
     ENROLLMENT_MIN_SIR_DB below the enrolled speech, whatever enrollment_contam_sir_db asks for."""
     if rng.random() >= config.enrollment_contam_prob:
@@ -573,4 +590,6 @@ def contaminate_enrollment(rng, enrollment, config, speech_loader, sampling_rate
     other = _fit(rng, speech_loader(rng, sampling_rate), len(enrollment))
     reference = _rms(enrollment[np.abs(enrollment) > 0])
     leaked = enrollment + _scale_to(other, reference, rng.uniform(*config.enrollment_contam_sir_db))
-    return point_at_speaker(leaked, enrollment, sampling_rate, ENROLLMENT_MIN_SIR_DB)
+    if metrics is not None:
+        metrics["enrollment_leaks"] = 1
+    return point_at_speaker(leaked, enrollment, sampling_rate, ENROLLMENT_MIN_SIR_DB, metrics=metrics)

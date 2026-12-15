@@ -946,7 +946,7 @@ class CatalogSwiftDataset(OnlineAudioDataset):
                 )
                 if slot.name == "enrollment":
                     # Noise and reverberation of the slot are judged with the rest of what was added.
-                    audio = point_at_speaker(*augmented, self.sampling_rate)
+                    audio = point_at_speaker(*augmented, self.sampling_rate, metrics=self._sample_metrics, final=True)
                     self._enrolled = None
                 else:
                     audio = augmented
@@ -1252,10 +1252,11 @@ class CatalogSwiftDataset(OnlineAudioDataset):
         rate = self.sampling_rate
         if name == "enrollment":
             audio = self._tts_enrollment(record, audio, rng)
-            audio = crop_enrollment(rng, audio, config, self.sampling_rate)
+            audio = crop_enrollment(rng, audio, config, rate, metrics=self._sample_metrics)
             enrolled = audio  # the enrolled speech alone: whatever is added below must stay under it
-            audio = contaminate_enrollment(rng, audio, config, speech, self.sampling_rate)
-            audio, self._enrolled = degrade_enrollment(rng, audio, config, floor, self.sampling_rate, speech=enrolled)
+            audio = contaminate_enrollment(rng, audio, config, speech, rate, metrics=self._sample_metrics)
+            audio, self._enrolled = degrade_enrollment(rng, audio, config, floor, rate, speech=enrolled,
+                                                       metrics=self._sample_metrics)
             self._mix_info["enrollment"] = {"seconds": round(len(audio) / rate, 3),
                                             "contamination": [t["clip"] for t in trace]}
             return audio, self.augmentation
@@ -1315,8 +1316,7 @@ class CatalogSwiftDataset(OnlineAudioDataset):
         cpu_started = time.process_time()
         # Per process: forkserver eval workers do not inherit the parent's lhotse backend.
         install_m4a_backend()
-        if self.collect_metrics:
-            self._sample_metrics = dict(decode_s=0.0, wave_augment_s=0.0, audio_seconds=0.0)
+        self._sample_metrics = dict(decode_s=0.0, wave_augment_s=0.0, audio_seconds=0.0) if self.collect_metrics else None
         self._activity = None
         # Filled by _online_slot for analysis (GRPO rollout logs); never reaches the model.
         self._mix_info = {}

@@ -275,6 +275,21 @@ def performance_events(training, tail=None):
             if all(row.get(name + "_capacity") for row in rows):
                 used = sum(row[name] for row in rows)
                 values[name + "_padding_fraction"] = 1 - used / sum(row[name + "_capacity"] for row in rows)
+        counts = defaultdict(int)
+        for row in rows:
+            for key, count in row.items():
+                if key.startswith("enrollment_"):
+                    counts[key] += count
+        for metric, denominator in (("guard", "slots"), ("zero_speech", "slots"),
+                                    ("sir_clamp", "leaks"), ("crop_fallback", "crops")):
+            if total := counts.get(f"enrollment_{denominator}"):
+                values[f"enrollment_{metric}_rate"] = counts[f"enrollment_{metric}"] / total
+        for key, total in counts.items():
+            if key.startswith("enrollment_snr_") or key in {"enrollment_slots", "enrollment_crops", "enrollment_leaks"}:
+                values[key] = total
+            elif key.startswith("enrollment_source/") and key.endswith("/slots") and total:
+                prefix = key.removesuffix("slots")
+                values[prefix + "guard_rate"] = counts.get(prefix + "guard", 0) / total
         events[f"global-performance:{step}"] = {
             "global_step": step, **{f"perf/global/{key}": value for key, value in numeric(values).items()}}
     return events

@@ -51,6 +51,8 @@ CUDA event 只在日志区间结束时同步，不在每个微批次强制同步
 
 在线记录器只读取 `logging.jsonl` 和 `performance-rank*.jsonl` 新增的完整行。读取位置只保存在记录器进程内。发现文件被替换或缩短时会重新读取。记录器重启、训练结束核对和手动补录都会读取完整日志，已上传的事件按内容去重。
 
+注册音增强的统计只计实际训练的主 `enrollment` 槽，同一槽多次限幅只记一次。`perf/global/enrollment_guard_rate` 和 `enrollment_zero_speech_rate` 以主注册音数为分母，`enrollment_sir_clamp_rate` 以混入串音次数为分母，`enrollment_crop_fallback_rate` 以裁剪次数为分母。分母为零时不报比例。`enrollment_source/<dataset_id>/guard_rate` 给出各来源保护比例。`enrollment_snr_*` 按保护后语音强帧电平与新增内容最响 100 ms 的比值分桶计数，分别为低于 10 dB、10 至 20 dB、至少 20 dB 和未添加干扰。零参考语音另计。原始背景包含在参考里，统计无法判断原始注册人身份。
+
 ## 本次 Qwen3-ASR 配方调整
 
 在双 A800 80GB、相同模型和在线增强下，排除前 10 步启动阶段的 80 步对照结果：

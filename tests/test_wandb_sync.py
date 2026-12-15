@@ -166,6 +166,21 @@ def test_global_performance_needs_matching_ranks_session_and_window(tmp_path):
     assert event["perf/global/slowest_rank"] == 1
 
 
+def test_guard_rates_weight_slots_across_ranks(tmp_path):
+    training = tmp_path / "training"
+    training.mkdir()
+    for rank, slots in enumerate((1, 3)):
+        row = dict(rank=rank, step=10, updates=10, session="new", world_size=2, samples=slots,
+                   audio_seconds=10, interval_wall_s=1, batch_fetch_fraction=0, enrollment_slots=slots,
+                   enrollment_guard=rank, enrollment_snr_clean=slots,
+                   **{"enrollment_source/meeting/slots": slots, "enrollment_source/meeting/guard": rank})
+        (training / f"performance-rank{rank}.jsonl").write_text(json.dumps(row) + "\n")
+    event = collect_events(tmp_path)["global-performance:10"]
+    assert event["perf/global/enrollment_guard_rate"] == event["perf/global/enrollment_source/meeting/guard_rate"] == 0.25
+    assert event["perf/global/enrollment_snr_clean"] == 4
+    assert "perf/global/enrollment_sir_clamp_rate" not in event
+
+
 def test_parallel_trainers_keep_independent_histories_at_the_same_step(tmp_path):
     from open_audio_llm.run_tracking import collect_metrics
 
