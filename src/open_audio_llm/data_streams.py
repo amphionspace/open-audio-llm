@@ -282,6 +282,22 @@ def _derived_problem(old_path, new_path):
         return f"cannot compare {new_path} with {old_path} ({type(exc).__name__}: {exc})"
 
 
+def _one_to_one(fits):
+    """Whether each new entry can take its own old entry (fits[j]: the old entries new entry j may replace)."""
+    owner = {}
+
+    def take(j, seen):
+        for i in fits[j]:
+            if i not in seen:
+                seen.add(i)
+                if i not in owner or take(owner[i], seen):
+                    owner[i] = j
+                    return True
+        return False
+
+    return all(take(j, set()) for j in range(len(fits)))
+
+
 def _fewer_media(a, b, key):
     """Source entry b is a excluding more of its files: equal apart from a longer exclude_media list."""
     rest = lambda e: key({k: v for k, v in e.items() if k != "exclude_media"})
@@ -310,13 +326,9 @@ def _removal_problem(old_path, new_path):
     for role in ("noise_sources", "nonspeech_sources"):
         # Matched one to one, not as sets: a repeated entry weighs that source more.
         before, after = list(old.get(role) or []), list(new.get(role) or [])
-        for entry in after:
-            match = next((i for i, e in enumerate(before) if key(e) == key(entry)), None)
-            if match is None:
-                match = next((i for i, e in enumerate(before) if _fewer_media(e, entry, key)), None)
-            if match is None:
-                return f"{new_path} adds {role} to {old_path}"
-            before.pop(match)
+        fits = [[i for i, e in enumerate(before) if key(e) == key(entry) or _fewer_media(e, entry, key)] for entry in after]
+        if not _one_to_one(fits):
+            return f"{new_path} adds {role} to {old_path}"
         if role == "nonspeech_sources" and old.get(role) and not after:
             # Without non-speech sources the trainer draws empty-target audio from the noise sources instead.
             return f"{new_path} drops every nonspeech source of {old_path}"

@@ -352,6 +352,15 @@ def test_derived_data_config_may_exclude_more_files_of_a_noise_entry(tmp_path):
     assert "adds nonspeech_sources" in _derived(tmp_path, base, twice)
     missing = base | {"nonspeech_sources": [music | {"exclude_media": str(tmp_path / "none")}]}
     assert "cannot compare" in _derived(tmp_path, base, missing)
+    (tmp_path / "a").write_text("a.wav\n")
+    (tmp_path / "b").write_text("b.wav\n")
+    (tmp_path / "ab").write_text("a.wav b.wav\n")
+    (tmp_path / "ac").write_text("a.wav c.wav\n")
+    two = lambda *lists: base | {"noise_sources": [music | {"exclude_media": str(tmp_path / n)} for n in lists]}
+    # Each new entry needs an old one of its own, whatever the order.
+    assert _derived(tmp_path, two("a", "b"), two("ab", "ac")) is None
+    assert _derived(tmp_path, two("a", "b"), two("ac", "ab")) is None
+    assert "adds noise_sources" in _derived(tmp_path, two("a", "b"), two("ac", "ac"))
 
 
 def test_derived_data_config_may_sample_fewer_records_of_the_same_version(tmp_path):
