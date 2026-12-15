@@ -179,6 +179,12 @@ def load_config(path, attempt=None):
             and options.get("--output_dir") == str(Path(attempt) / "artifacts/training")
         ):
             options.setdefault("--add_version", False)
+        if config.get("storage", {}).get("defer_final") and (
+            task.get("module") != "open_audio_llm.integrations.ms_swift.train"
+            or options.get("--add_version") or not options.get("--output_dir")
+            or (attempt is not None and options["--output_dir"] != str(Path(attempt) / "artifacts/training"))
+        ):
+            raise ValueError("storage.defer_final requires ms-swift training under {attempt}/artifacts/training")
     return config
 
 
@@ -251,6 +257,8 @@ def load_record_config(path, attempt):
         from .storage import check
 
         check(config["storage"])
+        if config["storage"].get("defer_final") and task["kind"] != "train":
+            raise ValueError("storage.defer_final is only supported for training")
     evaluation = config.get("evaluation")
     if evaluation is not None:
         if task["kind"] != "train" or not evaluation.get("python") or not evaluation.get("config"):
@@ -434,6 +442,8 @@ def command(config, effective_file=None):
         options["--storage_sync"] = {
             k: storage[k] for k in ("executable", "remote", "local_root")
         }
+        if storage.get("defer_final"):
+            options["--storage_sync"]["defer_final"] = True
     if task.get("accepts_config"):
         options["--config"] = str(effective_file or "<effective.yaml>")
     cmd += task_arguments(task, options)
