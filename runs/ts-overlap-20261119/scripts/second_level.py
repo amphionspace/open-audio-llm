@@ -9,7 +9,9 @@ one still without a verdict, or judged unresolvable again, stays a gating error.
 go to `data-audit check`.
 Round 7 (README rule of 2026-12-15): items of AUDIT_DIR/user-subset.json are not triaged here; they go on the user's page
 with their original players, and the user's verdict replaces GPT's either way (unanswered = unresolvable).
-usage: second_level.py AUDIT_DIR (--gpt | --user DIR | --finalize [--user-answers FILE])"""
+--no-blind-subset (user 2026-12-15 night: listening no longer holds back the launch, blind listening when free): the
+subset items are triaged and judged like the rest.
+usage: second_level.py AUDIT_DIR (--gpt | --user DIR | --finalize [--user-answers FILE]) [--no-blind-subset]"""
 import argparse
 import json
 import subprocess
@@ -51,11 +53,12 @@ def main():
     g.add_argument("--user")
     g.add_argument("--finalize", action="store_true")
     p.add_argument("--user-answers")
+    p.add_argument("--no-blind-subset", action="store_true")
     a = p.parse_args()
     audit = Path(a.audit_dir)
     spec = json.loads((audit / "review-spec.json").read_text())
     first = json.loads((audit / "answers-gpt.json").read_text())["answers"]
-    subset = json.loads((audit / "user-subset.json").read_text())["ids"] if (audit / "user-subset.json").exists() else []
+    subset = json.loads((audit / "user-subset.json").read_text())["ids"] if (audit / "user-subset.json").exists() and not a.no_blind_subset else []
     triaged = [i for i in spec["items"] if first.get(i["id"], {}).get("choice") == UNSURE and i["id"] not in subset]
     clean = {i["id"]: audit / "clean" / f"{i['title']}.wav" for i in triaged}
     triaged_ids = [i["id"] for i in triaged]
