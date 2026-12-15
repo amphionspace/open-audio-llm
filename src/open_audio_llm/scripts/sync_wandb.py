@@ -38,9 +38,11 @@ class TrainingLogTail:
     def __init__(self):
         self.positions = {}
         self.pending = {}
+        self.histories = {}
+        self.custom = {}
 
     def check_files(self):
-        for path, (identity, offset) in self.positions.items():
+        for path, (identity, offset, _) in self.positions.items():
             try:
                 stat = path.stat()
             except FileNotFoundError:
@@ -53,6 +55,10 @@ class TrainingLogTail:
         self.pending.clear()
 
     def rows(self, path):
+        for _, row in self.numbered_rows(path):
+            yield row
+
+    def numbered_rows(self, path):
         try:
             stream = path.open("rb")
         except FileNotFoundError:
@@ -60,16 +66,17 @@ class TrainingLogTail:
         with stream:
             stat = os.fstat(stream.fileno())
             identity = (stat.st_dev, stat.st_ino)
-            previous, offset = self.positions.get(path, (None, 0))
+            previous, offset, index = self.positions.get(path, (None, 0, 0))
             if previous != identity or stat.st_size < offset:
-                offset = 0
+                offset = index = 0
             stream.seek(offset)
             for line in stream:
                 if not line.endswith(b"\n"):
                     break
-                yield json.loads(line)
+                yield index, json.loads(line)
                 offset += len(line)
-            self.positions[path] = identity, offset
+                index += 1
+            self.positions[path] = identity, offset, index
 
 
 def read_jsonl(path):
@@ -157,8 +164,21 @@ def evaluation_metrics(summary, task):
     return values
 
 
-def latest_trainer_history(training):
+def _stamp(path):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def latest_trainer_history(training, tail=None):
+    if tail is not None:
+        previous = tail.histories.get(training)
+        if previous and all(_stamp(path) == stamp for path, stamp in previous.items()):
+            return {}
     saved = training / "trainer-history.json"
+    watched = {training: _stamp(training), saved: _stamp(saved)} if tail is not None else None
     history = json.loads(saved.read_bytes()) if saved.is_file() else {}
     checkpoints = [path for path in training.glob("checkpoint-*") if re.fullmatch(r"checkpoint-\d+", path.name)]
     for checkpoint in sorted(checkpoints, key=lambda path: int(path.name.split("-")[1]), reverse=True):
@@ -166,14 +186,21 @@ def latest_trainer_history(training):
         if step < history.get("global_step", -1):
             break
         source = checkpoint / "trainer_state.json"
+        if watched is not None:
+            watched[checkpoint] = _stamp(checkpoint)
         if checkpoint.is_symlink() or source.is_symlink():
             continue
+        if watched is not None:
+            watched[source] = _stamp(source)
         try:
             state = json.loads(source.read_bytes())
         except (FileNotFoundError, json.JSONDecodeError):
             continue
         if "log_history" in state:
-            return {"global_step": step, "log_history": state["log_history"]}
+            history = {"global_step": step, "log_history": state["log_history"]}
+            break
+    if tail is not None:
+        tail.histories[training] = watched
     return history
 
 
@@ -203,7 +230,7 @@ def training_rows(training, resume_from_checkpoint, tail=None):
         match = re.fullmatch(r"checkpoint-(\d+)", source.name)
         if match and source.parent.resolve() != training.resolve():
             previous_step = int(match[1])
-    for row in latest_trainer_history(training).get("log_history", []):
+    for row in latest_trainer_history(training, tail).get("log_history", []):
         if row["step"] > previous_step:
             yield row["step"], row
 
