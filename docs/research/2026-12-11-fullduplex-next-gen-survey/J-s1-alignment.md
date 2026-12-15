@@ -35,6 +35,17 @@
 
 探针是“整段平均 + 线性读出”，只说明线性可读的信息变少，不等于思考模型用不上；但已过事先定的风险线（>1 个百分点且区间支持），S2 不能只接着训转写。
 
+## 情绪探针（E1 自然情绪列表，4 类线性探针，5 折，UA %，按组配对重抽；12-15 补测）
+
+| 特征 | 英文 | 中文 |
+|---|---:|---:|
+| 原版 AuT（复用 E1 结果） | 65.91 | 61.14 |
+| D60 末层 | 63.75（比 AuT −2.2 [−2.7, −1.4]） | 58.61（−2.5 [−3.5, −1.5]） |
+| + 未训练连接器 | 62.88 | 59.48 |
+| + 最终连接器 | 62.37（比 D60 −1.4 [−1.9, −0.8]） | 57.96（比 D60 −0.7 [−1.7, +0.4]） |
+
+自然情绪上 D60 线性可读只有约 59–64%，所以 S2 的 70% 情绪门槛定在表演类、留出说话人的测试集上，自然情绪只报告（`scratch/fd-impl/s2-plan/PLAN.md`）。连接器对情绪的损失没到 S2 方案的 2 个百分点诊断线。结果 `scratch/fd-impl/probe-e1/results-s1conn-emo/`。
+
 ## 产物
 - 连接器：`repo/oal-live-next/runs/duplex-s1-qwen4-full/tasks/run/attempts/001/artifacts/training/trained.safetensors`（= checkpoint-9005）。
 - 解码：`repo/oal-live-next/runs/duplex-s1-qwen4-final-decode-4gpu/tasks/run/attempts/001/artifacts/decode/`；打分脚本 `scratch/fd-impl/s1-data/{early_gate,ctc_protocol_score}.py`；事件探针 `scratch/fd-impl/bin/e1_{extract,probe}_conn.py`，结果 `scratch/fd-impl/probe-e1/results-s1conn-final/`。
