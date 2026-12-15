@@ -960,7 +960,9 @@ def main(argv=None):
     status_parser = cluster_parser.add_parser("status", help="show the recorded and live ACP states")
     status_parser.add_argument("--config", type=Path, required=True)
     status_parser.add_argument("--attempt", type=Path, nargs="+", required=True)
-    status_parser.add_argument("--inspect", action="store_true", help="include stale records and local recovery options")
+    detail = status_parser.add_mutually_exclusive_group()
+    detail.add_argument("--inspect", action="store_true", help="include stale records and local recovery options")
+    detail.add_argument("--brief", action="store_true", help="show job states and progress without scanning artifacts")
     guard = sub.add_parser("gpu-guard", help="per-card GPU memory cap of a shared host").add_subparsers(
         dest="operation", required=True
     )
@@ -1018,8 +1020,8 @@ def main(argv=None):
             from .cluster import inspect_jobs, job_status, run
 
             if options.operation == "status":
-                if options.inspect or len(options.attempt) > 1:
-                    results = inspect_jobs(options.config, options.attempt)
+                if options.inspect or options.brief or len(options.attempt) > 1:
+                    results = inspect_jobs(options.config, options.attempt, brief=options.brief)
                     print(json.dumps(results, ensure_ascii=False))
                     return 2 if any("query_error" in row or "inspection_error" in row for row in results) else 0
                 print(json.dumps(job_status(options.config, options.attempt[0]), ensure_ascii=False))
