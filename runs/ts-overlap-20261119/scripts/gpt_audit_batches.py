@@ -31,7 +31,9 @@ CODEX = ["/workspace/data/ts-overlap-20261119/task37-round9/plainenv.sh", "codex
 MATCH, MINOR, UNSURE = "答案与音频一致", "只有零散字词错", "听不清 / 不该进训练"
 # A first-pass 「听不清」 is only triage: it goes to the second-level review (second_level.py, task README rule of
 # 2026-12-14) and counts toward stopping only once that review keeps it a gating error.
-GATING = lambda answers: sum(v["choice"] not in (MATCH, MINOR, UNSURE) for v in answers.values())
+# Items of the user's blind subset (user-subset.json, round-7 rule of 2026-12-15) are settled by the user, not here.
+SUBSET = set()
+GATING = lambda answers: sum(v["choice"] not in (MATCH, MINOR, UNSURE) for k, v in answers.items() if k not in SUBSET)
 
 
 def main():
@@ -42,6 +44,8 @@ def main():
     p.add_argument("--max-bad", type=int, default=2)
     a = p.parse_args()
     audit = Path(a.audit_dir)
+    if (audit / "user-subset.json").exists():
+        SUBSET.update(json.loads((audit / "user-subset.json").read_text())["ids"])
     spec = json.loads((audit / "review-spec.json").read_text())
     todo = json.loads(Path(a.todo).read_text())
     by_id = {i["id"]: i for i in spec["items"]}

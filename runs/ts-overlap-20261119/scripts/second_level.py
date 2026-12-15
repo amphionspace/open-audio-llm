@@ -7,6 +7,8 @@ before use, user 2026-12-14). Every such item is reviewed once more, none skippe
 --finalize writes answers-final.json: the first-pass answers with each triaged item replaced by its second-level verdict;
 one still without a verdict, or judged unresolvable again, stays a gating error. Only this file and the two-engine answers
 go to `data-audit check`.
+Round 7 (README rule of 2026-12-15): items of AUDIT_DIR/user-subset.json are not triaged here; they go on the user's page
+with their original players, and the user's verdict replaces GPT's either way (unanswered = unresolvable).
 usage: second_level.py AUDIT_DIR (--gpt | --user DIR | --finalize [--user-answers FILE])"""
 import argparse
 import json
@@ -53,8 +55,10 @@ def main():
     audit = Path(a.audit_dir)
     spec = json.loads((audit / "review-spec.json").read_text())
     first = json.loads((audit / "answers-gpt.json").read_text())["answers"]
-    triaged = [i for i in spec["items"] if first.get(i["id"], {}).get("choice") == UNSURE]
+    subset = json.loads((audit / "user-subset.json").read_text())["ids"] if (audit / "user-subset.json").exists() else []
+    triaged = [i for i in spec["items"] if first.get(i["id"], {}).get("choice") == UNSURE and i["id"] not in subset]
     clean = {i["id"]: audit / "clean" / f"{i['title']}.wav" for i in triaged}
+    triaged_ids = [i["id"] for i in triaged]
     with_track = [i for i in triaged if clean[i["id"]].exists()]
     without = [i for i in triaged if not clean[i["id"]].exists()]
     if a.gpt:
@@ -79,10 +83,12 @@ def main():
     elif a.user:
         out = Path(a.user)
         out.mkdir(parents=True, exist_ok=True)
-        user_spec = spec | {"id": f"{spec['id']}-second", "title": "训练流听审复核：GPT 听不清的真实录音",
-                            "items": without}
+        blind = [i for i in spec["items"] if i["id"] in subset]
+        user_spec = spec | {"id": f"{spec['id']}-second", "title": "训练流听审复核：真实录音",
+                            "intro": ["建议先只听注册音和训练样本，想好注册人说了什么，再看训练答案。"] + spec["intro"],
+                            "items": blind + without}
         (out / "spec.json").write_text(json.dumps(user_spec, ensure_ascii=False, indent=1))
-        print(f"{audit.name}: {len(without)} items for the user in {out / 'spec.json'}")
+        print(f"{audit.name}: {len(blind)} blind-subset + {len(without)} triaged items for the user in {out / 'spec.json'}")
     else:
         second = {}
         for path in (audit / "answers-second-gpt.json", Path(a.user_answers) if a.user_answers else None):
@@ -92,11 +98,20 @@ def main():
         final = {}
         for k, v in first.items():
             final[k] = second[k] | {"first_pass": v} if v["choice"] == UNSURE and k in second else v
+        gpt_only = dict(final)
+        user = {}
+        if a.user_answers and Path(a.user_answers).exists():
+            data = json.loads(Path(a.user_answers).read_text())
+            user = {k: v for k, v in data.get("answers", data).items() if isinstance(v, dict) and v.get("choice")}
+        for k in subset:
+            final[k] = (user[k] if k in user else {"choice": UNSURE, "note": "盲听子集，用户未答"}) | {"gpt": first.get(k)}
         meta = json.loads((audit / "audit-meta.json").read_text())
         (audit / "answers-final.json").write_text(json.dumps({"page": meta["page"], "answers": final},
                                                              ensure_ascii=False, indent=1))
-        left = [k for k, v in first.items() if v["choice"] == UNSURE and k not in second]
-        print(f"{audit.name}: final answers for {len(final)}; triaged {len(triaged)}, still without a verdict {len(left)}")
+        left = [k for k in triaged_ids if k not in second] + [k for k in subset if k not in user]
+        gating = lambda answers: sum(v["choice"] not in ("答案与音频一致", "只有零散字词错") for v in answers.values())
+        print(f"{audit.name}: final answers for {len(final)}; triaged {len(triaged)}, blind subset {len(subset)}, "
+              f"still without a verdict {len(left)}; GPT answers gating {gating(gpt_only)}, after the user {gating(final)}")
 
 
 if __name__ == "__main__":
