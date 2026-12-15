@@ -935,9 +935,14 @@ def main(argv=None):
         "deploy",
     ):
         command_parser = sub.add_parser(action)
-        command_parser.add_argument("--config", type=Path, required=True)
+        command_parser.add_argument("--config", type=Path, required=action != "train")
         command_parser.add_argument("--dry-run", action="store_true")
         command_parser.add_argument("--resume", type=Path)
+        if action == "train":
+            diagnosis = command_parser.add_subparsers(dest="operation").add_parser(
+                "diagnose", help="inspect local training throughput and bottlenecks")
+            diagnosis.add_argument("--attempt", type=Path, required=True)
+            diagnosis.add_argument("--after-step", type=int, default=0)
     experiment_parser = sub.add_parser("experiment")
     run_parser = experiment_parser.add_subparsers(
         dest="operation", required=True
@@ -1016,6 +1021,14 @@ def main(argv=None):
     audit_check.add_argument("--answers", action="append", required=True)
     options = parser.parse_args(argv)
     try:
+        if options.action == "train":
+            if options.operation == "diagnose":
+                from .training_diagnosis import diagnose
+
+                print(json.dumps(diagnose(options.attempt, options.after_step), ensure_ascii=False, indent=2))
+                return 0
+            if not options.config:
+                parser.error("train requires --config or diagnose --attempt")
         if options.action == "cluster":
             from .cluster import inspect_jobs, job_status, run
 
