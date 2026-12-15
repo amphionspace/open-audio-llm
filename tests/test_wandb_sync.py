@@ -166,6 +166,40 @@ def test_global_performance_needs_matching_ranks_session_and_window(tmp_path):
     assert event["perf/global/slowest_rank"] == 1
 
 
+def test_guard_rates_weight_slots_across_ranks(tmp_path):
+    training = tmp_path / "training"
+    training.mkdir()
+    for rank, slots in enumerate((1, 3)):
+        row = dict(rank=rank, step=10, updates=10, session="new", world_size=2, samples=slots,
+                   audio_seconds=10, interval_wall_s=1, batch_fetch_fraction=0, enrollment_slots=slots,
+                   enrollment_guard=rank, enrollment_snr_clean=slots,
+                   **{"enrollment_source/meeting/slots": slots, "enrollment_source/meeting/guard": rank})
+        (training / f"performance-rank{rank}.jsonl").write_text(json.dumps(row) + "\n")
+    event = collect_events(tmp_path)["global-performance:10"]
+    assert event["perf/global/enrollment_guard_rate"] == event["perf/global/enrollment_source/meeting/guard_rate"] == 0.25
+    assert event["perf/global/enrollment_snr_clean"] == 4
+    assert "perf/global/enrollment_sir_clamp_rate" not in event
+
+
+def test_custom_jsonl_indices_survive_live_polls_and_full_pass(tmp_path):
+    from open_audio_llm.run_tracking import collect_metrics
+
+    path = tmp_path / "metrics.jsonl"
+    config = {"task": {"kind": "train"}, "tracking": {"metrics": [
+        {"file": str(path), "format": "jsonl", "prefix": name} for name in ("first", "second")]}}
+    tail = TrainingLogTail()
+    path.write_text('{"value":1}\n{"value":')
+    events = collect_metrics(config, tail=tail)
+    assert set(events) == {"first:0", "second:0"} and not collect_metrics(config, tail=tail)
+    with path.open("a") as stream:
+        stream.write("2}\n")
+    added = collect_metrics(config, tail=tail)
+    assert set(added) == {"first:1", "second:1"}
+    assert events | added == collect_metrics(config)
+    path.write_text('{"value":3}\n')
+    assert collect_metrics(config, tail=tail) == collect_metrics(config)
+
+
 def test_parallel_trainers_keep_independent_histories_at_the_same_step(tmp_path):
     from open_audio_llm.run_tracking import collect_metrics
 
@@ -187,6 +221,11 @@ def test_parallel_trainers_keep_independent_histories_at_the_same_step(tmp_path)
         "validation:seed0:50": {"global_step": 50, "validation/seed0/loss": 1.2},
         "validation:seed1:50": {"global_step": 50, "validation/seed1/loss": 0.8},
     }
+    tail = TrainingLogTail()
+    assert collect_metrics(config, tail=tail) == collect_metrics(config)
+    assert collect_metrics(config, tail=tail) == {}
+    (training / "seed1/checkpoint-100/trainer_state.json").write_text('{"log_history":[{"step":100,"loss":0.7}]}')
+    assert set(collect_metrics(config, tail=tail)) == {"train:seed1:100"}
     (training / "logging.jsonl").write_text('{"global_step/max_steps":"50/100","loss":0.5}\n')
     assert collect_metrics(config) == {"train:50": {"global_step": 50, "train/loss": 0.5}}
 

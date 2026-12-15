@@ -58,8 +58,10 @@ def test_collator_counts_actual_samples_and_strips_metadata():
         'dataset_id': 'speech', 'audio_seconds': d, 'decode_s': .01,
         'wave_augment_s': .02, 'encode_s': .03, 'prepare_s': .07,
     }} for d in (1.0, 2.0)]
+    rows[0]['_performance'].update(enrollment_slots=1, enrollment_guard=1)
     result = PerformanceCollator(collate)(rows)
     meta = result['_performance']
+    assert meta['enrollment_source/speech/slots'] == meta['enrollment_source/speech/guard'] == 1
     assert meta['samples'] == 2 and meta['audio_seconds'] == 3
     assert meta['tokens'] == 5 and meta['tokens_capacity'] == 6
     assert meta['supervised_tokens'] == 3 and meta['sources'] == {'speech': 2}

@@ -45,23 +45,22 @@ def collect_metrics(config, *, tail=None):
                 and not (training / "trainer-history.json").exists() and not any(training.glob("checkpoint-*"))):
             for log in sorted(training.glob("*/train.log")):
                 if log.is_file() and not log.parent.is_symlink():
-                    events.update(training_events(log.parent, resume, name=log.parent.name))
+                    events.update(training_events(log.parent, resume, name=log.parent.name, tail=tail))
     for source in config["tracking"].get("metrics", []):
         path = Path(source["file"])
         if not path.exists():
             continue
         if source.get("format") == "jsonl":
-            rows = [
-                json.loads(line)
-                for line in path.read_bytes().splitlines(keepends=True)
-                if line.endswith(b"\n")
-            ]
+            from .scripts.sync_wandb import TrainingLogTail
+
+            reader = TrainingLogTail() if tail is None else tail.custom.setdefault(source.get("prefix"), TrainingLogTail())
+            rows = reader.numbered_rows(path)
         else:
             try:
-                rows = [json.loads(path.read_text())]
+                rows = [(0, json.loads(path.read_text()))]
             except json.JSONDecodeError:
                 continue
-        for i, row in enumerate(rows):
+        for i, row in rows:
             values = numeric_tree(row, source.get("prefix", "result"))
             key = source.get("prefix", "result") + ":" + str(i)
             events[key] = values
