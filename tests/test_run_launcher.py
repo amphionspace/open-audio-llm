@@ -1326,6 +1326,35 @@ def test_cluster_status_reports_tracking_without_exposing_the_backfill_command(
     assert result["backfill_eligible"] is eligible
 
 
+def test_train_diagnose_uses_matching_windows_and_reports_evidence(tmp_path, capsys):
+    training = tmp_path / "artifacts/training"
+    (training / "checkpoint-10").mkdir(parents=True)
+    (tmp_path / "status.json").write_text(json.dumps({"started": "new", "execution": "running"}))
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    (logs / "progress-rank0.json").write_text(json.dumps(dict(
+        rank=0, world_size=2, session="new", step=20, phase="training", timestamp=1)))
+    (training / "gpu.csv").write_text("timestamp,index,uuid,utilization\nnow, 0, uuid, 50\n")
+    for rank in range(2):
+        row = dict(session="new", world_size=2, updates=10, rank=rank, audio_seconds=10, tokens=5 + 5 * rank,
+                   tokens_capacity=10, batch_fetch_fraction=0.3, interval_wall_s=1 + rank)
+        rows = [dict(row, step=10), dict(row, step=20, interval_wall_s=4), dict(row, step=30, updates=rank + 1),
+                dict(row, session="old", step=10, interval_wall_s=100)]
+        (training / f"performance-rank{rank}.jsonl").write_text(
+            "".join(json.dumps(item) + "\n" for item in rows) + '{"step":')
+    args = ["train", "diagnose", "--attempt", str(tmp_path)]
+    assert main(args) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["complete_windows"] == 2 and result["skipped_windows"] == 2
+    assert result["audio_seconds_per_s"] == pytest.approx(40 / 6)
+    assert result["tokens_padding_fraction"] == 0.25
+    assert result["post_checkpoint_time_ratio"] == 2
+    assert {"high_batch_fetch_time", "uneven_rank_tokens", "high_tokens_padding", "missing_heartbeats",
+            "slow_windows_after_checkpoint", "low_device_utilization_check_cuda_trace"} <= set(result["findings"])
+    assert main([*args, "--after-step", "20"]) == 0
+    assert "no_complete_rank_window" in json.loads(capsys.readouterr().out)["findings"]
+
+
 def test_cluster_brief_batches_known_jobs_and_describes_missing_entries(tmp_path, monkeypatch, capsys):
     path, _ = cluster_recipe(tmp_path)
     attempts = [tmp_path / str(number) for number in range(3)]
