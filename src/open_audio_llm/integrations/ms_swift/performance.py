@@ -66,6 +66,12 @@ class PerformanceCollator:
         totals["samples"] = len(rows)
         for key in {k for m in metadata for k in m if k.startswith("enrollment_")}:
             totals[key] = sum(m.get(key, 0) for m in metadata)
+        for item in metadata:
+            if item.get("enrollment_slots"):
+                prefix = f"enrollment_source/{item['dataset_id']}"
+                for field in ("slots", "guard"):
+                    key = f"{prefix}/{field}"
+                    totals[key] = totals.get(key, 0) + item.get(f"enrollment_{field}", 0)
         totals["prepare_max_s"] = max(m["prepare_s"] for m in metadata)
         totals["sources"] = dict(Counter(m["dataset_id"] for m in metadata))
         for name, mask in (("tokens", batch.get("attention_mask")),
