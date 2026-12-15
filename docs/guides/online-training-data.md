@@ -182,6 +182,29 @@ accumulation` 个批次成一组，奇数个微批倒序分给各 rank，各 ran
 `--reset_catalog_sampler true`。
 `sorted` 的全局批次顺序还取决于 `world_size`。已有非零采样游标时，即使配置了
 `catalog_sampler_migration` 也不能直接换卡续训；需保持原卡数，或明确重置采样计划。
+
+对使用紧凑序列训练、不同来源文本长度差异大的配方，可选用 `batching.rank_balance`。
+按本配方的训练记录估算每秒音频 token 数和每个 `dataset_id` 的非音频 token 中位数，
+下方数值仅作示例。未列出的来源按零个文本 token 估计。
+
+```yaml
+batching:
+  packing: sorted
+  accumulation: 2
+  max_samples: 12
+  max_duration: 480
+  rank_balance:
+    audio_tokens_per_second: 13.05
+    text_tokens:
+      example-asr: 35
+      example-hotword: 164
+```
+
+每步保留第一轮分配，之后每轮把预计 token 较多的完整微批分给累计负载较低的 rank。
+只有预计最重 rank 的总负载下降时才采用新分配。每轮的全局样本、批次内容和增强种子保持不变。
+要求 `accumulation >= 2`，`batch_merge` 和 `merge_window` 均为 1。此项默认关闭，
+开启或调整参数会改变采样器签名。估计值有误差，推广前需用同配方对比实际吞吐和显存峰值。
+
 同一训练 batch 始终保持相同音频槽位数，collator 补齐时间轴。
 不设置时长预算时，使用固定条数上限，仍按槽位分组。
 

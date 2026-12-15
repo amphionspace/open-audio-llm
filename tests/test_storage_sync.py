@@ -178,6 +178,64 @@ def test_checkpoints_move_to_storage_and_handoff_points_at_remote(tmp_path):
     assert [r["resume_state"] for r in records] == [False, False, True]
 
 
+def test_cpu_finalization_keeps_local_state_until_verified(tmp_path, monkeypatch):
+    from open_audio_llm import cli
+
+    storage, bucket = fake_storage(tmp_path)
+    path = recipe(tmp_path, storage)
+    attempt = tmp_path / "runs/prepare/attempts/001"
+    training = attempt / "artifacts/training"
+    checkpoint = save(training, 2)
+    handoff = attempt / "artifacts/delivery.json"
+    (attempt / "logs").mkdir()
+    config = load_config(path, attempt)
+    config["storage"]["defer_final"] = True
+    config["task"]["arguments"] = {"--checkpoint_handoff": str(handoff)}
+    callback = CheckpointUploadCallback(config["storage"])
+    delivery = CheckpointHandoffCallback(handoff, base_model="base", tuner_type="lora", uploads=callback)
+    args = SimpleNamespace(output_dir=str(training))
+    state = SimpleNamespace(is_world_process_zero=True, best_model_checkpoint=None, global_step=2, max_steps=2)
+    monkeypatch.setattr(cli, "now", lambda: "this-run")
+    monkeypatch.setenv("OPEN_AUDIO_LLM_TRAINING_SESSION", "this-run")
+    for handler in (callback, delivery):
+        handler.on_save(args, state, None)
+        handler.on_train_end(args, state, None)
+    assert cli.execute(config, attempt) == 0
+    assert not bucket.exists() and json.loads(handoff.read_text())["checkpoint_remote"] is None
+    assert cli.read_status(attempt)["storage"]["pending_checkpoint"] == "checkpoint-2"
+    finalize = ["storage", "finalize", "--config", str(path)]
+    optimizer = checkpoint / "optimizer.pt"
+    optimizer.rename(checkpoint / "moved")
+    assert main(finalize) == 2 and not bucket.exists()
+    (checkpoint / "moved").rename(optimizer)
+    monkeypatch.setenv("FAKE_AB_FAIL", "unreachable")
+    assert main(finalize) == 1 and optimizer.is_file()
+    assert cli.read_status(attempt)["storage"]["pending_checkpoint"] == "checkpoint-2"
+    monkeypatch.delenv("FAKE_AB_FAIL")
+    assert main(finalize) == 0 and not checkpoint.exists()
+    assert (bucket / optimizer.relative_to(tmp_path)).read_text() == "optimizer 2"
+    assert json.loads(handoff.read_text())["checkpoint_remote"].endswith("/checkpoint-2")
+    assert "pending_checkpoint" not in cli.read_status(attempt)["storage"]
+    assert main(finalize) == 0
+
+
+def test_deferred_final_does_not_archive_best_optimizer(tmp_path):
+    storage, bucket = fake_storage(tmp_path)
+    output = tmp_path / "training"
+    callback = CheckpointUploadCallback({**storage, "defer_final": True})
+    args = SimpleNamespace(output_dir=str(output))
+    best = save(output, 1)
+    state = SimpleNamespace(is_world_process_zero=True, best_model_checkpoint=str(best), global_step=1, max_steps=2)
+    callback.on_save(args, state, None)
+    final = save(output, 2)
+    state.global_step = 2
+    callback.on_save(args, state, None)
+    callback.on_train_end(args, state, None)
+    assert not best.exists() and (bucket / "training/checkpoint-1/adapter_model.safetensors").is_file()
+    assert not (bucket / "training/checkpoint-1/optimizer.pt").exists()
+    assert (final / "optimizer.pt").is_file() and not (bucket / "training/checkpoint-2").exists()
+
+
 def test_failed_upload_keeps_local_checkpoint(tmp_path, monkeypatch):
     storage, _ = fake_storage(tmp_path)
     monkeypatch.setenv("FAKE_AB_FAIL", "unreachable")
@@ -675,6 +733,15 @@ def test_training_command_receives_storage_from_yaml(tmp_path):
     path.write_text(yaml.safe_dump(config))
     cmd = command(load_config(path))
     assert json.loads(cmd[cmd.index("--storage_sync") + 1]) == storage
+    config["storage"]["defer_final"] = True
+    path.write_text(yaml.safe_dump(config))
+    with pytest.raises(ValueError, match="defer_final"):
+        load_config(path)
+    config["task"].update(module="open_audio_llm.integrations.ms_swift.train",
+                          arguments={"--output_dir": {"path": "{attempt}/artifacts/training"}})
+    path.write_text(yaml.safe_dump(config))
+    cmd = command(load_config(path, tmp_path / "001"))
+    assert json.loads(cmd[cmd.index("--storage_sync") + 1])["defer_final"] is True
 
 
 def test_readme_shows_the_delivered_checkpoint_location(tmp_path):

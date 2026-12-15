@@ -40,7 +40,8 @@ class CheckpointUploadCallback(TrainerCallback):
         if self.worker is None:
             self.worker = threading.Thread(target=self._drain, name="checkpoint-upload", daemon=True)
             self.worker.start()
-        self.queue.put(checkpoint)
+        if not self.storage.get("defer_final") or state.global_step != state.max_steps:
+            self.queue.put(checkpoint)
 
     def _upload(self, checkpoint, resume_state):
         record = {"checkpoint": str(checkpoint), "remote": remote_path(checkpoint, self.storage),
@@ -77,6 +78,17 @@ class CheckpointUploadCallback(TrainerCallback):
             return
         self.queue.put(None)
         self.worker.join()
+        if self.storage.get("defer_final"):
+            from open_audio_llm.cli import write_json
+            from open_audio_llm.storage import checkpoint_manifest
+
+            self.uploaded.pop(self.latest, None)
+            write_json(self.latest.parent / "deferred-checkpoint.json", {
+                "session": os.environ.get("OPEN_AUDIO_LLM_TRAINING_SESSION"),
+                "name": self.latest.name, "files": checkpoint_manifest(self.latest),
+            })
+            self._remove_confirmed({self.latest})
+            return
         if self.latest.is_dir():
             self.uploaded.pop(self.latest, None)
             # The final checkpoint keeps its optimizer state so training can continue from storage.

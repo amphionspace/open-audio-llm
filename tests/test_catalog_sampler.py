@@ -398,6 +398,56 @@ def test_sorted_packing_gives_ranks_of_one_update_equal_cost():
     assert sum(imbalance) / len(imbalance) < 1.15
 
 
+@pytest.mark.parametrize("accumulation", [2, 3])
+def test_rank_balance_preserves_each_update_and_resume(accumulation):
+    sources = [{"dataset_id": "short"}, {"dataset_id": "prompt"}]
+    batching = {"max_samples": 2, "buffer_size": 21, "packing": "sorted", "accumulation": accumulation}
+    baseline = dataset(sources, [92, 92], batching=batching)
+    balance = {"audio_tokens_per_second": 10, "text_tokens": {"prompt": 160}}
+    balanced = dataset(sources, [92, 92], batching={**batching, "rank_balance": balance})
+    world = 4
+
+    def plans(data):
+        return [list(CatalogBatchSampler(data, world_size=world, rank=rank)) for rank in range(world)]
+
+    def peak(update):
+        return max(sum(10 + 160 * (index >= 92) for batch in rank for _, index, _ in batch) for rank in update)
+
+    original, actual = plans(baseline), plans(balanced)
+    assert [len(rank) for rank in actual] == [len(rank) for rank in original]
+    improved = 0
+    for start in range(0, len(actual[0]), accumulation):
+        before = [rank[start:start + accumulation] for rank in original]
+        after = [rank[start:start + accumulation] for rank in actual]
+        for current, previous in zip(zip(*after), zip(*before)):
+            assert sorted(current) == sorted(previous)
+        assert peak(after) <= peak(before)
+        improved += peak(after) < peak(before)
+    assert improved > 0
+    for rank, expected in enumerate(actual):
+        sampler = CatalogBatchSampler(balanced, world_size=world, rank=rank)
+        for _ in range(accumulation):
+            sampler.mark_consumed()
+        resumed = CatalogBatchSampler(balanced, world_size=world, rank=rank)
+        resumed.load_state_dict(sampler.state_dict())
+        assert list(resumed) == expected[accumulation:]
+        with pytest.raises(ValueError, match="Cannot resume"):
+            sampler.load_state_dict(CatalogBatchSampler(baseline, world_size=world, rank=rank).state_dict())
+
+
+@pytest.mark.parametrize("override", [
+    {"packing": "buckets"}, {"accumulation": 1}, {"batch_merge": 2},
+    {"rank_balance": {"audio_tokens_per_second": 0, "text_tokens": {"asr": 10}}},
+    {"rank_balance": {"audio_tokens_per_second": 10, "text_tokens": {"missing": 10}}},
+    {"rank_balance": {"audio_tokens_per_second": 10, "text_tokens": {"asr": -1}}},
+])
+def test_rank_balance_rejects_invalid_recipe(override):
+    balance = {"audio_tokens_per_second": 10, "text_tokens": {"asr": 10}}
+    batching = {"packing": "sorted", "accumulation": 2, "rank_balance": balance, **override}
+    with pytest.raises(ValueError, match="rank_balance"):
+        CatalogBatchSampler(dataset([{"dataset_id": "asr"}], [8], batching=batching))
+
+
 def test_sorted_packing_rejects_unknown_mode():
     with pytest.raises(ValueError, match="packing"):
         CatalogBatchSampler(dataset([{}], [4], batching={"packing": "random"}))

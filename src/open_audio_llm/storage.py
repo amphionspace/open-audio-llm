@@ -27,6 +27,23 @@ def check(storage):
             raise ValueError(f"storage.{key} is required")
     if ":" not in storage["remote"]:
         raise ValueError("storage.remote must be bucket:prefix")
+    if not isinstance(storage.get("defer_final", False), bool):
+        raise ValueError("storage.defer_final must be a boolean")
+
+
+def checkpoint_manifest(checkpoint):
+    from .run_inspection import _weights
+
+    if checkpoint.is_symlink() or not _weights(checkpoint):
+        raise ValueError(f"Missing checkpoint weights or shards: {checkpoint}")
+    files = {}
+    for path in checkpoint.rglob("*"):
+        if path.is_symlink():
+            raise ValueError(f"Cannot defer a symlink in a checkpoint: {path}")
+        if path.is_file():
+            info = path.stat()
+            files[str(path.relative_to(checkpoint))] = [info.st_size, info.st_mtime_ns]
+    return files
 
 
 def remote_path(local, storage):
