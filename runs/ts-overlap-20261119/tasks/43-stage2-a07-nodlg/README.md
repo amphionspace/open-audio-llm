@@ -238,3 +238,4 @@
   - 起训检查用 d3f315df 的独立检出 `oal-main-launch`，共享 main 检出没动。
 - **换种子对照**：seed2 和主跑配方相同、数据冻结相同（d16d36f2），只换训练种子（20261216）。
 - **下一轮冻结时处理（12-16 lead 转 s2-data 发现）**：任务 43 两份数据配置里的 MUSAN 噪声行没有挂任务 35 的名单，有 13 段听得清人声的噪声仍被当作空目标训练。s2-data 判断影响很小，这次训练不改。
+- **下一轮冻结时接入（12-16 数据线登记）**：emilia2_dialog 整窗比对名单（两个人的答案里都没有的话）`exclude_records_unlabeled_speech_r6`（`emilia2_dialog@dialog-turn-taking-20261013-enroll-final-v4-20261127`，audio-data-contract #498 / 5907f3a），共 10,558 条，训练集 train_2spk 3,538、train_3spk 2,823、train_neg 3,703；可和宽名单叠加（重 1,377 条）。抽查只看了文字没人听：中文约 9/10 确实漏写，英文约一半。细节见数据目录 `RESULT-round6.md` 第 2b 节。这次训练不改。
