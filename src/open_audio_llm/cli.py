@@ -43,7 +43,7 @@ from .run_config import (
     resolve_data_paths,
     with_credentials,
 )
-from .storage import StorageError, archive_checkpoints, preflight_problems, push, remote_path, restored_input
+from .storage import StorageError, archive_checkpoints, checkpoint_manifest, preflight_problems, push, remote_path, restored_input
 
 # W&B is only a record (user, 2026-12-04): a recorder that cannot reach W&B never fails, stops or delays the run. A dead
 # recorder is restarted this often; it resumes the same W&B run and uploads what it has not seen from the saved logs.
@@ -94,6 +94,8 @@ def storage_line(status):
     storage = status.get("storage")
     if not storage:
         return ""
+    if storage.get("pending_checkpoint") and not (storage.get("problem") or storage.get("checkpoint_problems")):
+        return f"最终 checkpoint 待 CPU 归档 `{storage['pending_checkpoint']}`。\n\n"
     problems = [storage["problem"]] if "problem" in storage else []
     problems += [p["problem"] for p in storage.get("checkpoint_problems", [])]
     if not problems:
@@ -224,7 +226,7 @@ def sync_attempt(attempt, storage, status, *, checkpoints=()):
             raise ValueError("Checkpoint handoff is missing from the attempt")
     previous = status.get("storage", {})
     status["storage"] = {"remote": remote}
-    if previous.get("remote") == remote:
+    if previous.get("remote") == remote and not previous.get("pending_checkpoint"):
         failed = previous.get("checkpoint_problems", [])
     else:
         latest = {
@@ -255,6 +257,8 @@ def sync_attempt(attempt, storage, status, *, checkpoints=()):
         status["storage"]["problem"] = exc.problem
     if failed:
         status["storage"]["checkpoint_problems"] = failed
+    if previous.get("pending_checkpoint") and (failed or "problem" in status["storage"]):
+        status["storage"]["pending_checkpoint"] = previous["pending_checkpoint"]
     line = storage_line(status).strip()
     if "problem" in status["storage"] or failed:
         print(line, file=sys.stderr)
@@ -268,6 +272,8 @@ def sync_attempt(attempt, storage, status, *, checkpoints=()):
                 print(f"对象存储：{name} 同步失败：{exc}", file=sys.stderr)
                 status["storage"].pop("synced", None)
                 status["storage"]["problem"] = exc.problem
+                if previous.get("pending_checkpoint"):
+                    status["storage"]["pending_checkpoint"] = previous["pending_checkpoint"]
                 write_json(attempt / "status.json", status)
                 update_readme(attempt / "README.md", status)
     return "problem" not in status["storage"] and not failed
@@ -631,6 +637,12 @@ def execute(config, attempt):
         handoff = config["task"].get("arguments", {}).get("--checkpoint_handoff")
         if handoff and Path(handoff).is_file():
             status["checkpoint_handoff"] = handoff_summary(json.loads(Path(handoff).read_text()))
+        if code == 0 and storage and storage.get("defer_final"):
+            marker = attempt / "artifacts/training/deferred-checkpoint.json"
+            if marker.is_file():
+                pending = json.loads(marker.read_text())
+                if pending["session"] == status["started"]:
+                    status["storage"] = {"remote": remote_path(attempt, storage), "pending_checkpoint": pending["name"]}
         status["execution"] = "completed" if code == 0 else "failed"
     except (
         OSError,
@@ -686,7 +698,7 @@ def execute(config, attempt):
         inputs.close()
         write_json(attempt / "status.json", status)
         update_readme(attempt / "README.md", status)
-        if storage:
+        if storage and not status.get("storage", {}).get("pending_checkpoint"):
             sync_attempt(attempt, storage, status)
         print(
             json.dumps(
@@ -822,7 +834,7 @@ def experiment(options):
     return 0
 
 
-def storage_sync(config_path, attempt):
+def storage_sync(config_path, attempt, *, pending_only=False):
     """Upload an existing attempt, then drop local checkpoints the upload confirmed."""
     config_path, attempt = config_path.absolute(), attempt.absolute()
     raw = yaml.safe_load(config_path.read_text())
@@ -834,7 +846,18 @@ def storage_sync(config_path, attempt):
         raise ValueError("The config has no storage section")
     with idle_task_lock(config_path, directory, attempt), attempt_lock(attempt):
         status = read_status(attempt)
+        pending = status.get("storage", {}).get("pending_checkpoint")
+        if pending_only and not pending:
+            return 0
         checkpoints = archive_checkpoints(attempt)
+        if pending:
+            training = attempt / "artifacts/training"
+            marker = json.loads((training / "deferred-checkpoint.json").read_text())
+            checkpoint = training / pending
+            if (status["execution"] != "completed" or status["storage"]["remote"] != remote_path(attempt, storage)
+                    or marker["session"] != status["started"] or marker["name"] != pending
+                    or checkpoint not in checkpoints or marker["files"] != checkpoint_manifest(checkpoint)):
+                raise ValueError("Deferred checkpoint or archive destination changed. Kept local files.")
         if not sync_attempt(attempt, storage, status, checkpoints=checkpoints):
             return 1
         for checkpoint, original in checkpoints.items():
@@ -842,6 +865,17 @@ def storage_sync(config_path, attempt):
                 shutil.rmtree(checkpoint)
     print(json.dumps({"attempt": str(attempt), "storage": status["storage"]}, ensure_ascii=False))
     return 0
+
+
+def finalize_pending(config_path):
+    raw = yaml.safe_load(config_path.read_text())
+    directory = Path(absolute(raw["recording"]["attempts_dir"]["path"], config_path.absolute().parent))
+    code = 0
+    for attempt in sorted(directory.glob("[0-9]*")):
+        if attempt.name.isdigit() and read_status(attempt).get("storage", {}).get("pending_checkpoint"):
+            if storage_sync(config_path, attempt, pending_only=True):
+                code = 1
+    return code
 
 
 def gpu_guard_command(options):
@@ -953,6 +987,8 @@ def main(argv=None):
     run_parser.add_argument("--dry-run", action="store_true")
     storage = sub.add_parser("storage").add_subparsers(dest="operation", required=True)
     sync_parser = storage.add_parser("sync")
+    finalize = storage.add_parser("finalize", help="archive pending final checkpoints from a CPU host")
+    finalize.add_argument("--config", type=Path, required=True)
     sync_parser.add_argument("--config", type=Path, required=True)
     sync_parser.add_argument("--attempt", type=Path, required=True)
     inspect_parser = storage.add_parser("inspect", help="report local disk usage and checkpoint state without writing")
@@ -1041,6 +1077,8 @@ def main(argv=None):
                 return 0
             return run(options.attempt)
         if options.action == "storage":
+            if options.operation == "finalize":
+                return finalize_pending(options.config)
             if options.operation == "inspect":
                 from .run_inspection import inspect_storage
 
