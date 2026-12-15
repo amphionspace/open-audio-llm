@@ -6,6 +6,7 @@ import hashlib
 import json
 import math
 import random
+from bisect import bisect_right
 from itertools import islice
 
 from torch.utils.data import Sampler
@@ -29,6 +30,7 @@ class CatalogBatchSampler(Sampler):
             "merge_window",
             "packing",
             "accumulation",
+            "rank_balance",
         }
         if unknown:
             raise ValueError(f"Unknown batching options: {sorted(unknown)}")
@@ -61,6 +63,24 @@ class CatalogBatchSampler(Sampler):
                 raise ValueError(f"batching.{name} must be a positive integer")
         if self.merge_window % self.batch_merge:
             raise ValueError("batching.merge_window must be divisible by batch_merge")
+        self.rank_balance = self.options.get("rank_balance")
+        if self.rank_balance is not None:
+            if self.packing != "sorted" or self.merge_window != 1 or self.accumulation < 2:
+                raise ValueError("batching.rank_balance requires sorted packing, no merging and accumulation >= 2")
+            if not isinstance(self.rank_balance, dict) or set(self.rank_balance) != {"audio_tokens_per_second", "text_tokens"}:
+                raise ValueError("batching.rank_balance requires audio_tokens_per_second and text_tokens")
+            rate = self.rank_balance["audio_tokens_per_second"]
+            text = self.rank_balance["text_tokens"]
+            if type(rate) not in (int, float) or not math.isfinite(rate) or rate <= 0:
+                raise ValueError("rank_balance.audio_tokens_per_second must be positive and finite")
+            if not isinstance(text, dict) or not text or any(
+                type(value) not in (int, float) or not math.isfinite(value) or value < 0 for value in text.values()
+            ):
+                raise ValueError("rank_balance.text_tokens must map dataset IDs to nonnegative token counts")
+            if set(text) - {source["dataset_id"] for source in dataset.sources}:
+                raise ValueError("Unknown dataset ID in rank_balance.text_tokens")
+            self._source_ends = [indices.stop for indices in dataset.source_ranges]
+            self._text_seconds = [text.get(source["dataset_id"], 0) / rate for source in dataset.sources]
         if self.max_duration is not None and (
             not math.isfinite(self.max_duration) or self.max_duration <= 0
         ):
@@ -310,6 +330,28 @@ class CatalogBatchSampler(Sampler):
             rng.shuffle(groups)
         return [batch for group in groups for batch in group]
 
+    def _balance_ranks(self, batches):
+        """Redistribute intact microbatches within each actual optimizer update."""
+        width = self.world_size
+        size = width * self.accumulation
+        for start in range(0, len(batches), size):
+            update = batches[start:start + size]
+            if len(update) <= width:
+                break
+            costs = [sum(self.durations[index] + self._text_seconds[bisect_right(self._source_ends, index)]
+                         for _, index, _ in batch) for batch in update]
+            previous = max(sum(costs[rank::width]) for rank in range(width))
+            loads = costs[:width]
+            candidate = update.copy()
+            for offset in range(width, len(update), width):
+                ranks = sorted(range(width), key=loads.__getitem__)
+                order = sorted(range(offset, offset + width), key=costs.__getitem__, reverse=True)
+                for rank, index in zip(ranks, order):
+                    candidate[offset + rank] = update[index]
+                    loads[rank] += costs[index]
+            if max(loads) < previous:
+                batches[start:start + len(update)] = candidate
+
     def _batches(self):
         if self._plan is not None:
             return self._plan
@@ -365,6 +407,8 @@ class CatalogBatchSampler(Sampler):
             raise ValueError(
                 "No complete distributed batch; disable batching.drop_last or select more samples"
             )
+        if self.rank_balance is not None and self.world_size > 1:
+            self._balance_ranks(result)
         self._plan = result[self.rank :: self.world_size]
         return self._plan
 
