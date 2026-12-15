@@ -65,6 +65,21 @@ def test_failed_listening_audit_blocks(tmp_path):
     assert any("audit failed" in p for p in ds.stream_problems(stream(gen, audit={"path": str(out / "audit.json")})))
 
 
+def test_a_stated_waiver_replaces_the_listening_audit(tmp_path):
+    gen = generator(tmp_path)
+    offline = {"name": "ce", "online": False, "construction": "real_recording",
+               "text_source": "machine", "answer": "other"}
+    assert any("listening audit" in p for p in ds.stream_problems(offline))
+    reason = "founder decided: listening before launch is diagnostic only"
+    assert ds.stream_problems({**offline, "audit": {"waiver": reason}}) == []
+    assert any("audit.waiver" in p for p in ds.stream_problems({**offline, "audit": {"waiver": "short"}}))
+    out, _ = audit(tmp_path, gen, bad=2)
+    mixed = {"path": str(out / "audit.json"), "waiver": reason}  # a failed audit cannot hide behind a waiver
+    assert any("audit.waiver" in p for p in ds.stream_problems({**offline, "audit": mixed}))
+    online = ds.stream_problems(stream(gen, audit={"waiver": reason}))
+    assert not any("listening audit" in p for p in online) and any("gain on real data" in p for p in online)
+
+
 def test_answers_are_bound_to_one_render(tmp_path):
     gen = generator(tmp_path)
     first, result = audit(tmp_path, gen)

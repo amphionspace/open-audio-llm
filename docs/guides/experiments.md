@@ -156,6 +156,7 @@ evidence: {record: {path: evidence.yaml}}   # 或 {waiver: "为什么这一轮�
 - **声明**：训练配置的 `data_streams` 列出 `data.config` 以外每条产生 loss 的流（训练器自己读的 CE / 回放配置、在线生成流），写 `online`、`construction`（`real_recording` / `real_conversation` / `concatenated` / `tts` / `simulated_mix` / `unknown`，与 audio-data-contract 来源字段同词）、`text_source`、`answer`（`asr_all` / `ts_target` / …）；在线流写 `generator.files` 和它们的 `sha256`。训练器读的数据配置写在流的 `data_config`。
 - **启动检查**（流的声明在 `run_config.load_config` 查；数据来源风险在训练器启动前对冻结的数据配置查）：
   - 在线流、拼接 / TTS / 模拟构造、非人工文本的流，必须带通过的抽样听审 `audit`，而且听审绑定的生成器哈希就是当前代码；
+    - 也可以像 `evidence` 一样写豁免 `audit: {waiver: "为什么这条流不带通过的听审起训"}`（只写这一项，理由至少 10 个字），理由随 `effective.yaml` 记进训练记录；不写就照常要求通过的听审。豁免只免听审，生成器、`real_benefit`、来源风险等其余检查照旧；
   - 拼接 / TTS / 模拟构造的流，还必须带 `real_benefit`：在**非模拟**集上 `open-audio-llm evidence effect` 判为 supported 的收益；集子的来源由 audio-data-contract 判定，未声明的不算真实；
   - 训练器自己读的数据配置（写在任务参数里的 CE / 回放配置等）必须在 `data_streams` 里声明，漏一个就拒绝；
   - 原样沿用已完成训练的流写 `carried_from: {path: 那次执行的 effective.yaml}`，免去“真实数据收益”证明，听审照做。按同名流核对构造方式、标注、数据配置和生成器哈希。只有离线流能引用没有流声明的历史记录，数据配置路径须与当时的训练输入完全相同。`derived_from` 只允许“删减”：去掉加噪或空目标来源（逐项删，不能重复加权，空目标来源不能删空），扩大噪声排除范围，或让训练来源只采旧配置采过的记录——同一版本的排除名单只增、包含名单只减（截断到固定条数的来源不能改）；换版本须是注册表登记为直接派生（`derived_from`）的 recordings + supervisions 版本，留下的每条记录在旧版本里也采得到，录音、标注和训练读的字段都原样，只能加 `verbatim` 这类派生判定（`DERIVATION_ANNOTATIONS`），语言列表须相同；带注册音的记录、有留出键（source keys）或 think 表时不能换版本。改了文字的记录要先排除。名单和配置里的相对路径按各自目录解析后比较。启动检查逐条比对两版清单，大来源要一两分钟。其他改动（新数据、权重、增强、换噪声、新标签）都算新流。
