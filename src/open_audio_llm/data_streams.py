@@ -271,8 +271,8 @@ def _carried(stream):
 
 
 def _derived_problem(old_path, new_path):
-    """A derived data config may only take things away: drop noise or non-speech sources, exclude more datasets from
-    noise, or let a training source sample fewer of the records it sampled before (a longer exclude list, a shorter
+    """A derived data config may only take things away: drop noise or non-speech sources or exclude more of their files,
+    exclude more datasets from noise, or let a training source sample fewer of the records it sampled before (a longer exclude list, a shorter
     include list, or a registered derivative version whose kept records are the old ones unchanged). Anything else
     (other data, weights, other augmentation, added or replaced noise, new labels) makes it a new stream."""
     try:
@@ -282,14 +282,22 @@ def _derived_problem(old_path, new_path):
         return f"cannot compare {new_path} with {old_path} ({type(exc).__name__}: {exc})"
 
 
+def _fewer_media(a, b, key):
+    """Source entry b is a excluding more of its files: equal apart from a longer exclude_media list."""
+    rest = lambda e: key({k: v for k, v in e.items() if k != "exclude_media"})
+    if rest(a) != rest(b) or not b.get("exclude_media"):
+        return False
+    # Read as the trainer reads them (paths already resolved where read_data_config resolves them).
+    listed = lambda e: set(Path(e["exclude_media"]).read_text().split()) if e.get("exclude_media") else set()
+    return listed(a) <= listed(b)
+
+
 # Derivation verdicts a subset version may add to its records; the trainer does not read them.
 DERIVATION_ANNOTATIONS = {"verbatim"}
 _FEWER = ("version", "exclude_records", "include_records")
 
 
 def _removal_problem(old_path, new_path):
-    from collections import Counter
-
     from .run_config import resolve_data_paths
 
     old, new = (yaml.safe_load(p.read_text()) for p in (old_path, new_path))
@@ -300,11 +308,16 @@ def _removal_problem(old_path, new_path):
         resolve_data_paths(config, path.expanduser().resolve().parent)
     key = lambda x: json.dumps(x, sort_keys=True)
     for role in ("noise_sources", "nonspeech_sources"):
-        # Counted, not as sets: a repeated entry weighs that source more.
-        before, after = Counter(map(key, old.get(role) or [])), Counter(map(key, new.get(role) or []))
-        if after - before:
-            return f"{new_path} adds {role} to {old_path}"
-        if role == "nonspeech_sources" and before and not after:
+        # Matched one to one, not as sets: a repeated entry weighs that source more.
+        before, after = list(old.get(role) or []), list(new.get(role) or [])
+        for entry in after:
+            match = next((i for i, e in enumerate(before) if key(e) == key(entry)), None)
+            if match is None:
+                match = next((i for i, e in enumerate(before) if _fewer_media(e, entry, key)), None)
+            if match is None:
+                return f"{new_path} adds {role} to {old_path}"
+            before.pop(match)
+        if role == "nonspeech_sources" and old.get(role) and not after:
             # Without non-speech sources the trainer draws empty-target audio from the noise sources instead.
             return f"{new_path} drops every nonspeech source of {old_path}"
     old_aug, new_aug = dict(old.get("augmentation") or {}), dict(new.get("augmentation") or {})
