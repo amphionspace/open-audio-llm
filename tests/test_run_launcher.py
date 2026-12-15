@@ -1871,6 +1871,57 @@ def test_cluster_flight_recorder_is_scoped_and_respects_overrides(tmp_path, monk
     assert "TORCH_NCCL_DUMP_ON_TIMEOUT" not in child_environment(config, effective)
 
 
+@pytest.mark.parametrize("reply", ["timeout", "unknown", "connection_lost"])
+def test_cluster_unconfirmed_submission_blocks_retries_until_confirmed(tmp_path, monkeypatch, reply):
+    from open_audio_llm import cluster
+
+    path, _ = cluster_recipe(tmp_path)
+    args = ["train", "--config", str(path)]
+    attempt = tmp_path / "tasks/prepare/attempts/001"
+    record = attempt / "status.json"
+    names = []
+    jobs = []
+    remote = {"name": "pt-found", "workspace_name": "workspace-test", "state": "RUNNING"}
+    run = subprocess.run
+
+    def respond(cmd, **kwargs):
+        if cmd[0] != str(tmp_path / "sco/bin/sco"):
+            return run(cmd, **kwargs)
+        if cmd[3] == "create":
+            current = json.loads(record.read_text() if not names else (attempt.parent / "002/status.json").read_text())["cluster"]
+            assert current["requested"] and f"--job-name={current['display_name']}" in cmd
+            names.append(current["display_name"])
+            if len(names) > 1:
+                return subprocess.CompletedProcess(cmd, 0, "job pt-next submitted successfully", "")
+            if reply == "timeout":
+                raise subprocess.TimeoutExpired(cmd, 300)
+            return subprocess.CompletedProcess(cmd, int(reply == "connection_lost"), reply, "")
+        if cmd[3] == "list":
+            assert f"--display-name={names[0]}" in cmd and "--aec2-name=cluster-test" in cmd
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(jobs), "")
+        assert cmd[3] == "describe" and "pt-found" in cmd
+        return subprocess.CompletedProcess(cmd, 0, json.dumps(remote), "")
+
+    monkeypatch.setattr(cluster, "refresh_sco", lambda settings: False)
+    monkeypatch.setattr(subprocess, "run", respond)
+    assert main(args) == 1
+    saved = record.read_bytes()
+    assert json.loads(saved)["execution"] == "submission_unknown"
+    assert main(args) == 2
+    remote["display_name"] = names[0]
+    jobs.extend([remote, dict(remote, name="pt-other")])
+    assert main(args) == 2
+    jobs[1]["display_name"] += "-other"
+    assert main([*args, "--resume", str(attempt)]) == 2
+    monkeypatch.setattr("open_audio_llm.cli.load_record_config", lambda *args: {"storage": {"enabled": True}})
+    assert main(["storage", "sync", "--config", str(path), "--attempt", str(attempt)]) == 2
+    assert record.read_bytes() == saved and len(names) == 1
+    assert not (attempt.parent / "002").exists()
+    remote["state"] = "FAILED"
+    assert main(args) == 0
+    assert len(set(names)) == 2 and record.read_bytes() == saved
+
+
 def test_cluster_submission_failure_is_recorded(tmp_path):
     path, _ = cluster_recipe(tmp_path)
     (tmp_path / "sco/bin/sco").write_text("#!/bin/sh\necho 'quota denied' >&2\nexit 3\n")
