@@ -330,7 +330,44 @@ def _find_submission(cluster, submission):
     return matches[0]
 
 
-def job_status(config_path, attempt):
+def _batch_jobs(config_path, attempts):
+    from .cli import read_status
+
+    cluster = resolve_values(yaml.safe_load(config_path.read_text()).get("cluster") or {}, config_path.absolute().parent)
+    if cluster.get("kind") != "acp":
+        return {}
+    jobs = set()
+    for attempt in attempts:
+        try:
+            submission = _submission(read_status(attempt)) or {}
+        except (OSError, ValueError):
+            continue
+        job = submission.get("job")
+        if (submission.get("kind") == "acp" and submission.get("workspace") == cluster["workspace"]
+                and isinstance(job, str) and re.fullmatch(r"pt-[a-zA-Z0-9-]+", job)):
+            jobs.add(job)
+    if len(jobs) < 2:
+        return {}
+    ordered = sorted(jobs)
+    results = {}
+    for start in range(0, len(ordered), 50):
+        group = ordered[start:start + 50]
+        process = subprocess.run(
+            [str(Path(cluster["sco_home"]) / "bin/sco"), "acp", "jobs", "list",
+             f"--workspace-name={cluster['workspace']}", "--page-size=500", "--format=json",
+             "--filter=" + " OR ".join(f'name="{job}"' for job in group)],
+            env=sco_environment(cluster), capture_output=True, text=True, timeout=30, check=True,
+        )
+        rows = json.loads(process.stdout)
+        if isinstance(rows, list):
+            for row in rows:
+                if (isinstance(row, dict) and row.get("name") in group
+                        and row.get("workspace_name") == cluster["workspace"] and row.get("state")):
+                    results[row["name"]] = row
+    return results
+
+
+def job_status(config_path, attempt, *, known=None):
     from .cli import read_status
 
     status = read_status(attempt)
@@ -346,12 +383,15 @@ def job_status(config_path, attempt):
         job = _find_submission(cluster, submission)
     if not isinstance(job, str) or not job.startswith("pt-"):
         raise ValueError("Invalid ACP training job ID")
+    remote = (known or {}).get(job)
     try:
-        process = subprocess.run(
-            [str(Path(cluster["sco_home"]) / "bin/sco"), "acp", "jobs", "describe",
-             f"--workspace-name={workspace}", job, "--format=json"],
-            env=sco_environment(cluster), capture_output=True, text=True, timeout=30, check=True,
-        )
+        if remote is None:
+            process = subprocess.run(
+                [str(Path(cluster["sco_home"]) / "bin/sco"), "acp", "jobs", "describe",
+                 f"--workspace-name={workspace}", job, "--format=json"],
+                env=sco_environment(cluster), capture_output=True, text=True, timeout=30, check=True,
+            )
+            remote = json.loads(process.stdout)
     except subprocess.CalledProcessError as exc:
         diagnostic = f"{exc.stdout}\n{exc.stderr}".lower()
         if "code=write_state_failed" in diagnostic and "no space left on device" in diagnostic:
@@ -360,7 +400,6 @@ def job_status(config_path, attempt):
                 "Check free space and directory quota for sco_home. ACP job status is unknown."
             ) from None
         raise
-    remote = json.loads(process.stdout)
     if not isinstance(remote, dict) or remote.get("name") != job or remote.get("workspace_name") != workspace:
         raise ValueError("ACP returned a different job or workspace")
     if not submission.get("job") and remote.get("display_name") != submission["display_name"]:
@@ -402,15 +441,19 @@ def training_progress(attempt):
                 "oldest_rank": max(ranks, key=lambda rank: ranks[rank]["age_s"])}
 
 
-def inspect_jobs(config_path, attempts):
-    from .run_inspection import inspect_storage
+def inspect_jobs(config_path, attempts, *, brief=False):
+    from .run_inspection import inspect_checkpoints
 
+    try:
+        known = _batch_jobs(config_path, attempts) if len(attempts) > 1 else {}
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError, yaml.YAMLError):
+        known = {}
     results = []
     for attempt in attempts:
         result = {"attempt": str(attempt)}
         results.append(result)
         try:
-            result.update(job_status(config_path, attempt))
+            result.update(job_status(config_path, attempt, known=known) if known else job_status(config_path, attempt))
         except (OSError, ValueError, KeyError, subprocess.SubprocessError, yaml.YAMLError) as exc:
             result["query_error"] = type(exc).__name__
             continue
@@ -423,7 +466,7 @@ def inspect_jobs(config_path, attempts):
                     result["progress"] = progress
             except (OSError, ValueError, KeyError, TypeError) as error:
                 result["progress_error"] = type(error).__name__
-        if terminal and result["execution"] != "completed":
+        if not brief and terminal and result["execution"] != "completed":
             try:
                 task = load_effective_config(attempt)["task"]
                 result["resume_supported"] = bool(task.get("resume_supported"))
@@ -431,7 +474,7 @@ def inspect_jobs(config_path, attempts):
                 result["resume_supported"] = None
             artifacts = attempt / "artifacts"
             try:
-                result["checkpoints"] = inspect_storage(artifacts)["checkpoints"] if artifacts.exists() else []
+                result["checkpoints"] = inspect_checkpoints(artifacts) if artifacts.exists() else []
             except (OSError, ValueError) as exc:
                 result["inspection_error"] = type(exc).__name__
     return results

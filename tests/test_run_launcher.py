@@ -1326,6 +1326,36 @@ def test_cluster_status_reports_tracking_without_exposing_the_backfill_command(
     assert result["backfill_eligible"] is eligible
 
 
+def test_cluster_brief_batches_known_jobs_and_describes_missing_entries(tmp_path, monkeypatch, capsys):
+    path, _ = cluster_recipe(tmp_path)
+    attempts = [tmp_path / str(number) for number in range(3)]
+    for attempt in attempts:
+        (attempt / "artifacts").mkdir(parents=True)
+        (attempt / "status.json").write_text(json.dumps({"execution": "submitted", "cluster": {
+            "workspace": "workspace-test", "kind": "acp", "job": f"pt-{attempt.name}"}}))
+    commands = []
+
+    def respond(cmd, **kwargs):
+        commands.append(cmd[3])
+        remote = {"workspace_name": "workspace-test", "state": "FAILED"}
+        if cmd[3] == "list":
+            assert cmd[-1] == '--filter=name="pt-0" OR name="pt-1" OR name="pt-2"'
+            result = [dict(remote, name="pt-2"), dict(remote, name="pt-0"),
+                      dict(remote, name="pt-1", workspace_name="another")]
+        else:
+            assert "pt-1" in cmd
+            result = dict(remote, name="pt-1")
+        return subprocess.CompletedProcess(cmd, 0, json.dumps(result), "")
+
+    monkeypatch.setattr(subprocess, "run", respond)
+    monkeypatch.setattr("open_audio_llm.run_inspection.inspect_checkpoints", lambda root: pytest.fail("scan"))
+    assert main(["cluster", "status", "--brief", "--config", str(path), "--attempt", *map(str, attempts)]) == 0
+    results = json.loads(capsys.readouterr().out)
+    assert commands == ["list", "describe"]
+    assert [row["job"] for row in results] == ["pt-0", "pt-1", "pt-2"]
+    assert all(row["stale_record"] and "checkpoints" not in row for row in results)
+
+
 def test_cluster_batch_reports_stale_jobs_and_keeps_partial_results(tmp_path, monkeypatch, capsys):
     from open_audio_llm import cluster
 
@@ -1342,6 +1372,7 @@ def test_cluster_batch_reports_stale_jobs_and_keeps_partial_results(tmp_path, mo
         return {"execution": "running", "acp_state": "FAILED" if attempt == failed else "RUNNING"}
 
     monkeypatch.setattr(cluster, "job_status", query)
+    monkeypatch.setattr("open_audio_llm.run_inspection.inspect_storage", lambda root: pytest.fail("full scan"))
     args = ["cluster", "status", "--config", str(path), "--attempt", str(failed)]
     assert main([*args, str(active), str(unknown)]) == 2
     stale, running, missing = json.loads(capsys.readouterr().out)

@@ -62,6 +62,22 @@ def checkpoint_info(checkpoint):
         return {**result, "state": "unreadable", "error": type(exc).__name__}
 
 
+def inspect_checkpoints(root):
+    if root.is_symlink() or not root.is_dir():
+        raise ValueError(f"Expected a local directory: {root}")
+
+    def fail(error):
+        raise error
+
+    checkpoints = []
+    for directory, children, _ in os.walk(root.absolute(), onerror=fail):
+        parent = Path(directory)
+        if re.fullmatch(r"checkpoint-\d+", parent.name):
+            checkpoints.append(checkpoint_info(parent))
+            children.clear()
+    return checkpoints
+
+
 def _duplicates(groups):
     duplicates = []
     for size, paths in groups.items():

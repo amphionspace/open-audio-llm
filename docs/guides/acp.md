@@ -101,7 +101,7 @@ open-audio-llm cluster status --config examples/configs/train/sft-acp.yaml \
 平台当前状态。`SUSPENDED` 且 `start_time` 为空表示平台未记录启动时间。查询不会改写记录、
 重启作业或推进下游任务。命令返回 0 表示查询成功，训练是否完成仍以执行记录和产物为准。
 
-一次检查多个同工作空间的执行目录时，`--attempt` 后可以跟多个路径。单目录加 `--inspect` 也会输出同样的 JSON 数组。
+一次检查多个同工作空间的执行目录时，`--attempt` 后可以跟多个路径。已知作业 ID 按每组最多 50 个批量查询，遗漏的作业单独核对。单目录加 `--inspect` 也会输出同样的 JSON 数组。定期查看状态和进度建议加 `--brief`，跳过恢复配置和产物目录。要查本地恢复候选用 `--inspect`，统计所有文件大小用 `storage inspect`。
 
 ```bash
 open-audio-llm cluster status --config examples/configs/train/sft-acp.yaml \
