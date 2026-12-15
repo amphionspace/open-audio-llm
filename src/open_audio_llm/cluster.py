@@ -10,6 +10,7 @@ import subprocess
 import sys
 import time
 import urllib.request
+import uuid
 from pathlib import Path
 
 import yaml
@@ -110,13 +111,13 @@ def container_command(config, attempt):
     return f"cd {shlex.quote(runtime['cwd'])} && exec {shlex.join(launcher)}"
 
 
-def submit_command(config, attempt):
+def submit_command(config, attempt, *, display_name=None):
     cluster = config["cluster"]
     return [
         str(Path(cluster["sco_home"]) / "bin/sco"), "acp", "jobs", "create",
         f"--workspace-name={cluster['workspace']}",
         f"--aec2-name={cluster['aec2']}",
-        f"--job-name={job_name(config, attempt)}",
+        f"--job-name={display_name or job_name(config, attempt)}",
         f"--container-image-url={cluster['image']}",
         "--training-framework=pytorch",
         f"--worker-spec={cluster['worker_spec']}",
@@ -229,13 +230,14 @@ def submit(config, attempt):
         verify_snapshot(config)
     previous = read_status(attempt)
     cluster = config["cluster"]
+    display_name = f"{job_name(config, attempt)}-{uuid.uuid4().hex[:16]}"
     status = {
         "execution": "submitting",
         "quality": "未核实",
         "config_file": config["config_file"],
         "attempt": str(attempt),
         "cluster": {"kind": "acp", "workspace": cluster["workspace"],
-                    "aec2": cluster["aec2"], "display_name": job_name(config, attempt)},
+                    "aec2": cluster["aec2"], "display_name": display_name},
         "history": [*previous.get("history", []),
                     *([{k: v for k, v in previous.items() if k != "history"}]
                       if previous else [])],
@@ -249,21 +251,31 @@ def submit(config, attempt):
         if needs_local_vllm(config):
             check_shared_vllm(config["runtime"])
         refresh_sco(cluster)
-        process = subprocess.run(submit_command(config, attempt),
-                                 env=sco_environment(cluster), capture_output=True,
-                                 text=True, timeout=300, check=False)
+        cmd = submit_command(config, attempt, display_name=display_name)
+        env = sco_environment(cluster)
+        status["cluster"]["requested"] = now()
+        write_json(attempt / "status.json", status)
+        try:
+            process = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=300, check=False)
+        except subprocess.TimeoutExpired:
+            status["execution"] = "submission_unknown"
+            raise RuntimeError(f"ACP submission timed out. Check cluster status for {display_name}") from None
         output = (process.stdout + process.stderr).strip()
         status["cluster"].update(submitted=now(), output=output[-2000:])
-        created = re.search(r"job (\S+) submitted successfully", output)
-        if process.returncode or not created:
-            raise RuntimeError(f"ACP submission failed: {output[-1000:]}")
+        created = re.search(r"job (pt-[\w-]+) submitted successfully", output)
+        if not created:
+            if process.returncode and re.fullmatch(r"quota denied|permission denied|invalid argument", output, re.I):
+                raise RuntimeError(f"ACP submission failed: {output[-1000:]}")
+            status["execution"] = "submission_unknown"
+            raise RuntimeError(f"ACP submission unconfirmed. Check cluster status for {display_name}")
         status.update(execution="submitted")
         status["cluster"]["job"] = created.group(1)
         code = 0
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
         code = 1
-        status.update(execution="failed", ended=now(), exit_code=code,
-                      error=f"{type(exc).__name__}: {exc}")
+        if status["execution"] != "submission_unknown":
+            status.update(execution="failed", ended=now(), exit_code=code)
+        status["error"] = f"{type(exc).__name__}: {exc}"
         print(status["error"], file=sys.stderr)
     write_json(attempt / "status.json", status)
     update_readme(attempt / "README.md", status)
@@ -276,7 +288,7 @@ def _submission(status):
     submission = status.get("cluster")
     if submission is None and status.get("history"):
         previous = status["history"][-1]
-        if previous.get("execution") == "submitted":
+        if previous.get("execution") in {"submitted", "submitting", "submission_unknown"}:
             submission = previous.get("cluster")
     return submission
 
@@ -291,35 +303,95 @@ def pending_jobs(directory, resume):
     jobs = {}
     for attempt in sorted(attempts):
         status = read_status(attempt)
-        if status.get("execution") in {"submitting", "submitted", "starting", "running"}:
+        if status.get("execution") in {"submitting", "submission_unknown", "submitted", "starting", "running"}:
             submission = _submission(status)
             if submission and submission.get("kind") == "acp":
-                if not submission.get("job"):
+                identity = submission.get("job") or (submission.get("requested") and submission.get("display_name"))
+                if not identity:
                     raise ValueError(f"No ACP job ID recorded for {attempt}. Verify the submission before retrying")
-                jobs[attempt] = submission.get("job")
+                jobs[attempt] = identity
     return jobs
 
 
-def job_status(config_path, attempt):
+def _find_submission(cluster, submission):
+    display = submission["display_name"]
+    process = subprocess.run(
+        [str(Path(cluster["sco_home"]) / "bin/sco"), "acp", "jobs", "list",
+         f"--workspace-name={submission['workspace']}", f"--aec2-name={submission['aec2']}",
+         f"--display-name={display}", "--page-size=500", "--format=json"],
+        env=sco_environment(cluster), capture_output=True, text=True, timeout=30, check=True,
+    )
+    rows = [] if process.stdout.strip() == "No jobs found" else json.loads(process.stdout)
+    if not isinstance(rows, list) or len(rows) >= 500 or not all(isinstance(row, dict) for row in rows):
+        raise ValueError(f"Incomplete ACP lookup for {display}")
+    matches = [row.get("name") for row in rows if row.get("display_name") == display]
+    if len(matches) != 1:
+        raise ValueError(f"Cannot confirm a unique ACP job for {display}. Verify the submission before retrying")
+    return matches[0]
+
+
+def _batch_jobs(config_path, attempts):
+    from .cli import read_status
+
+    cluster = resolve_values(yaml.safe_load(config_path.read_text()).get("cluster") or {}, config_path.absolute().parent)
+    if cluster.get("kind") != "acp":
+        return {}
+    jobs = set()
+    for attempt in attempts:
+        try:
+            submission = _submission(read_status(attempt)) or {}
+        except (OSError, ValueError):
+            continue
+        job = submission.get("job")
+        if (submission.get("kind") == "acp" and submission.get("workspace") == cluster["workspace"]
+                and isinstance(job, str) and re.fullmatch(r"pt-[a-zA-Z0-9-]+", job)):
+            jobs.add(job)
+    if len(jobs) < 2:
+        return {}
+    ordered = sorted(jobs)
+    results = {}
+    for start in range(0, len(ordered), 50):
+        group = ordered[start:start + 50]
+        process = subprocess.run(
+            [str(Path(cluster["sco_home"]) / "bin/sco"), "acp", "jobs", "list",
+             f"--workspace-name={cluster['workspace']}", "--page-size=500", "--format=json",
+             "--filter=" + " OR ".join(f'name="{job}"' for job in group)],
+            env=sco_environment(cluster), capture_output=True, text=True, timeout=30, check=True,
+        )
+        rows = json.loads(process.stdout)
+        if isinstance(rows, list):
+            for row in rows:
+                if (isinstance(row, dict) and row.get("name") in group
+                        and row.get("workspace_name") == cluster["workspace"] and row.get("state")):
+                    results[row["name"]] = row
+    return results
+
+
+def job_status(config_path, attempt, *, known=None):
     from .cli import read_status
 
     status = read_status(attempt)
     submission = _submission(status)
-    if not submission or submission.get("kind") != "acp" or not submission.get("job"):
+    if not submission or submission.get("kind") != "acp" or not (submission.get("job") or submission.get("requested")):
         raise ValueError("No ACP job recorded for this attempt")
-    job = submission["job"]
+    job = submission.get("job")
     workspace = submission["workspace"]
     cluster = resolve_values(yaml.safe_load(config_path.read_text()).get("cluster") or {}, config_path.absolute().parent)
     if cluster.get("kind") != "acp" or cluster.get("workspace") != workspace:
         raise ValueError(f"Use a config matching the recorded ACP workspace to check job {job}")
+    if not job:
+        job = _find_submission(cluster, submission)
     if not isinstance(job, str) or not job.startswith("pt-"):
         raise ValueError("Invalid ACP training job ID")
+    remote = (known or {}).get(job)
     try:
-        process = subprocess.run(
-            [str(Path(cluster["sco_home"]) / "bin/sco"), "acp", "jobs", "describe",
-             f"--workspace-name={workspace}", job, "--format=json"],
-            env=sco_environment(cluster), capture_output=True, text=True, timeout=30, check=True,
-        )
+        if remote is None:
+            process = subprocess.run(
+                [str(Path(cluster["sco_home"]) / "bin/sco"), "acp", "jobs", "describe",
+                 f"--workspace-name={workspace}", job, "--format=json"],
+                env=sco_environment(cluster), capture_output=True, text=True, timeout=30, check=True,
+            )
+            remote = json.loads(process.stdout)
     except subprocess.CalledProcessError as exc:
         diagnostic = f"{exc.stdout}\n{exc.stderr}".lower()
         if "code=write_state_failed" in diagnostic and "no space left on device" in diagnostic:
@@ -328,9 +400,10 @@ def job_status(config_path, attempt):
                 "Check free space and directory quota for sco_home. ACP job status is unknown."
             ) from None
         raise
-    remote = json.loads(process.stdout)
     if not isinstance(remote, dict) or remote.get("name") != job or remote.get("workspace_name") != workspace:
         raise ValueError("ACP returned a different job or workspace")
+    if not submission.get("job") and remote.get("display_name") != submission["display_name"]:
+        raise ValueError("ACP returned a different submission")
     if not isinstance(remote.get("state"), str) or not remote["state"].strip():
         raise ValueError("ACP returned no job state")
     result = {
@@ -368,27 +441,32 @@ def training_progress(attempt):
                 "oldest_rank": max(ranks, key=lambda rank: ranks[rank]["age_s"])}
 
 
-def inspect_jobs(config_path, attempts):
-    from .run_inspection import inspect_storage
+def inspect_jobs(config_path, attempts, *, brief=False):
+    from .run_inspection import inspect_checkpoints
 
+    try:
+        known = _batch_jobs(config_path, attempts) if len(attempts) > 1 else {}
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError, yaml.YAMLError):
+        known = {}
     results = []
     for attempt in attempts:
         result = {"attempt": str(attempt)}
         results.append(result)
         try:
-            result.update(job_status(config_path, attempt))
+            result.update(job_status(config_path, attempt, known=known) if known else job_status(config_path, attempt))
         except (OSError, ValueError, KeyError, subprocess.SubprocessError, yaml.YAMLError) as exc:
             result["query_error"] = type(exc).__name__
             continue
         terminal = result["acp_state"] in TERMINAL_JOB_STATES
-        result["stale_record"] = terminal and result["execution"] in {"submitted", "starting", "running"}
+        result["stale_record"] = terminal and result["execution"] in {
+            "submitting", "submission_unknown", "submitted", "starting", "running"}
         if result["execution"] == "running":
             try:
                 if progress := training_progress(attempt):
                     result["progress"] = progress
             except (OSError, ValueError, KeyError, TypeError) as error:
                 result["progress_error"] = type(error).__name__
-        if terminal and result["execution"] != "completed":
+        if not brief and terminal and result["execution"] != "completed":
             try:
                 task = load_effective_config(attempt)["task"]
                 result["resume_supported"] = bool(task.get("resume_supported"))
@@ -396,7 +474,7 @@ def inspect_jobs(config_path, attempts):
                 result["resume_supported"] = None
             artifacts = attempt / "artifacts"
             try:
-                result["checkpoints"] = inspect_storage(artifacts)["checkpoints"] if artifacts.exists() else []
+                result["checkpoints"] = inspect_checkpoints(artifacts) if artifacts.exists() else []
             except (OSError, ValueError) as exc:
                 result["inspection_error"] = type(exc).__name__
     return results

@@ -1326,6 +1326,36 @@ def test_cluster_status_reports_tracking_without_exposing_the_backfill_command(
     assert result["backfill_eligible"] is eligible
 
 
+def test_cluster_brief_batches_known_jobs_and_describes_missing_entries(tmp_path, monkeypatch, capsys):
+    path, _ = cluster_recipe(tmp_path)
+    attempts = [tmp_path / str(number) for number in range(3)]
+    for attempt in attempts:
+        (attempt / "artifacts").mkdir(parents=True)
+        (attempt / "status.json").write_text(json.dumps({"execution": "submitted", "cluster": {
+            "workspace": "workspace-test", "kind": "acp", "job": f"pt-{attempt.name}"}}))
+    commands = []
+
+    def respond(cmd, **kwargs):
+        commands.append(cmd[3])
+        remote = {"workspace_name": "workspace-test", "state": "FAILED"}
+        if cmd[3] == "list":
+            assert cmd[-1] == '--filter=name="pt-0" OR name="pt-1" OR name="pt-2"'
+            result = [dict(remote, name="pt-2"), dict(remote, name="pt-0"),
+                      dict(remote, name="pt-1", workspace_name="another")]
+        else:
+            assert "pt-1" in cmd
+            result = dict(remote, name="pt-1")
+        return subprocess.CompletedProcess(cmd, 0, json.dumps(result), "")
+
+    monkeypatch.setattr(subprocess, "run", respond)
+    monkeypatch.setattr("open_audio_llm.run_inspection.inspect_checkpoints", lambda root: pytest.fail("scan"))
+    assert main(["cluster", "status", "--brief", "--config", str(path), "--attempt", *map(str, attempts)]) == 0
+    results = json.loads(capsys.readouterr().out)
+    assert commands == ["list", "describe"]
+    assert [row["job"] for row in results] == ["pt-0", "pt-1", "pt-2"]
+    assert all(row["stale_record"] and "checkpoints" not in row for row in results)
+
+
 def test_cluster_batch_reports_stale_jobs_and_keeps_partial_results(tmp_path, monkeypatch, capsys):
     from open_audio_llm import cluster
 
@@ -1342,6 +1372,7 @@ def test_cluster_batch_reports_stale_jobs_and_keeps_partial_results(tmp_path, mo
         return {"execution": "running", "acp_state": "FAILED" if attempt == failed else "RUNNING"}
 
     monkeypatch.setattr(cluster, "job_status", query)
+    monkeypatch.setattr("open_audio_llm.run_inspection.inspect_storage", lambda root: pytest.fail("full scan"))
     args = ["cluster", "status", "--config", str(path), "--attempt", str(failed)]
     assert main([*args, str(active), str(unknown)]) == 2
     stale, running, missing = json.loads(capsys.readouterr().out)
@@ -1869,6 +1900,57 @@ def test_cluster_flight_recorder_is_scoped_and_respects_overrides(tmp_path, monk
     assert child_environment(config, effective)["TORCH_NCCL_TRACE_BUFFER_SIZE"] == "0"
     config.pop("cluster")
     assert "TORCH_NCCL_DUMP_ON_TIMEOUT" not in child_environment(config, effective)
+
+
+@pytest.mark.parametrize("reply", ["timeout", "unknown", "connection_lost"])
+def test_cluster_unconfirmed_submission_blocks_retries_until_confirmed(tmp_path, monkeypatch, reply):
+    from open_audio_llm import cluster
+
+    path, _ = cluster_recipe(tmp_path)
+    args = ["train", "--config", str(path)]
+    attempt = tmp_path / "tasks/prepare/attempts/001"
+    record = attempt / "status.json"
+    names = []
+    jobs = []
+    remote = {"name": "pt-found", "workspace_name": "workspace-test", "state": "RUNNING"}
+    run = subprocess.run
+
+    def respond(cmd, **kwargs):
+        if cmd[0] != str(tmp_path / "sco/bin/sco"):
+            return run(cmd, **kwargs)
+        if cmd[3] == "create":
+            current = json.loads(record.read_text() if not names else (attempt.parent / "002/status.json").read_text())["cluster"]
+            assert current["requested"] and f"--job-name={current['display_name']}" in cmd
+            names.append(current["display_name"])
+            if len(names) > 1:
+                return subprocess.CompletedProcess(cmd, 0, "job pt-next submitted successfully", "")
+            if reply == "timeout":
+                raise subprocess.TimeoutExpired(cmd, 300)
+            return subprocess.CompletedProcess(cmd, int(reply == "connection_lost"), reply, "")
+        if cmd[3] == "list":
+            assert f"--display-name={names[0]}" in cmd and "--aec2-name=cluster-test" in cmd
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(jobs), "")
+        assert cmd[3] == "describe" and "pt-found" in cmd
+        return subprocess.CompletedProcess(cmd, 0, json.dumps(remote), "")
+
+    monkeypatch.setattr(cluster, "refresh_sco", lambda settings: False)
+    monkeypatch.setattr(subprocess, "run", respond)
+    assert main(args) == 1
+    saved = record.read_bytes()
+    assert json.loads(saved)["execution"] == "submission_unknown"
+    assert main(args) == 2
+    remote["display_name"] = names[0]
+    jobs.extend([remote, dict(remote, name="pt-other")])
+    assert main(args) == 2
+    jobs[1]["display_name"] += "-other"
+    assert main([*args, "--resume", str(attempt)]) == 2
+    monkeypatch.setattr("open_audio_llm.cli.load_record_config", lambda *args: {"storage": {"enabled": True}})
+    assert main(["storage", "sync", "--config", str(path), "--attempt", str(attempt)]) == 2
+    assert record.read_bytes() == saved and len(names) == 1
+    assert not (attempt.parent / "002").exists()
+    remote["state"] = "FAILED"
+    assert main(args) == 0
+    assert len(set(names)) == 2 and record.read_bytes() == saved
 
 
 def test_cluster_submission_failure_is_recorded(tmp_path):
