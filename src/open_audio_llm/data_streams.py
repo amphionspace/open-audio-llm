@@ -10,7 +10,9 @@ target-speaker mode. These checks make that impossible to repeat silently:
   generated online, how its audio is built and where its text comes from (audio-data-contract's provenance words),
   what its answer is, the generator files (hash-checked) and the audits below. ``launch_problems`` refuses a launch
   when a declaration is incomplete, a generator changed since its audit, a synthetic or machine-text stream has no
-  passing listening audit, or a synthetic stream has no evidence of a gain on real data.
+  passing listening audit, or a synthetic stream has no evidence of a gain on real data. Like ``evidence``, a stream
+  may instead state a waiver (``audit: {waiver: reason}``): it launches without a passing audit, and the reason is
+  recorded with the run (effective.yaml). Without one nothing changes.
 - ``data_risk_problems`` (run by the launcher right before the trainer starts):
   ``data_risks_accepted`` (for ``data.config``) and a stream's ``risks_accepted`` (for a stream's ``data_config``, e.g.
   a trainer's own CE / replay configs) name, with a reason, every provenance risk of their train sources
@@ -119,7 +121,12 @@ def stream_problems(stream):
             sha = digest(files)
             if (stream.get("generator") or {}).get("sha256") != sha:
                 problems.append(f"data stream {name}: generator files changed since declared (sha256 {sha[:12]})")
-    if stream["online"] or construction & SYNTHETIC or text not in TRUSTED_TEXT:
+    waiver = stream["audit"].get("waiver") if isinstance(stream.get("audit"), dict) else None
+    if waiver is not None:
+        if set(stream["audit"]) != {"waiver"} or len(str(waiver).strip()) < 10:
+            problems.append(f"data stream {name}: audit.waiver must say, on its own, why the stream launches without "
+                            "a passing listening audit")
+    elif stream["online"] or construction & SYNTHETIC or text not in TRUSTED_TEXT:
         audit, problem = _load(stream.get("audit"), "stream-audit")
         if problem:
             problems.append(f"data stream {name}: needs a listening audit of its rendered samples ({problem})")
