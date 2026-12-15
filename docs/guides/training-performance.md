@@ -49,7 +49,9 @@ CUDA event 只在日志区间结束时同步，不在每个微批次强制同步
 
 通过启动器训练时，W&B 保留 `perf/rank0/*`，并在各 rank 的执行标识 `session`、进程数、步数及更新区间一致后写入 `perf/global/*`。缺少 rank 时等待下一轮采集。旧日志没有执行标识时只保留原指标。`audio_hours_per_gpu_hour` 为全局音频秒吞吐除以训练进程数，适用于每卡一个进程。补零率按所有 rank 的有效帧和容量求和后计算。`slowest_rank`、`interval_skew_s` 和 `max_batch_fetch_fraction` 分别表示区间墙钟耗时最大的 rank、最长与最短耗时之差、最高取数时间占比。排查慢卡时还要结合各节点 GPU 记录和通信时间线。
 
-在线记录器只读取 `logging.jsonl` 和 `performance-rank*.jsonl` 新增的完整行。读取位置只保存在记录器进程内。发现文件被替换或缩短时会重新读取。记录器重启、训练结束核对和手动补录都会读取完整日志，已上传的事件按内容去重。
+在线记录器只读取 `logging.jsonl`、`performance-rank*.jsonl` 和自定义 JSONL 新增的完整行。自定义事件保留原文件行号。原生 Trainer 和并行训练子目录的历史文件未变化时跳过解析。读取位置只保存在记录器进程内。发现文件被替换或缩短时会重新读取。记录器重启、训练结束核对和手动补录都会读取完整日志，已上传的事件按内容去重。
+
+注册音增强的统计只计实际训练的主 `enrollment` 槽，同一槽多次限幅只记一次。`perf/global/enrollment_guard_rate` 和 `enrollment_zero_speech_rate` 以主注册音数为分母，`enrollment_sir_clamp_rate` 以混入串音次数为分母，`enrollment_crop_fallback_rate` 以裁剪次数为分母。分母为零时不报比例。`enrollment_source/<dataset_id>/guard_rate` 给出各来源保护比例。`enrollment_snr_*` 按保护后语音强帧电平与新增内容最响 100 ms 的比值分桶计数，分别为低于 10 dB、10 至 20 dB、至少 20 dB 和未添加干扰。零参考语音另计。原始背景包含在参考里，统计无法判断原始注册人身份。
 
 ## 本次 Qwen3-ASR 配方调整
 
@@ -66,6 +68,10 @@ CUDA event 只在日志区间结束时同步，不在每个微批次强制同步
 [原生配方](../../examples/train/qwen3-asr/README.md)采用第三组设置。通用模型的 checkpointing 和 batch 默认值不因此改变。显存较小的设备可降低 YAML 的 `batching.max_samples`、相应修改 `per_device_train_batch_size`，并按需要开启语言模型 checkpointing；冻结的音频塔保留 `vit_gradient_checkpointing=false`。
 
 ## 定位瓶颈
+
+`open-audio-llm train diagnose --attempt <执行目录> [--after-step 1000]` 只读本地记录，输出 JSON。吞吐按完整区间的总音频秒数除以各区间最慢 rank 墙钟的总和。`--after-step` 只保留起点不早于指定步数的区间。缺卡和区间不匹配不计入吞吐。没有会话标记的旧日志仅在没有此前训练会话且 `args.json` 记录了总进程数时汇总。
+
+`findings` 用于排查。最慢取数占比中位数达到 20%、最大与平均 token 量之比中位数达到 1.15、填充达到 20%、含保存后开销的区间每步中位耗时达到其他区间的 1.5 倍都会提示。运行中的心跳超过 180 秒时还要核对保存和验证。GPU CSV 统计全部设备采样，包含续训前和其他共用进程的活动，平均利用率低于 70% 时建议检查 CUDA 时间线。这些提示不改变任务状态。
 
 先分清每步的时间是花在 GPU 计算、等数据，还是 GPU 空等上，再决定优化什么。只看某一侧会误判：
 

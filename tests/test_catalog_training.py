@@ -190,6 +190,10 @@ def test_online_mix_rebuilds_ts_samples_per_epoch(catalog_config, tmp_path):
     })
     dataset = CatalogSwiftDataset(config, message_format="qwen3_asr")
     first, again = dataset[0], dataset[0]
+    measured = CatalogSwiftDataset(config, message_format="qwen3_asr", collect_metrics=True)[0]
+    stats = measured.pop("_performance")
+    assert stats["enrollment_slots"] == stats["enrollment_crops"] == 1
+    assert measured["audios"] == first["audios"] and measured["mix_wav"] == first["mix_wav"]
     assert first["solution"] == "language English<asr_text>hello"
     assert first["mix_wav"] == again["mix_wav"]  # same epoch and index, same sample
     enroll, _ = sf.read(BytesIO(first["audios"][0]))

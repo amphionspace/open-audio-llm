@@ -201,6 +201,25 @@ def test_quiet_enrollment_is_turned_down_over_an_unchanged_floor():
     assert rng.random() == random.Random(0).random()  # off by default: the random stream is unchanged
 
 
+def test_enrollment_statistics_count_each_slot_once_without_extra_draws():
+    from open_audio_llm.data.ts_online import point_at_speaker
+
+    metrics = {}
+    first, second = random.Random(8), random.Random(8)
+    speech = _tone(220)
+    config = OnlineMixConfig(enrollment_contam_prob=1, enrollment_contam_sir_db=(0, 0))
+    other = lambda rng, rate: _tone(120)
+    leaked = contaminate_enrollment(first, speech, config, other, SR, metrics=metrics)
+    assert np.array_equal(leaked, contaminate_enrollment(second, speech, config, other, SR))
+    assert first.getstate() == second.getstate()
+    point_at_speaker(leaked + _tone(440), speech, SR, metrics=metrics, final=True)
+    assert metrics == {"enrollment_leaks": 1, "enrollment_sir_clamp": 1, "enrollment_guard": 1,
+                       "enrollment_slots": 1, "enrollment_zero_speech": 0, "enrollment_snr_lt10": 1}
+    zero = {}
+    point_at_speaker(speech, np.zeros_like(speech), SR, metrics=zero, final=True)
+    assert zero["enrollment_zero_speech"] and not any("snr" in key for key in zero)
+
+
 def test_augmented_enrollment_still_points_at_the_enrolled_speaker():
     from open_audio_llm.data.augment import AugmentConfig, augment_waveform, for_slot
     from open_audio_llm.data.ts_online import (ENROLLMENT_MIN_SIR_DB, ENROLLMENT_MIN_SNR_DB, degrade_enrollment,
