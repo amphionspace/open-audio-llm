@@ -37,6 +37,7 @@ import sys
 import time
 import zlib
 from pathlib import Path
+from zipfile import BadZipFile
 
 import yaml
 
@@ -334,14 +335,14 @@ def _carried(stream, *, ancestors=frozenset()):
 
 
 def _derived_problem(old_path, new_path):
-    """A derived data config may only take things away: drop noise or non-speech sources or exclude more of their files,
+    """A derived data config may only take things away: trim interference pools, drop noise or non-speech sources or exclude more of their files,
     exclude more datasets from noise, or let a training source sample fewer of the records it sampled before (a longer exclude list, a shorter
     include list, or a registered derivative version whose kept records are the old ones unchanged). Anything else
     (other data, weights, other augmentation, added or replaced noise, new labels) makes it a new stream."""
     try:
         return _removal_problem(Path(old_path), Path(new_path))
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, EOFError, ImportError, zlib.error,
-            yaml.YAMLError) as exc:
+    except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, EOFError, ImportError, zlib.error,
+            BadZipFile, yaml.YAMLError) as exc:
         return f"cannot compare {new_path} with {old_path} ({type(exc).__name__}: {exc})"
 
 
@@ -369,6 +370,44 @@ def _fewer_media(a, b, key):
     # Read as the trainer reads them (paths already resolved where read_data_config resolves them).
     listed = lambda e: set(Path(e["exclude_media"]).read_text().split()) if e.get("exclude_media") else set()
     return listed(a) <= listed(b)
+
+
+def _fewer_interferers(old, new, config, key):
+    from types import SimpleNamespace
+
+    import audio_data_contract as adc
+
+    from .data.interference_pool import pool_subset
+
+    if not isinstance(old, list) or not isinstance(new, list) or len(new) != len(old):
+        return False
+    resolver = None
+
+    def ranked(sources):
+        """The trainer uses the first matching lookalike table for each language."""
+        ranks = {}
+        for source in sources:
+            rank = None
+            if source.get("lookalike_table"):
+                language = source["language"]
+                rank = ranks[language] = ranks.get(language, 0) + 1
+            yield rank, source
+
+    def fits(before, after):
+        nonlocal resolver
+        if key(before) == key(after):
+            return True
+        settings = lambda source: key({field: value for field, value in source.items()
+                                       if field not in ("dataset_id", "version", "split")})
+        if settings(before) != settings(after):
+            return False
+        if resolver is None:
+            resolver = SimpleNamespace(catalog=adc.load_catalog(config["catalog"]), roots=adc.load_roots(config["roots"]))
+        return pool_subset(resolver, before, after)
+
+    original = list(ranked(old))
+    return _one_to_one([[index for index, (rank, before) in enumerate(original)
+                         if rank == position and fits(before, after)] for position, after in ranked(new)])
 
 
 # Derivation verdicts a subset version may add to its records; the trainer does not read them.
@@ -400,10 +439,13 @@ def _removal_problem(old_path, new_path):
     if not excluded_old <= set(new_aug.pop("noise_exclude_datasets", []) or []):
         return f"{new_path} un-excludes datasets from noise"
     differs = f"{new_path} differs from {old_path} beyond removing noise or records"
-    rest = lambda c, a: {k: v for k, v in c.items()
-                         if k not in ("noise_sources", "nonspeech_sources", "augmentation", "train")} | {"aug": a}
+    checked = ("noise_sources", "nonspeech_sources", "interference_sources", "augmentation", "train")
+    rest = lambda c, a: {k: v for k, v in c.items() if k not in checked} | {"aug": a}
     if key(rest(old, old_aug)) != key(rest(new, new_aug)):
         return differs
+    before, after = old.get("interference_sources", []), new.get("interference_sources", [])
+    if key(before) != key(after) and not _fewer_interferers(before, after, new, key):
+        return f"{new_path} adds or changes interference_sources beyond a registered subset of {old_path}"
     old_train, new_train = old.get("train"), new.get("train")
     if not isinstance(old_train, list) or not isinstance(new_train, list):
         return None if key(old_train) == key(new_train) else differs
