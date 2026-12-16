@@ -209,6 +209,11 @@ class OnlineAudioDataset(Dataset):
         """Think text for a Qwen3-ASR example, or None for think off (data/think.py)."""
         return None
 
+    def _distractors_only(self, record_idx):
+        """True when the record's hotword list may hold only words its transcript does not say (the Catalog source
+        option hotword_distractors)."""
+        return False
+
     def _plan_meeting(self, record, rng):
         raise NotImplementedError("The Catalog dataset plans online meetings")
 
@@ -307,6 +312,11 @@ class OnlineAudioDataset(Dataset):
             if self.training
             else (",".join(record.hotwords) or "N/A")
         )
+        if hotwords != "N/A" and self._distractors_only(record_idx):
+            # A pool word the transcript says would be a real hotword, not a distractor. Dropped after the draw, so the
+            # RNG streams stay those of the unfiltered list.
+            said = record.target.casefold()
+            hotwords = ",".join(w for w in hotwords.split(",") if w.casefold() not in said) or "N/A"
         if record.task == "ts_asr":
             # TS records keep the plain-ASR draw above so the RNG stream (and augmentation) is unchanged when
             # TS hotwords are off; their list is drawn separately. Words of an absent target are only distractors.

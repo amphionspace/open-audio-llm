@@ -466,6 +466,36 @@ def test_hotword_distractors_source_prompts_unlisted_words_over_speech(catalog_c
     with pytest.raises(ValueError, match="must be true"):
         CatalogSwiftDataset({**catalog_config, "train": [{**speech, "hotword_distractors": 1}, hw]},
                             message_format="qwen3_asr")
+    with pytest.raises(ValueError, match="must be true"):
+        CatalogSwiftDataset({**catalog_config, "train": [{**speech, "hotword_distractors": None}, hw]},
+                            message_format="qwen3_asr")
+
+
+def test_hotword_distractors_never_list_a_word_the_transcript_says(catalog_config, tmp_path):
+    # the pool holds "Hello", which the speech record says ("hello"): it must never reach that record's list, while the
+    # same pool word stays available to other records
+    record = AudioRecord("hw-example", "asr_hotwords",
+                         (AudioSlot("primary", AudioRef("speech", "1", "train", "s0", duration=.25)),),
+                         "Hello Ensor", language="en", hotwords=("Hello", "Ensor"))
+    write_records([record], tmp_path / "hw.jsonl.gz")
+    spec = DatasetSpec("hw", "1", ("en",), ("asr_hotwords",),
+                       (ArtifactRef("records", "audio-records", "data", "hw.jsonl.gz"),),
+                       {"train": Split({"records": ("records",)})})
+    with Path(catalog_config["catalog"]).open("a") as stream:
+        stream.write("\n" + json.dumps(spec.to_dict()))
+    hw = {"dataset_id": "hw", "version": "1", "split": "train", "task": "asr_hotwords"}
+    speech = catalog_config["train"][0]
+    catalog_config.update(augmentation={}, hotwords={"hotword_prompt_prob": 1.0, "same_language_distractor_prob": 0.0})
+    catalog_config["train"] = [{**speech, "hotword_distractors": True}, hw]
+    dataset = CatalogSwiftDataset(catalog_config, message_format="qwen3_asr")
+    words = set()
+    for epoch in range(24):
+        dataset.set_epoch(epoch)
+        sample = dataset[0]
+        assert sample["solution"].endswith("<asr_text>hello")
+        prompt = sample["messages"][0]["content"]
+        words |= set(prompt.removeprefix("Hotwords: ").split(",")) if prompt else set()
+    assert words == {"Ensor"}
 
 @pytest.fixture
 def catalog_config(tmp_path):
