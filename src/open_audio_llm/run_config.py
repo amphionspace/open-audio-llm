@@ -513,10 +513,10 @@ def command(config, effective_file=None):
                     "--master_addr",
                     dist["master_addr"],
                 ]
-            cmd += [
-                "--module",
-                task["module"],
-            ]
+            if config.get("training_scope") == "control_only":
+                cmd.append(config["recording"]["control_export"]["path"])
+            else:
+                cmd += ["--module", task["module"]]
         else:
             cmd = [python, "-m", task["module"]]
     else:

@@ -72,7 +72,7 @@ def check_control_export(config, *, frozen=False, submitting=False):
             or task.get("script") or task.get("executable")):
         raise ValueError("control_only needs a module that accepts the frozen config and exports marked checkpoints")
     spec = worker_module(config, module)
-    if not spec or not spec.origin:
+    if not spec or not spec.origin or spec.submodule_search_locations is not None:
         raise ValueError(f"control_only cannot verify {module} on runtime.pythonpath")
     script = Path(spec.origin).resolve()
     source = script.read_bytes()

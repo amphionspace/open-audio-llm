@@ -1543,6 +1543,24 @@ def test_control_only_checks_exporter_on_the_training_process_path(tmp_path):
         load_config(path)
 
 
+def test_control_only_executes_the_checked_file_when_node_skips_cwd(tmp_path, monkeypatch):
+    from open_audio_llm.code_snapshot import check_control_export
+
+    path, _ = control_recipe(tmp_path)
+    trainer = tmp_path / "marked_trainer.py"
+    trainer.write_text("CONTROL_ONLY_EXPORT = True\nprint('checked')\n")
+    (tmp_path / "worker-src/marked_trainer.py").write_text("raise SystemExit('unmarked')\n")
+    config = load_config(path)
+    monkeypatch.setenv("PYTHONSAFEPATH", "1")
+    check_control_export(config, frozen=True)
+    args = command(config)
+    assert "--module" not in args
+    assert args[args.index("--config") - 1] == str(trainer)
+    process = subprocess.run([sys.executable, *args[args.index(str(trainer)):]], cwd=tmp_path,
+                             env=child_environment(config), capture_output=True, text=True, check=True)
+    assert process.stdout.strip() == "checked"
+
+
 @pytest.mark.parametrize("extra", [
     {"flags": ["--config=/other/effective.yaml", "--output_dir=/other/artifacts/training"]},
     {"flags": ["--conf", "/other/effective.yaml"]},

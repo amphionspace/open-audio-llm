@@ -187,6 +187,8 @@ data_streams:
 
 理由去掉首尾空白后至少 10 个字符。`waiver` 必须单独写，不能和 `path`、沿用或派生声明混用。其他流仍逐条查证据。已有证据可以继续提交，此时收益方向和来源检查保持不变。整轮 `evidence.waiver` 与听审 `audit.waiver` 都不会授予收益豁免，也不会给普通任务打上对照标记。生成器哈希、数据声明和来源风险检查照旧。
 
-只支持接收 `--config` 且在模块顶层声明 `CONTROL_ONLY_EXPORT = True` 的训练器。训练器须在每个检查点发布前把 `training_scope`、`real_benefit_waivers` 和 `attempt_dir` 写进 `SOURCE.json`，评测包保留同一记录。训练模块须能从 `runtime.cwd` 或 `runtime.pythonpath` 解析。ACP 提交前还会核对两端的启动器代码。`effective.yaml` 保留声明和导出脚本摘要，`status.json` 记录用途和每条豁免流的理由。原本支持原地续训的任务保留冻结范围，失败后另开执行会重新过门。
+只支持接收 `--config` 且在模块顶层声明 `CONTROL_ONLY_EXPORT = True` 的单文件训练器。用 `task.module` 指定模块名，确保从 `runtime.cwd` 或 `runtime.pythonpath` 能找到该文件。启动器核对文件摘要后，将绝对路径交给 torchrun，避免节点按模块名选中同名旧脚本。ACP 提交前还会核对两端的启动器代码。
+
+训练器须在每个检查点发布前把 `training_scope`、`real_benefit_waivers` 和 `attempt_dir` 写进 `SOURCE.json`，评测包保留同一记录。`effective.yaml` 保留声明和导出脚本摘要，`status.json` 记录用途和每条豁免流的理由。原本支持原地续训的任务保留冻结范围，失败后另开执行会重新过门。
 
 普通训练不能用已标记的检查点初始化或恢复，也不能把它用作教师、参考模型、奖励模型、适配器或预测头，或通过 `carried_from` 间接沿用对照记录。要让实验中的改动进入交付，须用对应改动的真实收益证据发起普通训练，再按[训练配方登记流程](training.md)核对来源。
