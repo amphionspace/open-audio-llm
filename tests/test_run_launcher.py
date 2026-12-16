@@ -1539,7 +1539,7 @@ def test_control_only_checks_exporter_on_the_training_process_path(tmp_path):
     config["runtime"]["environment"] = {"PYTHONSAFEPATH": "1"}
     (tmp_path / "worker-src/marked_trainer.py").write_text("CONTROL_ONLY_EXPORT = False\n")
     path.write_text(yaml.safe_dump(config))
-    with pytest.raises(ValueError, match="CONTROL_ONLY_EXPORT"):
+    with pytest.raises(ValueError, match="PYTHONSAFEPATH|CONTROL_ONLY_EXPORT"):
         load_config(path)
 
 
@@ -1682,7 +1682,7 @@ def test_swift_training_rejects_old_worker_on_submit_and_resume(tmp_path, monkey
         run_config.check_training_inputs(frozen, {"source": {"path": str(package / "__init__.py")}})
 
 
-@pytest.mark.parametrize("path_mode", ["joined", "cluster_safe", "runtime_safe"])
+@pytest.mark.parametrize("path_mode", ["joined", "cluster_safe", "runtime_safe", "normalized", "legacy_python"])
 def test_swift_checks_the_package_selected_by_the_worker_search_path(tmp_path, path_mode):
     path, config = cluster_recipe(tmp_path)
     package = tmp_path / "old/open_audio_llm"
@@ -1692,14 +1692,35 @@ def test_swift_checks_the_package_selected_by_the_worker_search_path(tmp_path, p
     trainer.write_text("class CatalogArgumentsMixin:\n    pass\n")
     if path_mode == "joined":
         config["runtime"]["pythonpath"].insert(0, os.pathsep.join(["old", "tools"]))
+    elif path_mode == "normalized":
+        config["runtime"]["pythonpath"].insert(0, "missing/../old")
+    elif path_mode == "legacy_python":
+        (tmp_path / "open_audio_llm").symlink_to(package)
+        config["cluster"]["environment"]["PYTHONSAFEPATH"] = "1"
     else:
         (tmp_path / "open_audio_llm").symlink_to(tmp_path / "worker-src/open_audio_llm")
         config["runtime"]["pythonpath"] = ["old"]
         section = "cluster" if path_mode == "cluster_safe" else "runtime"
         config[section].setdefault("environment", {})["PYTHONSAFEPATH"] = "1"
     path.write_text(yaml.safe_dump(config))
-    with pytest.raises(ValueError, match="weight source check"):
+    with pytest.raises(ValueError, match="weight source check|PYTHONSAFEPATH"):
         load_config(path)
+
+
+def test_cluster_node_rejects_a_different_launcher_before_execution(tmp_path, monkeypatch, capsys):
+    from open_audio_llm import cli, cluster
+
+    path, _ = cluster_recipe(tmp_path)
+    assert main(["train", "--config", str(path)]) == 0
+    startup = next(line for line in (tmp_path / "sco/args").read_text().splitlines() if line.startswith("--command="))
+    args = shlex.split(startup)
+    node = args[args.index("open_audio_llm.cli") + 1:]
+    assert Path(node[node.index("--checked-package") + 1]) == Path(cli.__file__).resolve().parent
+    monkeypatch.setattr(cluster, "run", lambda attempt: 0)
+    assert main(node) == 0
+    monkeypatch.setattr(cli, "__file__", str(tmp_path / "other/open_audio_llm/cli.py"))
+    assert main(node) == 2
+    assert "checked package" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("installed", ["old", "unknown"])
@@ -1778,6 +1799,7 @@ def test_cluster_snapshot_pins_package_plugins_and_recorder(snapshot_recipe, tmp
     preview = yaml.safe_load(capsys.readouterr().out)
     root = Path(preview["config"]["recording"]["code_snapshot"]["root"])
     assert f"PYTHONPATH={root}" in preview["cluster_submit_command"][-1]
+    assert f"--checked-package {root}/open_audio_llm" in preview["cluster_submit_command"][-1]
     assert not (tmp_path / "runs").exists()
     assert main(args) == 0
     saved = yaml.safe_load((attempt / "effective.yaml").read_text())

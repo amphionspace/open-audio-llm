@@ -1014,7 +1014,9 @@ def main(argv=None):
     cluster_parser = sub.add_parser("cluster").add_subparsers(
         dest="operation", required=True
     )
-    cluster_parser.add_parser("run").add_argument("--attempt", type=Path, required=True)
+    cluster_run = cluster_parser.add_parser("run")
+    cluster_run.add_argument("--attempt", type=Path, required=True)
+    cluster_run.add_argument("--checked-package", type=Path)
     status_parser = cluster_parser.add_parser("status", help="show the recorded and live ACP states")
     status_parser.add_argument("--config", type=Path, required=True)
     status_parser.add_argument("--attempt", type=Path, nargs="+", required=True)
@@ -1092,6 +1094,8 @@ def main(argv=None):
                     return 2 if any("query_error" in row or "inspection_error" in row for row in results) else 0
                 print(json.dumps(job_status(options.config, options.attempt[0]), ensure_ascii=False))
                 return 0
+            if options.checked_package and Path(__file__).resolve().parent != options.checked_package:
+                raise ValueError(f"ACP worker did not load the checked package: {options.checked_package}")
             return run(options.attempt)
         if options.action == "storage":
             if options.operation == "finalize":

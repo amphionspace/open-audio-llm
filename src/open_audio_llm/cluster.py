@@ -96,7 +96,7 @@ def job_name(config, attempt):
     return name if name.startswith(JOB_PREFIX) else f"{JOB_PREFIX}{name}"
 
 
-def container_command(config, attempt):
+def container_command(config, attempt, *, checked_package=None):
     """The job's startup script: load AmphionKeys, then run this attempt."""
     runtime, cluster = config["runtime"], config["cluster"]
     credentials = Path(cluster["credentials"])
@@ -107,11 +107,19 @@ def container_command(config, attempt):
         runtime["python"], "-m", "open_audio_llm.cli", "cluster", "run",
         "--attempt", str(attempt),
     ]
+    if checked_package:
+        launcher.extend(["--checked-package", str(checked_package)])
     return f"cd {shlex.quote(runtime['cwd'])} && exec {shlex.join(launcher)}"
 
 
-def submit_command(config, attempt, *, display_name=None):
+def submit_command(config, attempt, *, display_name=None, dry_run=False):
     cluster = config["cluster"]
+    if dry_run and cluster.get("snapshot_code"):
+        checked_package = Path(config["recording"]["code_snapshot"]["root"]) / "open_audio_llm"
+    else:
+        checked_package = check_control_export(config, frozen=True, submitting=True)
+        if checked_package is None:
+            checked_package = check_swift_trainer(config, submitting=True)
     return [
         str(Path(cluster["sco_home"]) / "bin/sco"), "acp", "jobs", "create",
         f"--workspace-name={cluster['workspace']}",
@@ -125,7 +133,7 @@ def submit_command(config, attempt, *, display_name=None):
         f"--quota-type={cluster.get('quota_type', 'reserved')}",
         f"--storage-mount={','.join(cluster['mounts'])}",
         *(["--wait"] if cluster.get("wait", True) else []),
-        f"--command={container_command(config, attempt)}",
+        f"--command={container_command(config, attempt, checked_package=checked_package)}",
     ]
 
 
@@ -247,13 +255,11 @@ def submit(config, attempt):
         check(config, attempt)
         if not resuming:
             config = pin_source(config)
-        check_control_export(config, frozen=True, submitting=True)
-        check_swift_trainer(config, submitting=True)
+        cmd = submit_command(config, attempt, display_name=display_name)
         write_yaml(attempt / "effective.yaml", config)
         if needs_local_vllm(config):
             check_shared_vllm(config["runtime"])
         refresh_sco(cluster)
-        cmd = submit_command(config, attempt, display_name=display_name)
         env = sco_environment(cluster)
         status["cluster"]["requested"] = now()
         write_json(attempt / "status.json", status)

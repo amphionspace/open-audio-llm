@@ -553,7 +553,7 @@ def preview(config, effective_file=None):
         config = pin_source(config, dry_run=True)
         return {
             "config": config,
-            "cluster_submit_command": submit_command(config, attempt),
+            "cluster_submit_command": submit_command(config, attempt, dry_run=True),
         }
     from .gpu_guard import guarded_gpus, policy
 

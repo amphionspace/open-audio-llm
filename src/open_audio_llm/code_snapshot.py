@@ -20,27 +20,30 @@ def launcher_environment(config):
     return environment
 
 
-def worker_search_paths(config, *, launcher=False):
+def worker_module(config, name, *, launcher=False):
     runtime = config["runtime"]
-    cwd = Path(runtime["cwd"])
+    cwd = Path(runtime["cwd"]).resolve()
     environment = launcher_environment(config)
     if not launcher:
         environment.update(runtime.get("environment", {}))
         if "pythonpath" in runtime:
             environment["PYTHONPATH"] = os.pathsep.join(runtime["pythonpath"])
     safe_path = os.environ.get("PYTHONSAFEPATH", "") if "cluster" not in config else ""
-    paths = [] if str(environment.get("PYTHONSAFEPATH", safe_path)) else [str(cwd)]
     pythonpath = str(environment.get("PYTHONPATH", ""))
-    if pythonpath:
-        paths.extend(str(cwd / root) for root in pythonpath.split(os.pathsep))
-    return paths
+    paths = [os.path.abspath(cwd / root) for root in pythonpath.split(os.pathsep)] if pythonpath else []
+    package = PathFinder.find_spec(name, [str(cwd), *paths])
+    if str(environment.get("PYTHONSAFEPATH", safe_path)):
+        safe = PathFinder.find_spec(name, paths)
+        if getattr(package, "origin", None) != getattr(safe, "origin", None):
+            raise ValueError(f"PYTHONSAFEPATH selects different {name} modules on Python 3.10 and newer workers")
+    return package
 
 
 def check_swift_trainer(config, worker=None, *, submitting=False):
     if config["task"].get("module") != "open_audio_llm.integrations.ms_swift.train":
         return
     if worker is None:
-        package = PathFinder.find_spec("open_audio_llm", worker_search_paths(config, launcher=submitting))
+        package = worker_module(config, "open_audio_llm", launcher=submitting)
         if not package or not package.origin:
             if submitting:
                 raise ValueError("Cannot verify the Swift weight source check before ACP submission; "
@@ -57,6 +60,7 @@ def check_swift_trainer(config, worker=None, *, submitting=False):
         for node in ast.walk(ast.parse(trainer.read_bytes(), filename=str(trainer)))
     ):
         raise ValueError(f"Swift trainer lacks the weight source check; update the worker package: {trainer}")
+    return Path(origin).parent.resolve()
 
 
 def check_control_export(config, *, frozen=False, submitting=False):
@@ -67,7 +71,7 @@ def check_control_export(config, *, frozen=False, submitting=False):
     if (not module or not module.isidentifier() or not task.get("accepts_config")
             or task.get("script") or task.get("executable")):
         raise ValueError("control_only needs a module that accepts the frozen config and exports marked checkpoints")
-    spec = PathFinder.find_spec(module, worker_search_paths(config))
+    spec = worker_module(config, module)
     if not spec or not spec.origin:
         raise ValueError(f"control_only cannot verify {module} on runtime.pythonpath")
     script = Path(spec.origin).resolve()
@@ -85,13 +89,14 @@ def check_control_export(config, *, frozen=False, submitting=False):
         raise ValueError("control_only exporter changed since submission")
     config["recording"]["control_export"] = export
     if submitting:
-        package = PathFinder.find_spec("open_audio_llm", worker_search_paths(config, launcher=True))
+        package = worker_module(config, "open_audio_llm", launcher=True)
         if not package or not package.origin:
             raise ValueError("control_only needs open_audio_llm on the worker's runtime.pythonpath")
         worker = Path(package.origin).parent
         for name in ("cli.py", "cluster.py", "code_snapshot.py", "data_streams.py", "run_config.py"):
             if not (worker / name).is_file() or (worker / name).read_bytes() != Path(__file__).with_name(name).read_bytes():
                 raise ValueError(f"control_only requires matching launcher code on the worker: {worker / name}")
+        return worker.resolve()
 
 
 def package_files(package):
