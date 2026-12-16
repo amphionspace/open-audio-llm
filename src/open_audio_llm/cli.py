@@ -12,6 +12,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from contextlib import ExitStack, contextmanager, nullcontext
 from datetime import datetime, timezone
@@ -262,20 +263,25 @@ def sync_attempt(attempt, storage, status, *, checkpoints=()):
     line = storage_line(status).strip()
     if "problem" in status["storage"] or failed:
         print(line, file=sys.stderr)
-    write_json(attempt / "status.json", status)
-    update_readme(attempt / "README.md", status)
-    if "problem" not in status["storage"]:
-        for name in ("status.json", "README.md"):
-            try:
-                push(attempt / name, remote + "/", storage, overwrite=True)
-            except StorageError as exc:
-                print(f"对象存储：{name} 同步失败：{exc}", file=sys.stderr)
-                status["storage"].pop("synced", None)
-                status["storage"]["problem"] = exc.problem
-                if previous.get("pending_checkpoint"):
-                    status["storage"]["pending_checkpoint"] = previous["pending_checkpoint"]
-                write_json(attempt / "status.json", status)
-                update_readme(attempt / "README.md", status)
+    finalizing = previous.get("pending_checkpoint") and "pending_checkpoint" not in status["storage"]
+    with tempfile.TemporaryDirectory() if finalizing else nullcontext(attempt) as records:
+        status_file = Path(records) / "status.json"
+        write_json(status_file, status)
+        update_readme(attempt / "README.md", status)
+        if "problem" not in status["storage"]:
+            for source in (status_file, attempt / "README.md"):
+                try:
+                    push(source, remote + "/", storage, overwrite=True)
+                except StorageError as exc:
+                    print(f"对象存储：{source.name} 同步失败：{exc}", file=sys.stderr)
+                    status["storage"].pop("synced", None)
+                    status["storage"]["problem"] = exc.problem
+                    if previous.get("pending_checkpoint"):
+                        status["storage"]["pending_checkpoint"] = previous["pending_checkpoint"]
+                    write_json(attempt / "status.json", status)
+                    update_readme(attempt / "README.md", status)
+        if finalizing and "problem" not in status["storage"]:
+            write_json(attempt / "status.json", status)
     return "problem" not in status["storage"] and not failed
 
 

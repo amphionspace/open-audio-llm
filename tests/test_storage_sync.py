@@ -178,7 +178,8 @@ def test_checkpoints_move_to_storage_and_handoff_points_at_remote(tmp_path):
     assert [r["resume_state"] for r in records] == [False, False, True]
 
 
-def test_cpu_finalization_keeps_local_state_until_verified(tmp_path, monkeypatch):
+@pytest.mark.parametrize("interrupted_file", ["status.json", "README.md"])
+def test_cpu_finalization_keeps_local_state_until_verified(tmp_path, monkeypatch, interrupted_file):
     from open_audio_llm import cli
 
     storage, bucket = fake_storage(tmp_path)
@@ -212,10 +213,25 @@ def test_cpu_finalization_keeps_local_state_until_verified(tmp_path, monkeypatch
     assert main(finalize) == 1 and optimizer.is_file()
     assert cli.read_status(attempt)["storage"]["pending_checkpoint"] == "checkpoint-2"
     monkeypatch.delenv("FAKE_AB_FAIL")
+
+    def interrupt_upload(source, *args, **kwargs):
+        if source.name == interrupted_file:
+            raise SystemExit("interrupted")
+        return push(source, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(cli, "push", interrupt_upload)
+        with pytest.raises(SystemExit, match="interrupted"):
+            main(finalize)
+    assert optimizer.is_file()
+    assert cli.read_status(attempt)["storage"]["pending_checkpoint"] == "checkpoint-2"
     assert main(finalize) == 0 and not checkpoint.exists()
     assert (bucket / optimizer.relative_to(tmp_path)).read_text() == "optimizer 2"
     assert json.loads(handoff.read_text())["checkpoint_remote"].endswith("/checkpoint-2")
     assert "pending_checkpoint" not in cli.read_status(attempt)["storage"]
+    remote = bucket / attempt.relative_to(tmp_path)
+    for name in ("status.json", "README.md", "artifacts/delivery.json"):
+        assert (remote / name).read_bytes() == (attempt / name).read_bytes()
     assert main(finalize) == 0
 
 
