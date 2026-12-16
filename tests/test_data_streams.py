@@ -437,6 +437,112 @@ def test_derived_data_config_may_drop_noise_entries_but_not_repeat_or_empty_them
     assert "drops every nonspeech source" in _derived(tmp_path, base, base | {"nonspeech_sources": []})
 
 
+@pytest.fixture
+def interference_pool(tmp_path):
+    import gzip
+
+    from audio_data_contract.types import ArtifactRef, DatasetSpec, Split
+
+    specs = []
+
+    def register(dataset, version, split, clips, sources=None, parent=None, audio="a.wav"):
+        records = f"{version}.jsonl.gz"
+        index = f"{version}.index"
+        source = {"dataset_id": dataset, "version": version, "split": split}
+        with gzip.open(tmp_path / records, "wt") as stream:
+            for number, clip in enumerate(clips):
+                record = {"id": f"{version}-{number}", "audio_slots": [{"ref": source | clip}]}
+                stream.write(json.dumps(record) + "\n")
+        row = {"root_alias": "data", "channels": 1, "sample_rate": 16000, "num_frames": 48000, "duration": 3}
+        (tmp_path / index).write_text("".join(json.dumps(row | {"cut_id": name, "relative_path": path}) + "\n"
+                                             for name, path in (("a", audio), ("b", "b.wav"), ("c", "c.wav"))))
+        specs.append(DatasetSpec(dataset, version, ("es",), ("asr",),
+                                 (ArtifactRef("records", "audio-records", "data", records),
+                                  ArtifactRef("audio", "audio-index", "data", index)),
+                                 {split: Split({"records": ("records",), "audio_index": ("audio",)})},
+                                 provenance={"sources": sources} if sources else {}, derived_from=parent))
+        return source | {"language": "es", "weight": 1}
+
+    span = {"cut_id": "a", "start": 1, "duration": 2}
+    second = {"cut_id": "b"}
+    old = register("pool", "old", "es", [span, second])
+    for release in ("first", "second"):
+        specs.append(DatasetSpec("tts", release, ("es",), ("asr",),
+                                 (ArtifactRef("samples", "tts-lance-release", "data", f"{release}.json",
+                                              sha256="0" * 64, metadata={"lance_version": 1, "rows": 1}),),
+                                 {"es": Split({"samples": ("samples",)})}))
+    sample = {"dataset_id": "tts", "version": "first", "split": "es", "cut_id": "sample"}
+    register("pool", "lance", "es", [sample])
+    register("isolated", "same-release", "speech", [sample], ["pool@lance:es"])
+    register("isolated", "other-release", "speech", [sample | {"version": "second"}], ["pool@lance:es"])
+    register("pool", "trim", "es", [span], parent="pool@old")
+    register("pool", "extra", "es", [span, {"cut_id": "c"}], parent="pool@old")
+    direct = ["pool@old:es"]
+    reduced = register("isolated", "kept", "speech", [span], direct)
+    register("isolated", "chain", "speech", [span], ["pool@trim:es"])
+    register("isolated", "restored", "speech", [second], ["pool@trim:es"])
+    register("isolated", "bad-parent", "speech", [span], ["pool@extra:es"])
+    register("isolated", "undeclared", "speech", [span])
+    register("isolated", "wrong-split", "speech", [span], ["pool@old:en", "pool@old"])
+    register("isolated", "unused-index-row", "speech", [{"cut_id": "c"}], direct)
+    register("isolated", "repeated", "speech", [span, span], direct)
+    register("isolated", "offset", "speech", [span | {"start": 0}], direct)
+    register("isolated", "duration", "speech", [span | {"duration": 1}], direct)
+    register("isolated", "remap", "speech", [span], direct, audio="different.wav")
+    (tmp_path / "catalog.jsonl").write_text("\n".join(json.dumps(spec.to_dict()) for spec in specs))
+    (tmp_path / "roots.json").write_text(json.dumps({"data": str(tmp_path)}))
+
+    def config(*sources):
+        return {"catalog": "catalog.jsonl", "roots": "roots.json", "interference_sources": list(sources)}
+
+    return config, old, reduced
+
+
+def test_derived_interference_matches_declared_splits_and_first_slot_audio(tmp_path, interference_pool):
+    config, old, reduced = interference_pool
+    assert _derived(tmp_path, config(old), config(reduced)) is None
+    assert _derived(tmp_path, config(old), config(reduced | {"version": "chain"})) is None
+    for version in ("restored", "bad-parent", "undeclared", "wrong-split", "unused-index-row", "repeated",
+                    "offset", "duration", "remap"):
+        assert "interference_sources" in _derived(tmp_path, config(old), config(reduced | {"version": version})), version
+
+
+def test_derived_interference_preserves_read_settings_and_source_multiplicity(tmp_path, interference_pool):
+    config, old, reduced = interference_pool
+    for settings in ({"language": "en"}, {"weight": 2}, {"lookalike_table": "new.npz"}):
+        assert "interference_sources" in _derived(tmp_path, config(old), config(reduced | settings))
+    assert "interference_sources" in _derived(tmp_path, config(old), config(old, reduced))
+    assert "interference_sources" in _derived(tmp_path, config(old, old | {"weight": 2}), config(old, reduced))
+    assert _derived(tmp_path, config(old, old | {"weight": 2}), config(reduced)) is None
+    assert _derived(tmp_path, config(old, old), config(old, reduced)) is None
+    assert "beyond removing" in _derived(tmp_path, config(old), config(reduced) | {"seed": 3})
+    unchanged = {"interference_sources": [old]}
+    assert _derived(tmp_path, unchanged, unchanged) is None
+
+
+def test_derived_interference_identifies_lance_samples_by_release(tmp_path, interference_pool):
+    config, old, reduced = interference_pool
+    original = config(old | {"version": "lance"})
+    assert _derived(tmp_path, original, config(reduced | {"version": "same-release"})) is None
+    assert "interference_sources" in _derived(tmp_path, original, config(reduced | {"version": "other-release"}))
+
+
+def test_derived_interference_checks_lookalike_keys_against_original_pool(tmp_path, interference_pool):
+    import numpy as np
+
+    config, old, reduced = interference_pool
+    settings = {"lookalike_table": "table.npz"}
+
+    def compare(enroll, candidate):
+        np.savez(tmp_path / "table.npz", enroll_ids=[enroll], pool_ids=[candidate], neighbors=[[0]],
+                 cosines=[[0.2]], meta="{}")
+        return _derived(tmp_path, config(old | settings), config(reduced | settings))
+
+    assert compare("b", "a@1+2") is None
+    assert "interference_sources" in compare("c", "a@1+2")
+    assert "interference_sources" in compare("b", "a@0+2")
+
+
 def test_derived_data_config_may_exclude_more_files_of_a_noise_entry(tmp_path):
     (tmp_path / "m1").write_text("a.wav\nb.wav\n")
     (tmp_path / "m2").write_text("a.wav\nb.wav\nc.wav\n")
