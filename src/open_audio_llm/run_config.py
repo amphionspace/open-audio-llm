@@ -160,6 +160,13 @@ def load_effective_config(attempt, *, allow_parameters_only=False):
     raise ValueError(f"{path} is empty or invalid. Recover the saved task configuration before retrying.")
 
 
+TRAINING_WEIGHT_FIELDS = (
+    "model", "resume_from_checkpoint", "retention_teacher", "ref_model", "teacher_model",
+    "reward_model", "adapters", "ref_adapters", "teacher_adapters", "reward_adapters",
+    "draft_head_init", "joint_mtp_init",
+)
+
+
 def training_weight_directories(value, runtime):
     cwd = Path(runtime["cwd"])
     expanded = value
@@ -181,9 +188,20 @@ def training_weight_directories(value, runtime):
             yield path
 
 
-def check_training_inputs(config):
+def check_weight_sources(inputs, runtime):
     from .data_streams import is_control_only
 
+    for group in inputs:
+        for value in group if isinstance(group, (list, tuple)) else [group]:
+            if not isinstance(value, (str, Path)) or not value:
+                continue
+            for directory in training_weight_directories(str(value), runtime):
+                source = directory / "SOURCE.json"
+                if source.is_file() and is_control_only(json.loads(source.read_text())):
+                    raise ValueError(f"{source} is control_only and cannot initialize ordinary training")
+
+
+def check_training_inputs(config):
     task = config["task"]
     if task["kind"] != "train":
         return
@@ -195,11 +213,7 @@ def check_training_inputs(config):
     inputs = [parameters.get("init_model"), parameters.get("export_base")]
     options = task.get("arguments", {})
     tokens = task_arguments(task, options)
-    weight_flags = (
-        "--model", "--resume-from-checkpoint", "--retention-teacher", "--ref-model", "--teacher-model",
-        "--reward-model", "--adapters", "--ref-adapters", "--teacher-adapters", "--reward-adapters",
-        "--draft-head-init", "--joint-mtp-init",
-    )
+    weight_flags = ["--" + field.replace("_", "-") for field in TRAINING_WEIGHT_FIELDS]
     reading_weights = False
     output_seen = False
     for token in tokens:
@@ -223,15 +237,8 @@ def check_training_inputs(config):
         reading_weights = any(option.startswith(flag) for option in weight_flags)
         if reading_weights and separator:
             inputs.append(value)
-    if control_only:
-        return
-    for value in inputs:
-        if not isinstance(value, str) or not value:
-            continue
-        for directory in training_weight_directories(value, config["runtime"]):
-            source = directory / "SOURCE.json"
-            if source.is_file() and is_control_only(json.loads(source.read_text())):
-                raise ValueError(f"{source} is control_only and cannot initialize ordinary training")
+    if not control_only:
+        check_weight_sources(inputs, config["runtime"])
 
 
 def load_config(path, attempt=None):

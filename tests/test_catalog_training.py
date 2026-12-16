@@ -1724,6 +1724,22 @@ def test_catalog_loader_does_not_advance_model_rng(catalog_config):
 
 
 @pytest.mark.parametrize("mode", ["sft", "grpo"])
+def test_catalog_rechecks_weights_after_swift_sets_home(mode, tmp_path, monkeypatch):
+    from open_audio_llm.integrations.ms_swift import train
+
+    arguments = train.CatalogSftArguments if mode == "sft" else train.CatalogRLHFArguments
+    parent = train.SftArguments if mode == "sft" else train.RLHFArguments
+    monkeypatch.setenv("HOME", str(tmp_path / "original"))
+    monkeypatch.setattr(parent, "__post_init__", parent._init_model_kwargs)
+    monkeypatch.setattr(train, "read_data_config", lambda path: {"train": []})
+    checkpoint = tmp_path / "experiment/checkpoint-7"
+    checkpoint.mkdir(parents=True)
+    (checkpoint / "SOURCE.json").write_text(json.dumps({"training_scope": "control_only"}))
+    with pytest.raises(ValueError, match="cannot initialize ordinary training"):
+        arguments(data_config="training.json", model="~/checkpoint-7", model_kwargs={"home": str(checkpoint.parent)})
+
+
+@pytest.mark.parametrize("mode", ["sft", "grpo"])
 def test_catalog_full_resume_requires_optimizer_and_scheduler(mode, tmp_path, monkeypatch):
     from open_audio_llm.integrations.ms_swift import train
 
