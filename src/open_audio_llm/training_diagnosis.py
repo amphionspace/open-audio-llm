@@ -45,13 +45,18 @@ def _gpu_layout(attempt, status, gpu_timezone, world_sizes):
     runtime, cluster = config.get("runtime", {}), config.get("cluster", {})
     layout = runtime.get("distributed", {})
     command = status.get("command") or []
-    distributed = "cluster" in config or _submission(status) is not None or "node_rank" in layout
+    previous = (status.get("history") or [{}])[-1]
+    submitted = previous.get("execution") in {"submitted", "submitting", "submission_unknown"}
+    distributed = "cluster" in config or _submission(status) is not None or "node_rank" in layout or submitted
+    options = {"--nnodes": "nodes", "--nproc_per_node": "processes", "--node_rank": "node_rank"}
     for position, arg in enumerate(command):
-        option, _, supplied = arg.partition("=")
-        if option in ("--nnodes", "--nproc_per_node"):
-            field = "nodes" if option == "--nnodes" else "processes"
-            distributed |= field == "nodes"
-            if str(layout.get(field)) != (supplied or next(iter(command[position + 1:]), "")):
+        option, separator, supplied = arg.partition("=")
+        field = options.get(option.replace("-rank", "_rank").replace("-per-node", "_per_node"))
+        if field:
+            distributed |= field != "processes"
+            if not separator and position + 1 < len(command):
+                supplied = command[position + 1]
+            if str(layout.get(field)) != supplied:
                 raise ValueError("launch command disagrees with recorded layout")
     nodes = layout.get("nodes", None if distributed else 1)
     visible = runtime.get("gpus", [])
@@ -61,7 +66,8 @@ def _gpu_layout(attempt, status, gpu_timezone, world_sizes):
               "processes_per_node": layout.get("processes"), "nodes": nodes,
               "requested": {"worker_spec": cluster.get("worker_spec"), "nodes": cluster.get("nodes")}}
     if (type(nodes) is not int or nodes <= 0 or type(devices) is not int or devices <= 0
-            or (distributed and cluster.get("nodes") != nodes) or not isinstance(visible, list)
+            or (distributed and cluster.get("nodes") != nodes) or layout.get("node_rank", 0) != 0
+            or not isinstance(visible, list)
             or (visible and not len(visible) == len(set(map(str, visible))) == devices)
             or any(world != nodes * devices for world in world_sizes)):
         report["reason"] = "unknown_or_conflicting_device_layout"
@@ -163,9 +169,9 @@ def diagnose(attempt, after_step=0, gpu_timezone=None):
         for row in TrainingLogTail().rows(path):
             if row.get("session") and row["session"] != status.get("started"):
                 continue
-            world = rank_world_size(row) if row.get("session") else legacy_world
+            world = row.get("world_size") if row.get("session") else legacy_world
             if row.get("session"):
-                world_sizes.add(world)
+                world_sizes.add(rank_world_size(row, path))
             if not world or row["step"] - row["updates"] < after_step:
                 continue
             groups[row.get("session"), world, row["step"], row["updates"]][row["rank"]] = _RankWindow(

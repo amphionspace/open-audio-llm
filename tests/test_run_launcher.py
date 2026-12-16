@@ -1513,7 +1513,8 @@ def test_train_diagnose_requires_consistent_acp_layout(tmp_path, gpu_attempt, ch
         assert result["state"] == "unknown" and result["reason"] == "unknown_or_conflicting_device_layout"
 
 
-@pytest.mark.parametrize("change", ["submission", "command", "mismatch", "bad_rank", "no_world", "no_heartbeat_world"])
+@pytest.mark.parametrize("change", ["submission", "lost_submission", "command", "mismatch", "node_rank", "bad_rank",
+                                    "no_world", "no_heartbeat_world", "heartbeat_filename", "performance_filename"])
 def test_train_diagnose_does_not_infer_a_single_device_from_incomplete_records(tmp_path, gpu_attempt, change):
     from open_audio_llm.training_diagnosis import diagnose
 
@@ -1523,24 +1524,36 @@ def test_train_diagnose_does_not_infer_a_single_device_from_incomplete_records(t
     config["cluster"]["nodes"] = config["runtime"]["distributed"]["nodes"] = 1
     path = tmp_path / "status.json"
     status = json.loads(path.read_text())
-    if change in ("submission", "command"):
+    if change in ("submission", "lost_submission", "command"):
         del config["cluster"], config["runtime"]["distributed"]["nodes"]
     if change == "submission":
         status["history"].append({"execution": "submitted", "cluster": {"kind": "acp"}})
+    elif change == "lost_submission":
+        status["history"].append({"execution": "submitted"})
+    elif change == "node_rank":
+        config["runtime"]["distributed"]["node_rank"] = 1
+        status["command"] = ["python", "-m", "torch.distributed.run", "--node_rank", "1"]
     elif change in ("command", "mismatch"):
         status["command"] = ["python", "-m", "torch.distributed.run", "--nnodes", "2"]
     else:
         row = dict(session=status["started"], rank=1, step=10, updates=10, phase="training", timestamp=1)
-        if change == "no_heartbeat_world":
+        if change.endswith("filename"):
+            row.update(rank=0, world_size=1, interval_wall_s=1, audio_seconds=8, batch_fetch_fraction=0.05)
+        if change in ("no_heartbeat_world", "heartbeat_filename"):
             (tmp_path / "logs").mkdir()
             (tmp_path / "logs/progress-rank1.json").write_text(json.dumps(row))
         else:
             if change == "bad_rank":
                 row["world_size"] = 1
+                valid = row | dict(rank=0, interval_wall_s=1, audio_seconds=8, batch_fetch_fraction=0.05)
+                (gpu_attempt / "performance-rank0.jsonl").write_text(json.dumps(valid) + "\n")
             (gpu_attempt / "performance-rank1.jsonl").write_text(json.dumps(row) + "\n")
     effective.write_text(yaml.safe_dump(config))
     path.write_text(json.dumps(status))
     report = diagnose(tmp_path, gpu_timezone="Asia/Shanghai")
+    if change == "bad_rank":
+        assert report["complete_windows"] == 0 and report["skipped_windows"] == 1
+        assert "audio_seconds_per_s" not in report
     assert report["gpu_session"]["state"] == "unknown"
     assert "gpu_below_30_pct_for_60_minutes" not in report["findings"]
 
