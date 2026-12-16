@@ -88,6 +88,8 @@
 
 详见 [B 笔记](2026-12-11-fullduplex-next-gen-survey/B-frontier-closed-systems.md)。
 
+- **OpenAI Skydive（12-14）和 Aero Realtime（12-16 补）**：Skydive 是持续看屏幕、持续听人说话、边听边动手的电脑操作产品。它不出语音，不按固定时钟，而是在注入点取最新一帧。Aero Realtime 和我们同为 80 ms 槽位路线，独立印证了“静默标签只保留约 5% 的损失”和“每槽只追加、复用缓存”的推理方式。详见 [K 笔记](2026-12-11-fullduplex-next-gen-survey/K-skydive-and-aero-realtime.md)。
+
 - 范式由 Thinking Machines Lab 在 2026-05 命名：常驻的语音前端 + 异步后端。OpenAI GPT-Live、Qwen-Audio-Agent、Realtime-Venus、Gander、AmphionLive 都是这个形态。
 - **前端该多聪明有分歧。** TML（276B 总参 / 12B 激活）和 OpenAI 偏“前端轻、推理交后端”。Boson（45B）和阶跃主张前端自己想、超出能力才委派。Qwen 自测混合路由 91.04%，比全委派高 10.45 个点（自建 134 例）。
 - **双工粒度不是只有 80 ms。** Boson 160 ms、TML 200 ms、阶跃 320 ms。【推断】LLM 变大后，把决策粒度放到 160 ms 能省一半 Thinker 前向步数，值得做一组对照；我们的 talker 本来就是 160 ms 一段。
