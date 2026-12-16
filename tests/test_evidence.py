@@ -74,6 +74,7 @@ def test_effects_on_few_recordings_are_descriptive_only(tmp_path):
     runs = {"a": evidence.load_run(write_run(tmp_path / "a", few, clean(few))),
             "b": evidence.load_run(write_run(tmp_path / "b", few, leak(few, 1)))}
     assert evidence.effect(runs, "inserted", "a")["differences"]["b"]["verdict"] == "descriptive_only"
+    assert evidence.effect(runs, "inserted", "a")["provenance_check"] == evidence.PROVENANCE_CHECK
     many = recordings(60)
     runs = {"a": evidence.load_run(write_run(tmp_path / "c", many, clean(many))),
             "b": evidence.load_run(write_run(tmp_path / "d", many, leak(many, 2))),
@@ -142,3 +143,15 @@ def test_synthetic_sources_judges_each_split(monkeypatch):
     # rows without a readable provenance are not dropped: they keep the set from reading as real
     assert evidence.synthetic_sources({"bench@v1:real/asr/zh", "set/asr/zh"}) == (["bench@v1:real", "set"], ["set"])
     assert evidence.synthetic_sources({"bench@v1:real/asr/zh", ""}) == (["(no source)", "bench@v1:real"], ["(no source)"])
+    from open_audio_llm import data_streams
+    assert evidence.PROVENANCE_CHECK == data_streams.PROVENANCE_CHECK
+
+
+def test_select_keeps_rows_without_a_source(tmp_path):
+    samples = recordings(3)
+    run = write_run(tmp_path / "run", samples, clean(samples))
+    rows = [json.loads(x) for x in (run / "samples.jsonl").read_text().splitlines()]
+    rows[0]["source"] = None
+    (run / "samples.jsonl").write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in rows))
+    assert set(evidence.load_run(run, select=rows[0]["id"])) == {rows[0]["id"]}
+    assert set(evidence.load_run(run, select="ts_asr")) == {r["id"] for r in rows[1:]}

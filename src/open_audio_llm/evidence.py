@@ -104,7 +104,7 @@ def load_run(run_dir, select=None, cluster_key=None):
     rows = {}
     for line in (run / "samples.jsonl").open():
         s = json.loads(line)
-        if s["id"] not in preds or (select and select not in s["id"] and select not in s.get("source", "")):
+        if s["id"] not in preds or (select and select not in s["id"] and select not in (s.get("source") or "")):
             continue
         labels = (s.get("record") or {}).get("labels") or {}
         ref, hyp = tokens(s.get("reference")), tokens(preds[s["id"]])
@@ -264,7 +264,8 @@ def listening_spec(prof, roots_file=None, title="Regression listening"):
 def effect(runs, metric, base_name):
     """Per-run values and differences vs base_name, each with a recording-clustered interval and a verdict."""
     num, den = METRICS[metric]
-    out = {"kind": "effect", "metric": metric, "base": base_name, "runs": {}, "differences": {}}
+    out = {"kind": "effect", "metric": metric, "base": base_name, "runs": {}, "differences": {},
+           "provenance_check": PROVENANCE_CHECK}
     out["sources"], out["synthetic_sources"] = synthetic_sources({r["source"] for rows in runs.values() for r in rows.values()})
     for name, rows in runs.items():
         key = unit_key(list(rows.values()))
@@ -282,6 +283,9 @@ def effect(runs, metric, base_name):
 
 
 NO_SOURCE = "(no source)"
+# Written into effect outputs since every row's source is judged (#401); earlier files dropped rows without a readable
+# source from the check, so the launch check asks for this version (data_streams.PROVENANCE_CHECK).
+PROVENANCE_CHECK = 2
 
 
 def synthetic_sources(sources):

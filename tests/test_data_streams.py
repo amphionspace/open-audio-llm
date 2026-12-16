@@ -49,14 +49,19 @@ def test_online_synthetic_stream_needs_audit_and_real_evidence(tmp_path):
     assert result["pass"]
     effect = tmp_path / "effect.json"
     effect.write_text(json.dumps({"kind": "effect", "metric": "error_rate", "differences": {"x": {"verdict": "supported", "difference": -0.03}},
-                                  "sources": ["police_scene_bench@v1-20261028"], "synthetic_sources": ["police_scene_bench@v1-20261028"]}))
+                                  "sources": ["police_scene_bench@v1-20261028"], "synthetic_sources": ["police_scene_bench@v1-20261028"],
+                                  "provenance_check": ds.PROVENANCE_CHECK}))
     s = stream(gen, audit={"path": str(out / "audit.json")}, real_benefit={"path": str(effect)})
     assert any("on synthetic sets" in p for p in ds.stream_problems(s))
-    real = {"kind": "effect", "metric": "error_rate", "sources": ["real_dialog@v1"], "synthetic_sources": []}
+    real = {"kind": "effect", "metric": "error_rate", "sources": ["real_dialog@v1"], "synthetic_sources": [],
+            "provenance_check": ds.PROVENANCE_CHECK}
     effect.write_text(json.dumps({**real, "differences": {"x": {"verdict": "supported", "difference": 0.03}}}))
     assert any("not a supported gain" in p for p in ds.stream_problems(s))  # a confirmed regression is not a gain
     effect.write_text(json.dumps({**real, "metric": "nonempty", "differences": {"x": {"verdict": "supported", "difference": -0.03}}}))
     assert any("better direction" in p for p in ds.stream_problems(s))
+    old = {k: v for k, v in real.items() if k != "provenance_check"}  # written before #401 judged every row
+    effect.write_text(json.dumps({**old, "differences": {"x": {"verdict": "supported", "difference": -0.03}}}))
+    assert any("predates the per-row provenance check" in p for p in ds.stream_problems(s))
     effect.write_text(json.dumps({**real, "differences": {"x": {"verdict": "supported", "difference": -0.03}}}))
     assert ds.stream_problems(s) == []
     gen.write_text(gen.read_text() + "# changed\n")
@@ -124,7 +129,8 @@ def test_training_uses_audited_streams_from_the_execution_record(tmp_path, capsy
     audit(tmp_path, gen)
     effect = tmp_path / "effect.json"
     effect.write_text(json.dumps({"kind": "effect", "metric": "error_rate", "differences": {"x": {"verdict": "supported", "difference": -0.03}},
-                                  "sources": ["real_dialog@v1"], "synthetic_sources": []}))
+                                  "sources": ["real_dialog@v1"], "synthetic_sources": [],
+                                  "provenance_check": ds.PROVENANCE_CHECK}))
     worker = tmp_path / "worker.py"
     worker.write_text(f"import os, pathlib\npathlib.Path('source').write_text(os.environ[{ds.ENV!r}])\n")
     path = tmp_path / "recipe.yaml"
