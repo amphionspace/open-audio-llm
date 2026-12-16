@@ -530,6 +530,16 @@ def test_derived_interference_cannot_drop_a_whole_language_or_lookalike_source(t
     assert "interference_sources" in _derived(tmp_path, config(old), missing)
 
 
+def test_derived_interference_keeps_lookalike_priority_within_each_language(tmp_path, interference_pool):
+    config, old, _ = interference_pool
+    first = old | {"lookalike_table": "first.npz"}
+    second = old | {"lookalike_table": "second.npz"}
+    other = old | {"lookalike_table": "third.npz", "language": "zh"}
+    original = config(first, other, second)
+    assert "interference_sources" in _derived(tmp_path, original, config(second, other, first))
+    assert _derived(tmp_path, original, config(other, first, second)) is None
+
+
 def test_derived_interference_identifies_lance_samples_by_release(tmp_path, interference_pool):
     config, old, reduced = interference_pool
     original = config(old | {"version": "lance"})

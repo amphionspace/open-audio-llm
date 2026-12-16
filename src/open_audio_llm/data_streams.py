@@ -383,6 +383,16 @@ def _fewer_interferers(old, new, config, key):
         return False
     resolver = None
 
+    def ranked(sources):
+        """The trainer uses the first matching lookalike table for each language."""
+        ranks = {}
+        for source in sources:
+            rank = None
+            if source.get("lookalike_table"):
+                language = source["language"]
+                rank = ranks[language] = ranks.get(language, 0) + 1
+            yield rank, source
+
     def fits(before, after):
         nonlocal resolver
         if key(before) == key(after):
@@ -395,7 +405,9 @@ def _fewer_interferers(old, new, config, key):
             resolver = SimpleNamespace(catalog=adc.load_catalog(config["catalog"]), roots=adc.load_roots(config["roots"]))
         return pool_subset(resolver, before, after)
 
-    return _one_to_one([[index for index, before in enumerate(old) if fits(before, after)] for after in new])
+    original = list(ranked(old))
+    return _one_to_one([[index for index, (rank, before) in enumerate(original)
+                         if rank == position and fits(before, after)] for position, after in ranked(new)])
 
 
 # Derivation verdicts a subset version may add to its records; the trainer does not read them.
