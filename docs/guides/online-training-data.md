@@ -120,6 +120,7 @@ augmentation:
 - ID 写法与加载器一致：Lhotse 分段写 `<数据集>@<版本>:<划分>:<分段 ID>`，audio-record 写记录自己的 `id`。
 - 两个文件都计入 `metadata_cache` 和 Lance 扫描缓存的身份，改了内容会重新读取；筛完一条不剩时报 `Empty source`。
 - `hotword_negative: true`：把空目标的普通识别记录按 `asr_hotwords` 渲染。热词表里只有从热词池抽出的干扰词（可能一个都不抽，此时不带提示），答案仍是 `language None`，用来教模型"有热词提示也可能没人说话"（[empty-audio.md](empty-audio.md)）。来源里如果有非空目标的记录或其他任务的记录，会报错。只用于 CE 来源。
+- `hotword_distractors: true`：`hotword_negative` 在有说话一侧的对应项。把有文字、自身不带热词的普通识别记录按 `asr_hotwords` 渲染：热词表里只有干扰词，原文里出现的词（不分大小写、按子串）抽到后会被去掉（可能一个都不剩，此时不带提示），答案仍是原文，用来教模型"给了热词、说的却是别的话，照常转写"。典型用法是给远场、低电平但听得清的说话（如 `asr_distant_talk_pool` 的 `text_*`、真实会议的全说话人识别行）各加一份，和 `hotword_negative` 的空目标行配平；否则热词模式下的远场说话只见过答案为空的一种，真实会议的远场讲话给了热词表会整段输出 `language None`（任务 39，Fourhz 会议 12-15）。来源里有空目标、带热词或其他任务的记录会报错，选项写成 true 以外的值（含 null）也报错。只用于 CE 来源。
 
 ### Lance 来源
 

@@ -711,6 +711,16 @@ class CatalogSwiftDataset(OnlineAudioDataset):
                 if row.record.task != "asr" or row.record.target.strip():
                     raise ValueError(f"{row.record.id}: hotword_negative needs an empty-transcript ASR record")
                 row = replace(row, record=replace(row.record, task="asr_hotwords"))
+            if "hotword_distractors" in source:
+                if source["hotword_distractors"] is not True:
+                    raise ValueError("hotword_distractors must be true when set")
+                # The speech-side mirror of hotword_negative: a hotword prompt whose words nobody says over real
+                # speech, answered with the full transcript. Without it, the only hotword-prompted far or quiet
+                # speech is the empty-target kind, and real meeting speech under a list comes out "language None".
+                if row.record.task != "asr" or not row.record.target.strip() or row.record.hotwords:
+                    raise ValueError(f"{row.record.id}: hotword_distractors needs a transcribed ASR record without "
+                                     "hotwords of its own")
+                row = replace(row, record=replace(row.record, task="asr_hotwords"))
             if source.get("online_meeting") is not None:
                 if row.record.task != "speaker_attributed_asr" or "meeting_template" not in row.record.metadata:
                     raise ValueError(f"{row.record.id}: online_meeting needs a speaker-attributed template window")
@@ -878,6 +888,9 @@ class CatalogSwiftDataset(OnlineAudioDataset):
             # (docs/guides/empty-audio.md); a target-speaker answer stays empty whoever else talks.
             augmentation = replace(augmentation, noise_prob=0.0)
         return augmentation
+
+    def _distractors_only(self, record_idx):
+        return bool(self.sources[bisect_right(self._source_starts, record_idx) - 1].get("hotword_distractors"))
 
     def _think(self, record_idx, record, seed):
         if self.think is None:
