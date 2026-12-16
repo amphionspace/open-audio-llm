@@ -379,7 +379,7 @@ def _fewer_interferers(old, new, config, key):
 
     from .data.interference_pool import pool_subset
 
-    if not isinstance(old, list) or not isinstance(new, list) or len(new) > len(old):
+    if not isinstance(old, list) or not isinstance(new, list) or len(new) != len(old):
         return False
     resolver = None
 

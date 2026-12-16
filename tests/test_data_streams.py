@@ -513,11 +513,21 @@ def test_derived_interference_preserves_read_settings_and_source_multiplicity(tm
         assert "interference_sources" in _derived(tmp_path, config(old), config(reduced | settings))
     assert "interference_sources" in _derived(tmp_path, config(old), config(old, reduced))
     assert "interference_sources" in _derived(tmp_path, config(old, old | {"weight": 2}), config(old, reduced))
-    assert _derived(tmp_path, config(old, old | {"weight": 2}), config(reduced)) is None
+    assert _derived(tmp_path, config(old, old | {"weight": 2}), config(old | {"weight": 2}, reduced)) is None
     assert _derived(tmp_path, config(old, old), config(old, reduced)) is None
     assert "beyond removing" in _derived(tmp_path, config(old), config(reduced) | {"seed": 3})
     unchanged = {"interference_sources": [old]}
     assert _derived(tmp_path, unchanged, unchanged) is None
+
+
+def test_derived_interference_cannot_drop_a_whole_language_or_lookalike_source(tmp_path, interference_pool):
+    config, old, _ = interference_pool
+    for other in (old | {"language": "ar"}, old | {"lookalike_table": "table.npz"}):
+        assert "interference_sources" in _derived(tmp_path, config(old, other), config(old))
+    assert "interference_sources" in _derived(tmp_path, config(old), config())
+    missing = config(old)
+    del missing["interference_sources"]
+    assert "interference_sources" in _derived(tmp_path, config(old), missing)
 
 
 def test_derived_interference_identifies_lance_samples_by_release(tmp_path, interference_pool):
