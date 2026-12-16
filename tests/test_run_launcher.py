@@ -1513,6 +1513,38 @@ def test_train_diagnose_requires_consistent_acp_layout(tmp_path, gpu_attempt, ch
         assert result["state"] == "unknown" and result["reason"] == "unknown_or_conflicting_device_layout"
 
 
+@pytest.mark.parametrize("change", ["submission", "command", "mismatch", "bad_rank", "no_world", "no_heartbeat_world"])
+def test_train_diagnose_does_not_infer_a_single_device_from_incomplete_records(tmp_path, gpu_attempt, change):
+    from open_audio_llm.training_diagnosis import diagnose
+
+    (gpu_attempt / "gpu-rank1.csv").unlink()
+    effective = tmp_path / "effective.yaml"
+    config = yaml.safe_load(effective.read_text())
+    config["cluster"]["nodes"] = config["runtime"]["distributed"]["nodes"] = 1
+    path = tmp_path / "status.json"
+    status = json.loads(path.read_text())
+    if change in ("submission", "command"):
+        del config["cluster"], config["runtime"]["distributed"]["nodes"]
+    if change == "submission":
+        status["history"].append({"execution": "submitted", "cluster": {"kind": "acp"}})
+    elif change in ("command", "mismatch"):
+        status["command"] = ["python", "-m", "torch.distributed.run", "--nnodes", "2"]
+    else:
+        row = dict(session=status["started"], rank=1, step=10, updates=10, phase="training", timestamp=1)
+        if change == "no_heartbeat_world":
+            (tmp_path / "logs").mkdir()
+            (tmp_path / "logs/progress-rank1.json").write_text(json.dumps(row))
+        else:
+            if change == "bad_rank":
+                row["world_size"] = 1
+            (gpu_attempt / "performance-rank1.jsonl").write_text(json.dumps(row) + "\n")
+    effective.write_text(yaml.safe_dump(config))
+    path.write_text(json.dumps(status))
+    report = diagnose(tmp_path, gpu_timezone="Asia/Shanghai")
+    assert report["gpu_session"]["state"] == "unknown"
+    assert "gpu_below_30_pct_for_60_minutes" not in report["findings"]
+
+
 def test_cluster_brief_batches_known_jobs_and_describes_missing_entries(tmp_path, monkeypatch, capsys):
     path, _ = cluster_recipe(tmp_path)
     attempts = [tmp_path / str(number) for number in range(3)]

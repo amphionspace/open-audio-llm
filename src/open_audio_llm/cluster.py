@@ -430,6 +430,12 @@ def job_status(config_path, attempt, *, known=None):
     return result
 
 
+def rank_world_size(row):
+    size, rank = row.get("world_size"), row.get("rank")
+    if type(rank) is int and type(size) is int and 0 <= rank < size:
+        return size
+
+
 def training_progress(attempt, *, world_sizes=None):
     from .cli import read_status
 
@@ -440,12 +446,15 @@ def training_progress(attempt, *, world_sizes=None):
     now = time.time()
     for path in (attempt / "logs").glob("progress-rank*.json"):
         row = json.loads(path.read_text())
-        if row["session"] == session:
+        if row.get("session") == session:
+            if world_sizes is not None:
+                size = rank_world_size(row)
+                world_sizes.add(size)
+                if size is None:
+                    continue
             ranks[row["rank"]] = {"step": row["step"], "phase": row["phase"],
                                   "age_s": max(0, int(now - row["timestamp"]))}
             world_size = row["world_size"]
-            if world_sizes is not None:
-                world_sizes.add(world_size)
     if ranks:
         return {"ranks": ranks, "missing_ranks": sorted(set(range(world_size)) - ranks.keys()),
                 "oldest_rank": max(ranks, key=lambda rank: ranks[rank]["age_s"])}

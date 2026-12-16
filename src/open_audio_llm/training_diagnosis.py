@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
 
-from .cluster import training_progress
+from .cluster import _submission, rank_world_size, training_progress
 from .scripts.sync_wandb import TrainingLogTail
 
 
@@ -39,21 +39,29 @@ def _timestamp(value, zone=None):
     return stamp.timestamp()
 
 
-def _gpu_layout(attempt, gpu_timezone, world_sizes):
+def _gpu_layout(attempt, status, gpu_timezone, world_sizes):
     effective = attempt / "effective.yaml"
     config = (yaml.safe_load(effective.read_text()) or {}) if effective.is_file() else {}
     runtime, cluster = config.get("runtime", {}), config.get("cluster", {})
     layout = runtime.get("distributed", {})
-    nodes = layout.get("nodes", cluster.get("nodes", 1))
+    command = status.get("command") or []
+    distributed = "cluster" in config or _submission(status) is not None or "node_rank" in layout
+    for position, arg in enumerate(command):
+        option, _, supplied = arg.partition("=")
+        if option in ("--nnodes", "--nproc_per_node"):
+            field = "nodes" if option == "--nnodes" else "processes"
+            distributed |= field == "nodes"
+            if str(layout.get(field)) != (supplied or next(iter(command[position + 1:]), "")):
+                raise ValueError("launch command disagrees with recorded layout")
+    nodes = layout.get("nodes", None if distributed else 1)
     visible = runtime.get("gpus", [])
-    devices = layout.get("processes", len(visible))
+    devices = layout.get("processes", None if distributed else len(visible))
     zone_name = gpu_timezone or runtime.get("environment", {}).get("TZ") or cluster.get("environment", {}).get("TZ")
     report = {"state": "unknown", "timezone": zone_name, "visible_per_node": len(visible) or None,
               "processes_per_node": layout.get("processes"), "nodes": nodes,
               "requested": {"worker_spec": cluster.get("worker_spec"), "nodes": cluster.get("nodes")}}
     if (type(nodes) is not int or nodes <= 0 or type(devices) is not int or devices <= 0
-            or ("cluster" in config and not ("nodes" in cluster and "nodes" in layout and "processes" in layout))
-            or cluster.get("nodes", nodes) != nodes or not isinstance(visible, list)
+            or (distributed and cluster.get("nodes") != nodes) or not isinstance(visible, list)
             or (visible and not len(visible) == len(set(map(str, visible))) == devices)
             or any(world != nodes * devices for world in world_sizes)):
         report["reason"] = "unknown_or_conflicting_device_layout"
@@ -65,7 +73,7 @@ def _gpu_layout(attempt, gpu_timezone, world_sizes):
 def _gpu_samples(attempt, status, gpu_timezone, world_sizes):
     """Keep the all-sample statistic and independently check the last 60 closed minutes."""
     try:
-        report, files, visible = _gpu_layout(attempt, gpu_timezone, world_sizes)
+        report, files, visible = _gpu_layout(attempt, status, gpu_timezone, world_sizes)
     except (OSError, ValueError, TypeError, AttributeError, yaml.YAMLError):
         report = {"state": "unknown", "reason": "invalid_effective_config"}
     try:
@@ -155,8 +163,8 @@ def diagnose(attempt, after_step=0, gpu_timezone=None):
         for row in TrainingLogTail().rows(path):
             if row.get("session") and row["session"] != status.get("started"):
                 continue
-            world = row.get("world_size") if row.get("session") else legacy_world
-            if world:
+            world = rank_world_size(row) if row.get("session") else legacy_world
+            if row.get("session"):
                 world_sizes.add(world)
             if not world or row["step"] - row["updates"] < after_step:
                 continue
