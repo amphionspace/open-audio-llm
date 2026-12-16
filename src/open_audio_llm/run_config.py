@@ -18,6 +18,7 @@ BUSINESS_ENV = {
     "PYTHON",
     "DEEPSPEED",
     "RESUME_FROM_CHECKPOINT",
+    "RAY_SWIFT_ARGS",
     "RETENTION_TEACHER",
     "PREVIOUS_DATA_CONFIG",
     "AUDIO_DATA_CONTRACT_ROOT",
@@ -165,6 +166,9 @@ def check_training_inputs(config):
     task = config["task"]
     if task["kind"] != "train":
         return
+    environment = config["runtime"].get("environment", {})
+    if "RAY_SWIFT_ARGS" in environment:
+        raise ValueError("RAY_SWIFT_ARGS cannot replace the checked training arguments")
     control_only = config.get("training_scope") == "control_only"
     parameters = config.get("parameters") or {}
     inputs = [parameters.get("init_model"), parameters.get("export_base")]
@@ -174,26 +178,34 @@ def check_training_inputs(config):
     for index, token in enumerate(tokens):
         flag, separator, value = str(token).partition("=")
         flag = flag.replace("_", "-")
-        if not flag.startswith("--"):
+        if not flag.startswith("--") or flag == "--":
             continue
         if "--config".startswith(flag):
             raise ValueError("Training cannot override the frozen --config. Use task.accepts_config instead")
         if task.get("accepts_config") and "--output-dir".startswith(flag):
-            if flag != "--output-dir" or "--output_dir" not in options or output_seen:
+            if flag != "--output-dir" or options.get("--output_dir") is None or output_seen:
                 raise ValueError("Training cannot override the output directory")
             output_seen = True
         if control_only and "--checkpoint-handoff".startswith(flag):
             raise ValueError("control_only cannot override the checkpoint handoff")
-        if flag in {"--model", "--resume-from-checkpoint"}:
+        if "--model".startswith(flag) or "--resume-from-checkpoint".startswith(flag):
             if separator:
                 inputs.append(value)
             elif index + 1 < len(tokens):
                 inputs.append(tokens[index + 1])
     if control_only:
         return
+    cwd = Path(config["runtime"]["cwd"])
     for value in inputs:
-        if isinstance(value, str) and value:
-            source = Path(config["runtime"]["cwd"]) / value / "SOURCE.json"
+        if not isinstance(value, str) or not value:
+            continue
+        expanded = os.path.expanduser(value)
+        if "HOME" in environment and (value == "~" or value.startswith("~/")):
+            expanded = str(environment["HOME"]) + value[1:]
+        if ":" in expanded and not (cwd / expanded).exists():
+            expanded = expanded.replace(":", "/", 1)
+        for directory in {cwd / value, Path(os.path.abspath(cwd / expanded))}:
+            source = directory / "SOURCE.json"
             if source.is_file() and is_control_only(json.loads(source.read_text())):
                 raise ValueError(f"{source} is control_only and cannot initialize ordinary training")
 

@@ -1545,6 +1545,7 @@ def test_control_only_cannot_redirect_the_exporter(tmp_path, extra):
     {"repeated_arguments": {"--config": ["/other/effective.yaml"]}},
     {"positional": ["--conf", "/other/effective.yaml"]},
     {"flags": ["--output_dir=/other/artifacts/training"]},
+    {"arguments": {"--output_dir": None}, "flags": ["--output_dir=/other/artifacts/training"]},
     {"accepts_config": False, "flags": ["--config=/other/effective.yaml"]},
 ])
 def test_ordinary_training_cannot_redirect_the_checked_config(tmp_path, extra):
@@ -1564,7 +1565,7 @@ def test_control_only_waiver_must_be_literal_before_path_resolution(tmp_path):
         load_config(path)
 
 
-@pytest.mark.parametrize("field", ["init_model", "export_base", "--model", "--resume_from_checkpoint"])
+@pytest.mark.parametrize("field", ["init_model", "export_base", "--model", "--resume_from_checkpoint", "--resume_from_checkpoin"])
 def test_control_checkpoint_cannot_initialize_ordinary_training(tmp_path, field):
     path, config = cluster_recipe(tmp_path)
     checkpoint = tmp_path / "checkpoint-7"
@@ -1580,6 +1581,35 @@ def test_control_checkpoint_cannot_initialize_ordinary_training(tmp_path, field)
         load_config(path)
     source.write_text(json.dumps({"audit": {"waiver": "approved listening exception"}}))
     assert load_config(path)["task"]["kind"] == "train"
+
+
+@pytest.mark.parametrize("alias", ["home", "runtime_home", "subfolder"])
+def test_control_checkpoint_cannot_use_swift_path_aliases(tmp_path, monkeypatch, alias):
+    path, config = cluster_recipe(tmp_path)
+    checkpoint = tmp_path / "marked"
+    checkpoint.mkdir()
+    (checkpoint / "SOURCE.json").write_text(json.dumps({"training_scope": "control_only"}))
+    if alias == "runtime_home":
+        config["runtime"]["environment"] = {"HOME": str(tmp_path)}
+    else:
+        monkeypatch.setenv("HOME", str(tmp_path))
+    value = f"{tmp_path}:marked" if alias == "subfolder" else "~/marked"
+    config["parameters"] = {"init_model": value}
+    path.write_text(yaml.safe_dump(config))
+    with pytest.raises(ValueError, match="cannot initialize ordinary training"):
+        load_config(path)
+
+
+def test_swift_cannot_replace_checked_arguments_from_environment(tmp_path, monkeypatch):
+    path, config = cluster_recipe(tmp_path)
+    override = json.dumps(["--model", "/other/checkpoint"])
+    monkeypatch.setenv("RAY_SWIFT_ARGS", override)
+    inherited = child_environment(load_config(path)).get("RAY_SWIFT_ARGS")
+    assert inherited is None
+    config["runtime"]["environment"] = {"RAY_SWIFT_ARGS": override}
+    path.write_text(yaml.safe_dump(config))
+    with pytest.raises(ValueError, match="RAY_SWIFT_ARGS"):
+        load_config(path)
 
 
 def test_cluster_train_submits_job_and_records_it(tmp_path):
