@@ -499,7 +499,7 @@ def execute(config, attempt):
                 restored.append(target)
         if restored:
             status["storage_restored"] = restored
-        check_training_inputs(config)
+        check_training_inputs(config, status.get("runtime"))
         if not config["recording"].get("resuming"):
             for source, destination in (
                 config.get("experiment", {}).get("copies", {}).items()

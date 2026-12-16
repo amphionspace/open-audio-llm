@@ -1626,6 +1626,44 @@ def test_swift_cannot_replace_checked_arguments_from_environment(tmp_path, monke
         load_config(path)
 
 
+@pytest.mark.parametrize("cluster_path", [False, True])
+def test_swift_training_rejects_old_worker_on_submit_and_resume(tmp_path, monkeypatch, cluster_path):
+    from open_audio_llm import cli, run_config
+
+    path, config = cluster_recipe(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path / "original"))
+    config["task"].update(resume_supported=True, arguments={
+        "--model": "~/checkpoint-7", "--model_kwargs": {"home": str(tmp_path / "experiment")},
+    })
+    checkpoint = tmp_path / "experiment/checkpoint-7"
+    checkpoint.mkdir(parents=True)
+    (checkpoint / "SOURCE.json").write_text(json.dumps({"training_scope": "control_only"}))
+    if cluster_path:
+        del config["runtime"]["pythonpath"]
+        config["cluster"]["environment"]["PYTHONPATH"] = str(tmp_path / "src")
+    else:
+        config["runtime"]["pythonpath"] = [{"path": "src"}]
+    package = tmp_path / "src/open_audio_llm"
+    trainer = package / "integrations/ms_swift/train.py"
+    trainer.parent.mkdir(parents=True)
+    (package / "__init__.py").touch()
+    trainer.write_bytes((Path(cli.__file__).parent / "integrations/ms_swift/train.py").read_bytes())
+    path.write_text(yaml.safe_dump(config))
+    attempt = tmp_path / "tasks/prepare/attempts/001"
+    attempt.mkdir(parents=True)
+    frozen = load_config(path, attempt)
+    (attempt / "effective.yaml").write_text(yaml.safe_dump(frozen))
+    (attempt / "status.json").write_text('{"execution":"failed"}')
+    trainer.write_text("class CatalogArgumentsMixin:\n    pass\n")
+    with pytest.raises(ValueError, match="weight source check"):
+        load_config(path)
+    with pytest.raises(ValueError, match="weight source check"):
+        cli.allocate(path, attempt, False)
+    run_config.check_training_inputs(frozen, {"source": {"path": cli.__file__}})
+    with pytest.raises(ValueError, match="weight source check"):
+        run_config.check_training_inputs(frozen, {"source": {"path": str(package / "__init__.py")}})
+
+
 def test_cluster_train_submits_job_and_records_it(tmp_path):
     path, _ = cluster_recipe(tmp_path)
     assert main(["train", "--config", str(path)]) == 0
@@ -1655,6 +1693,9 @@ def snapshot_recipe(tmp_path, monkeypatch):
     package.mkdir(parents=True)
     (package / "__init__.py").write_text("")
     (package / "cli.py").write_text("")
+    trainer = package / "integrations/ms_swift/train.py"
+    trainer.parent.mkdir(parents=True)
+    trainer.write_bytes((Path(cluster.__file__).parent / "integrations/ms_swift/train.py").read_bytes())
     (package / "plugin.py").write_text("version = 1")
     (package / "prompt.jinja").write_text("{{ text }}")
     (package / "model.bin").write_bytes(b"not source")

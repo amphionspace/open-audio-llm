@@ -1,6 +1,6 @@
 # 训练入口与复现
 
-训练直接从 Catalog 在线构造数据，运行参数集中在 [YAML 配置](../../examples/configs/README.md)。先填写模型、Python、GPU 和数据路径，预览确认后启动：
+训练直接从 Catalog 在线构造数据，运行参数集中在 [YAML 配置](../../examples/configs/README.md)。用独立代码副本跑 SFT 或 GRPO 时，训练器必须支持在 Swift 解析参数后复查权重来源。遇到 `Swift trainer lacks the weight source check`，请为新任务同步训练器和启动器，保留旧任务的冻结目录。先填写模型、Python、GPU 和数据路径，预览确认后启动：
 
 ```bash
 open-audio-llm train --config examples/configs/train/sft.yaml --dry-run

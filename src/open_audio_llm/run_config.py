@@ -201,10 +201,13 @@ def check_weight_sources(inputs, runtime):
                     raise ValueError(f"{source} is control_only and cannot initialize ordinary training")
 
 
-def check_training_inputs(config):
+def check_training_inputs(config, worker=None):
+    from .code_snapshot import check_swift_trainer
+
     task = config["task"]
     if task["kind"] != "train":
         return
+    check_swift_trainer(config, worker)
     environment = config["runtime"].get("environment", {})
     if "RAY_SWIFT_ARGS" in environment:
         raise ValueError("RAY_SWIFT_ARGS cannot replace the checked training arguments")

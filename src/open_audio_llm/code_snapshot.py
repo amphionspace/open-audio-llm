@@ -4,12 +4,37 @@ import ast
 import errno
 import hashlib
 import json
+import os
 import tempfile
 from copy import deepcopy
 from importlib.machinery import PathFinder
 from pathlib import Path
 
 from .training_runtime import source_info
+
+
+def check_swift_trainer(config, worker=None):
+    if config["task"].get("module") != "open_audio_llm.integrations.ms_swift.train":
+        return
+    if worker is None:
+        runtime = config["runtime"]
+        cwd = Path(runtime["cwd"])
+        environment = config.get("cluster", runtime).get("environment", {})
+        roots = runtime.get("pythonpath") or environment.get("PYTHONPATH", "").split(os.pathsep)
+        package = PathFinder.find_spec("open_audio_llm", [str(cwd), *(str(cwd / root) for root in roots)])
+        if not package or not package.origin:
+            return
+        origin = package.origin
+    else:
+        origin = worker.get("source", {}).get("path")
+        if not origin:
+            raise ValueError("Cannot verify the Swift weight source check in the worker interpreter")
+    trainer = Path(origin).parent / "integrations/ms_swift/train.py"
+    if not trainer.is_file() or not any(
+        isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "check_weight_sources"
+        for node in ast.walk(ast.parse(trainer.read_bytes(), filename=str(trainer)))
+    ):
+        raise ValueError(f"Swift trainer lacks the weight source check; update the worker package: {trainer}")
 
 
 def check_control_export(config, *, frozen=False, submitting=False):
