@@ -101,11 +101,13 @@ open-audio-llm train --config examples/configs/train/sft.yaml
 
 ## 🧰 命令一览
 
-所有任务只接受配置路径、任务选择、恢复和预览，不使用业务环境变量或 CLI 参数覆盖。
+任务参数由配置文件指定，不使用业务环境变量或 CLI 参数覆盖。只读排查命令可直接指定执行目录或检查路径。
 
 | 命令 | 示例配置 | 说明 |
 | --- | --- | --- |
 | `train` | [train/sft.yaml](examples/configs/train/sft.yaml)、[train/grpo.yaml](examples/configs/train/grpo.yaml)、[train/sft-acp.yaml](examples/configs/train/sft-acp.yaml) | SFT / GRPO；带 `cluster` 段时提交到 ACP |
+| `cluster status --brief` | `--config` 训练 YAML + `--attempt` 一个或多个执行目录 | 只读查询 [ACP 作业状态和进度](docs/guides/acp.md) |
+| `train diagnose` | `--attempt` 执行目录 | 只读分析[本地训练日志和吞吐](docs/guides/training-performance.md) |
 | `rollout` | [rollout/vllm.yaml](examples/configs/rollout/vllm.yaml) | GRPO 的 vLLM rollout 服务 |
 | `serve` | [serve/vllm.yaml](examples/configs/serve/vllm.yaml)、[serve/tsasr.yaml](examples/configs/serve/tsasr.yaml) | vLLM 推理服务 |
 | `eval` | [eval/comparison.yaml](examples/configs/eval/comparison.yaml) | 调用 AmphionEval 评测 |
@@ -113,7 +115,9 @@ open-audio-llm train --config examples/configs/train/sft.yaml
 | `prepare` / `synthesize` | [prepare/](examples/configs/prepare)、[synthesize/sot.yaml](examples/configs/synthesize/sot.yaml) | 数据准备与多说话人合成 |
 | `deploy` | [deploy/vllm.yaml](examples/configs/deploy/vllm.yaml) | 生成并执行 Compose 部署 |
 | `experiment run` | `runs/<实验>/experiment.yaml` | 按任务编排一次完整实验 |
-| `storage sync` | 任务 YAML + `--attempt` | 补传执行记录到对象存储 |
+| `storage inspect` | `--path` 待检查目录 | 只读检查[磁盘占用和 checkpoint 完整性](docs/guides/experiments.md) |
+| `storage sync` | `--config` 任务 YAML + `--attempt` 执行目录 | 补传单次执行记录，确认后清理已归档的本地 checkpoint |
+| `storage finalize` | `--config` 训练 YAML | 处理该任务[待 CPU 归档的 checkpoint](docs/guides/experiments.md)，上传确认后清理本地副本 |
 
 全部配置说明见 [examples/configs](examples/configs/README.md)。
 
