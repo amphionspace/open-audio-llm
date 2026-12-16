@@ -48,11 +48,16 @@ def test_online_synthetic_stream_needs_audit_and_real_evidence(tmp_path):
     out, result = audit(tmp_path, gen)
     assert result["pass"]
     effect = tmp_path / "effect.json"
-    effect.write_text(json.dumps({"kind": "effect", "differences": {"x": {"verdict": "supported"}},
+    effect.write_text(json.dumps({"kind": "effect", "metric": "error_rate", "differences": {"x": {"verdict": "supported", "difference": -0.03}},
                                   "sources": ["police_scene_bench@v1-20261028"], "synthetic_sources": ["police_scene_bench@v1-20261028"]}))
     s = stream(gen, audit={"path": str(out / "audit.json")}, real_benefit={"path": str(effect)})
     assert any("on synthetic sets" in p for p in ds.stream_problems(s))
-    effect.write_text(json.dumps({"kind": "effect", "differences": {"x": {"verdict": "supported"}}, "sources": ["real_dialog@v1"], "synthetic_sources": []}))
+    real = {"kind": "effect", "metric": "error_rate", "sources": ["real_dialog@v1"], "synthetic_sources": []}
+    effect.write_text(json.dumps({**real, "differences": {"x": {"verdict": "supported", "difference": 0.03}}}))
+    assert any("not a supported gain" in p for p in ds.stream_problems(s))  # a confirmed regression is not a gain
+    effect.write_text(json.dumps({**real, "metric": "nonempty", "differences": {"x": {"verdict": "supported", "difference": -0.03}}}))
+    assert any("better direction" in p for p in ds.stream_problems(s))
+    effect.write_text(json.dumps({**real, "differences": {"x": {"verdict": "supported", "difference": -0.03}}}))
     assert ds.stream_problems(s) == []
     gen.write_text(gen.read_text() + "# changed\n")
     assert any("changed since declared" in p for p in ds.stream_problems(s))
@@ -118,7 +123,8 @@ def test_training_uses_audited_streams_from_the_execution_record(tmp_path, capsy
     gen = generator(tmp_path)
     audit(tmp_path, gen)
     effect = tmp_path / "effect.json"
-    effect.write_text(json.dumps({"kind": "effect", "differences": {"x": {"verdict": "supported"}}, "sources": ["real_dialog@v1"], "synthetic_sources": []}))
+    effect.write_text(json.dumps({"kind": "effect", "metric": "error_rate", "differences": {"x": {"verdict": "supported", "difference": -0.03}},
+                                  "sources": ["real_dialog@v1"], "synthetic_sources": []}))
     worker = tmp_path / "worker.py"
     worker.write_text(f"import os, pathlib\npathlib.Path('source').write_text(os.environ[{ds.ENV!r}])\n")
     path = tmp_path / "recipe.yaml"

@@ -45,6 +45,9 @@ TEXT_SOURCES = {"human", "human_final", "machine", "model_output", "tts_script",
 ANSWERS = {"asr_all", "ts_target", "asr_hotwords", "other"}
 SYNTHETIC = {"concatenated", "tts", "simulated_mix", "unknown"}
 TRUSTED_TEXT = {"human", "human_final", "none"}
+# evidence effect metrics whose gain is a drop on any set; "nonempty" (fewer outputs on silence, more on speech) and
+# "value" (custom scores) have no fixed direction, so they cannot show a gain.
+GAIN_IS_DROP = {"error_rate", "inserted_rate", "inserted"}
 UNDECLARED_RISKS = ("undeclared", "unknown_audio", "unknown_text", "unknown_speaker", "not_for_training")
 ENV = "OPEN_AUDIO_LLM_DATA_STREAMS"
 MIN_HEARD = 59  # 0 of 59 is the smallest audit whose 95% upper bound is below 5%
@@ -144,8 +147,13 @@ def stream_problems(stream):
         if problem:
             problems.append(f"data stream {name}: a synthetic stream needs evidence of a gain on real data "
                             f"(open-audio-llm evidence effect on a non-synthetic set; {problem})")
-        elif not any(d.get("verdict") == "supported" for d in effect.get("differences", {}).values()):
-            problems.append(f"data stream {name}: its real-data effect is not supported")
+        elif effect.get("metric") not in GAIN_IS_DROP:
+            problems.append(f"data stream {name}: the real-data evidence must use a metric whose better direction is "
+                            f"fixed ({', '.join(sorted(GAIN_IS_DROP))}), not {effect.get('metric')}")
+        elif not any(d.get("verdict") == "supported" and d.get("difference", 0) < 0
+                     for d in effect.get("differences", {}).values()):
+            # "supported" only says the interval excludes zero; a supported regression is not a gain
+            problems.append(f"data stream {name}: its real-data effect is not a supported gain")
         elif not effect.get("sources"):
             problems.append(f"data stream {name}: the real-data evidence names no evaluation sets")
         elif effect.get("synthetic_sources") is None:
