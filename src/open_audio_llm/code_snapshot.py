@@ -13,15 +13,34 @@ from pathlib import Path
 from .training_runtime import source_info
 
 
+def launcher_environment(config):
+    environment = dict(config.get("cluster", {}).get("environment", {}))
+    if config["runtime"].get("pythonpath"):
+        environment["PYTHONPATH"] = os.pathsep.join(config["runtime"]["pythonpath"])
+    return environment
+
+
+def worker_search_paths(config, *, launcher=False):
+    runtime = config["runtime"]
+    cwd = Path(runtime["cwd"])
+    environment = launcher_environment(config)
+    if not launcher:
+        environment.update(runtime.get("environment", {}))
+        if "pythonpath" in runtime:
+            environment["PYTHONPATH"] = os.pathsep.join(runtime["pythonpath"])
+    safe_path = os.environ.get("PYTHONSAFEPATH", "") if "cluster" not in config else ""
+    paths = [] if str(environment.get("PYTHONSAFEPATH", safe_path)) else [str(cwd)]
+    pythonpath = str(environment.get("PYTHONPATH", ""))
+    if pythonpath:
+        paths.extend(str(cwd / root) for root in pythonpath.split(os.pathsep))
+    return paths
+
+
 def check_swift_trainer(config, worker=None, *, submitting=False):
     if config["task"].get("module") != "open_audio_llm.integrations.ms_swift.train":
         return
     if worker is None:
-        runtime = config["runtime"]
-        cwd = Path(runtime["cwd"])
-        environment = config.get("cluster", runtime).get("environment", {})
-        roots = runtime.get("pythonpath") or environment.get("PYTHONPATH", "").split(os.pathsep)
-        package = PathFinder.find_spec("open_audio_llm", [str(cwd), *(str(cwd / root) for root in roots)])
+        package = PathFinder.find_spec("open_audio_llm", worker_search_paths(config, launcher=submitting))
         if not package or not package.origin:
             if submitting:
                 raise ValueError("Cannot verify the Swift weight source check before ACP submission; "
@@ -43,14 +62,12 @@ def check_swift_trainer(config, worker=None, *, submitting=False):
 def check_control_export(config, *, frozen=False, submitting=False):
     if config.get("training_scope") != "control_only":
         return
-    task, runtime = config["task"], config["runtime"]
+    task = config["task"]
     module = task.get("module")
     if (not module or not module.isidentifier() or not task.get("accepts_config")
             or task.get("script") or task.get("executable")):
         raise ValueError("control_only needs a module that accepts the frozen config and exports marked checkpoints")
-    cwd = Path(runtime["cwd"])
-    paths = [str(cwd), *(str(cwd / root) for root in runtime.get("pythonpath", []))]
-    spec = PathFinder.find_spec(module, paths)
+    spec = PathFinder.find_spec(module, worker_search_paths(config))
     if not spec or not spec.origin:
         raise ValueError(f"control_only cannot verify {module} on runtime.pythonpath")
     script = Path(spec.origin).resolve()
@@ -68,7 +85,7 @@ def check_control_export(config, *, frozen=False, submitting=False):
         raise ValueError("control_only exporter changed since submission")
     config["recording"]["control_export"] = export
     if submitting:
-        package = PathFinder.find_spec("open_audio_llm", paths)
+        package = PathFinder.find_spec("open_audio_llm", worker_search_paths(config, launcher=True))
         if not package or not package.origin:
             raise ValueError("control_only needs open_audio_llm on the worker's runtime.pythonpath")
         worker = Path(package.origin).parent

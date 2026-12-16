@@ -15,7 +15,7 @@ from pathlib import Path
 
 import yaml
 
-from .code_snapshot import check_control_export, check_swift_trainer, pin_source, verify_snapshot
+from .code_snapshot import check_control_export, check_swift_trainer, launcher_environment, pin_source, verify_snapshot
 from .data_streams import scope_status, verify_scope
 from .run_config import child_environment, command, load_effective_config, resolve_values
 
@@ -101,9 +101,7 @@ def container_command(config, attempt):
     runtime, cluster = config["runtime"], config["cluster"]
     credentials = Path(cluster["credentials"])
     # sco's --env rejects more than one variable, so the startup script sets them.
-    environment = [f"{k}={v}" for k, v in cluster.get("environment", {}).items()]
-    if runtime.get("pythonpath"):
-        environment.append(f"PYTHONPATH={os.pathsep.join(runtime['pythonpath'])}")
+    environment = [f"{name}={value}" for name, value in launcher_environment(config).items()]
     launcher = [
         str(credentials.parent / "load.sh"), credentials.stem, "--", "env", *environment,
         runtime["python"], "-m", "open_audio_llm.cli", "cluster", "run",

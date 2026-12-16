@@ -28,7 +28,8 @@ def source_info(path):
 
 
 def describe(script):
-    sys.path[0] = str(Path(script).resolve().parent if script else Path.cwd())
+    if not getattr(sys.flags, "safe_path", False):
+        sys.path[0] = str(Path(script).resolve().parent if script else Path.cwd())
     result = {"python": sys.executable, "python_version": platform.python_version(), "packages": {}}
     for name in ("open-audio-llm", "torch", "transformers", "vllm", "ms-swift", "trl", "deepspeed", "audio-data-contract"):
         try:

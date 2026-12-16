@@ -1,5 +1,6 @@
 import errno
 import json
+import os
 import shlex
 import signal
 import subprocess
@@ -547,8 +548,6 @@ def test_training_checks_catalog_in_worker_environment(tmp_path, monkeypatch):
 
 
 def test_training_runtime_reports_worker_import_path_and_versions(tmp_path):
-    import os
-
     from open_audio_llm.cli import training_runtime
 
     source = tmp_path / "src/open_audio_llm/__init__.py"
@@ -561,6 +560,11 @@ def test_training_runtime_reports_worker_import_path_and_versions(tmp_path):
     runtime = training_runtime(config, dict(os.environ, PYTHONPATH=str(tmp_path / "src")))
     assert runtime["source"]["path"] == str(source)
     assert runtime["packages"]["vllm"] == "0.32.0+cu129"
+    if hasattr(sys.flags, "safe_path"):
+        (tmp_path / "open_audio_llm").mkdir()
+        (tmp_path / "open_audio_llm/__init__.py").touch()
+        safe = training_runtime(config, {"PYTHONPATH": str(tmp_path / "src"), "PYTHONSAFEPATH": "1"})
+        assert safe["source"]["path"] == str(source)
     config["runtime"]["python"] = str(tmp_path / "missing")
     assert training_runtime(config, {})["error"] == "FileNotFoundError"
 
@@ -1530,6 +1534,15 @@ def test_unmarked_trainer_and_old_acp_launcher_cannot_use_control_only(tmp_path)
     assert "matching launcher" in status["error"]
 
 
+def test_control_only_checks_exporter_on_the_training_process_path(tmp_path):
+    path, config = control_recipe(tmp_path)
+    config["runtime"]["environment"] = {"PYTHONSAFEPATH": "1"}
+    (tmp_path / "worker-src/marked_trainer.py").write_text("CONTROL_ONLY_EXPORT = False\n")
+    path.write_text(yaml.safe_dump(config))
+    with pytest.raises(ValueError, match="CONTROL_ONLY_EXPORT"):
+        load_config(path)
+
+
 @pytest.mark.parametrize("extra", [
     {"flags": ["--config=/other/effective.yaml", "--output_dir=/other/artifacts/training"]},
     {"flags": ["--conf", "/other/effective.yaml"]},
@@ -1667,6 +1680,26 @@ def test_swift_training_rejects_old_worker_on_submit_and_resume(tmp_path, monkey
     run_config.check_training_inputs(frozen, {"source": {"path": cli.__file__}})
     with pytest.raises(ValueError, match="weight source check"):
         run_config.check_training_inputs(frozen, {"source": {"path": str(package / "__init__.py")}})
+
+
+@pytest.mark.parametrize("path_mode", ["joined", "cluster_safe", "runtime_safe"])
+def test_swift_checks_the_package_selected_by_the_worker_search_path(tmp_path, path_mode):
+    path, config = cluster_recipe(tmp_path)
+    package = tmp_path / "old/open_audio_llm"
+    trainer = package / "integrations/ms_swift/train.py"
+    trainer.parent.mkdir(parents=True)
+    (package / "__init__.py").touch()
+    trainer.write_text("class CatalogArgumentsMixin:\n    pass\n")
+    if path_mode == "joined":
+        config["runtime"]["pythonpath"].insert(0, os.pathsep.join(["old", "tools"]))
+    else:
+        (tmp_path / "open_audio_llm").symlink_to(tmp_path / "worker-src/open_audio_llm")
+        config["runtime"]["pythonpath"] = ["old"]
+        section = "cluster" if path_mode == "cluster_safe" else "runtime"
+        config[section].setdefault("environment", {})["PYTHONSAFEPATH"] = "1"
+    path.write_text(yaml.safe_dump(config))
+    with pytest.raises(ValueError, match="weight source check"):
+        load_config(path)
 
 
 @pytest.mark.parametrize("installed", ["old", "unknown"])
