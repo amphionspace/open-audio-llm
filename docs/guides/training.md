@@ -12,6 +12,8 @@ SFT 的冻结范围通过 `task.arguments` 中的 `--freeze_vit`、`--freeze_ali
 
 GRPO 使用普通 Catalog 配方，不支持 SFT 的 samples/reps、动态 batch 或 SpecAugment；示例显式使用 vLLM server。先启动 [rollout 配置](../../examples/configs/rollout/vllm.yaml)，两者使用不同 GPU。验证全局 batch 必须能被 `--num_generations` 整除。
 
+ACP 提交 SFT 或 GRPO 前会静态检查训练器能否在 Swift 解析参数后复查权重来源。若工作目录和包搜索路径中找不到训练器，请把 `runtime.pythonpath` 指向节点可读的源码根目录（通常为仓库的 `src`）。设置 `PYTHONSAFEPATH` 时，须保证包含和排除工作目录都能找到同一份代码，避免不同 Python 版本选中不同的包。用 `--dry-run` 查看 `--checked-package`，节点会在启动前核对实际加载目录。遇到 `Swift trainer lacks the weight source check` 或节点不识别 `--checked-package`，请为新任务同步训练器和启动器，保留旧任务的冻结目录。
+
 独立 server 和训练端使用[统一的 vLLM 0.32 环境](../get-started/installation.md#vllm-serving-环境)和 `ms-swift==4.6.2`。按安装指南从仓库根目录安装项目后，示例配置通过 `OPEN_AUDIO_LLM_ENABLE_EXPERIMENTAL_VLLM_REGISTRY=1` 启用 `AudioLLMForConditionalGeneration`，按 checkpoint 的音频塔和连接层展开每个音频占位符。服务默认仅监听 `127.0.0.1`。
 
 使用项目内置的 GRPO rollout 时，数据配置中的 `rollout.engine` 设为 `vllm`，训练参数 `--use_vllm` 保持 `false`，避免同时启动 ms-swift 自带的 rollout。两种模式都会在启动训练前检查 `runtime.python` 中的 vLLM 版本，即使配方省略了 `task.backend`。
@@ -174,6 +176,8 @@ GRPO 在数据、种子、并行度和批次配置不变时，默认接续原来
 详细采样和恢复语义见 [在线训练数据](online-training-data.md)，实验组织见 [实验规范](experiments.md)。
 
 ## 登记训练配方
+
+标有 `training_scope: control_only` 的执行及其检查点仅限对照和评测，禁止用来登记交付配方。核对各阶段的 `effective.yaml`、`status.json` 和检查点 `SOURCE.json` 时，注意 `audit.waiver` 只表示听审豁免。详见[仅供对照的训练](experiments.md#仅供对照的训练)。
 
 交付的模型要在 Flow「训练配方」登记它是怎么训出来的，供别人按阶段复现。生成和登记用 algo-pipeline 的通用命令，各框架通用（步骤见 algo-pipeline `docs/training-recipe-onboarding.md`，协议见 `docs/training-recipe.md`）：
 

@@ -15,7 +15,8 @@ from pathlib import Path
 
 import yaml
 
-from .code_snapshot import pin_source, verify_snapshot
+from .code_snapshot import check_control_export, check_swift_trainer, launcher_environment, pin_source, verify_snapshot
+from .data_streams import scope_status, verify_scope
 from .run_config import child_environment, command, load_effective_config, resolve_values
 
 # sco accepts the shared SenseCore key from AmphionKeys under its own names.
@@ -95,24 +96,30 @@ def job_name(config, attempt):
     return name if name.startswith(JOB_PREFIX) else f"{JOB_PREFIX}{name}"
 
 
-def container_command(config, attempt):
+def container_command(config, attempt, *, checked_package=None):
     """The job's startup script: load AmphionKeys, then run this attempt."""
     runtime, cluster = config["runtime"], config["cluster"]
     credentials = Path(cluster["credentials"])
     # sco's --env rejects more than one variable, so the startup script sets them.
-    environment = [f"{k}={v}" for k, v in cluster.get("environment", {}).items()]
-    if runtime.get("pythonpath"):
-        environment.append(f"PYTHONPATH={os.pathsep.join(runtime['pythonpath'])}")
+    environment = [f"{name}={value}" for name, value in launcher_environment(config).items()]
     launcher = [
         str(credentials.parent / "load.sh"), credentials.stem, "--", "env", *environment,
         runtime["python"], "-m", "open_audio_llm.cli", "cluster", "run",
         "--attempt", str(attempt),
     ]
+    if checked_package:
+        launcher.extend(["--checked-package", str(checked_package)])
     return f"cd {shlex.quote(runtime['cwd'])} && exec {shlex.join(launcher)}"
 
 
-def submit_command(config, attempt, *, display_name=None):
+def submit_command(config, attempt, *, display_name=None, dry_run=False):
     cluster = config["cluster"]
+    if dry_run and cluster.get("snapshot_code"):
+        checked_package = Path(config["recording"]["code_snapshot"]["root"]) / "open_audio_llm"
+    else:
+        checked_package = check_control_export(config, frozen=True, submitting=True)
+        if checked_package is None:
+            checked_package = check_swift_trainer(config, submitting=True)
     return [
         str(Path(cluster["sco_home"]) / "bin/sco"), "acp", "jobs", "create",
         f"--workspace-name={cluster['workspace']}",
@@ -126,7 +133,7 @@ def submit_command(config, attempt, *, display_name=None):
         f"--quota-type={cluster.get('quota_type', 'reserved')}",
         f"--storage-mount={','.join(cluster['mounts'])}",
         *(["--wait"] if cluster.get("wait", True) else []),
-        f"--command={container_command(config, attempt)}",
+        f"--command={container_command(config, attempt, checked_package=checked_package)}",
     ]
 
 
@@ -233,6 +240,7 @@ def submit(config, attempt):
     display_name = f"{job_name(config, attempt)}-{uuid.uuid4().hex[:16]}"
     status = {
         "execution": "submitting",
+        **scope_status(config),
         "quality": "未核实",
         "config_file": config["config_file"],
         "attempt": str(attempt),
@@ -247,11 +255,11 @@ def submit(config, attempt):
         check(config, attempt)
         if not resuming:
             config = pin_source(config)
+        cmd = submit_command(config, attempt, display_name=display_name)
         write_yaml(attempt / "effective.yaml", config)
         if needs_local_vllm(config):
             check_shared_vllm(config["runtime"])
         refresh_sco(cluster)
-        cmd = submit_command(config, attempt, display_name=display_name)
         env = sco_environment(cluster)
         status["cluster"]["requested"] = now()
         write_json(attempt / "status.json", status)
@@ -515,6 +523,8 @@ def run(attempt):
         layout_error = f"Worker has {layout['devices']} GPUs, runtime.distributed.processes is {distributed['processes']}"
     else:
         try:
+            verify_scope(config, read_status(attempt))
+            check_control_export(config, frozen=True)
             verify_snapshot(config, worker=True)
         except (OSError, ValueError, KeyError) as error:
             layout_error = str(error)

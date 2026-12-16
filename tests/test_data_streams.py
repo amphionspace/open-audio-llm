@@ -90,6 +90,81 @@ def test_a_stated_waiver_replaces_the_listening_audit(tmp_path):
     assert not any("listening audit" in p for p in online) and any("gain on real data" in p for p in online)
 
 
+def test_control_only_waives_one_gain_proof_and_nothing_else(tmp_path):
+    gen = generator(tmp_path)
+    reason = "Measure the effect of balancing this stream before adopting it"
+    ce = stream(gen, audit={"waiver": "approved listening exception"}, real_benefit={"waiver": reason})
+    config = {"task": {"kind": "train"}, "data_streams": [ce], "evidence": {"waiver": reason}}
+    assert "training_scope" in ds.launch_problems(config)[0]
+    config["training_scope"] = "control_only"
+    assert ds.launch_problems(config) == []
+    assert ds.scope_status(config) == {"training_scope": "control_only", "real_benefit_waivers": {"dialog_ce": reason}}
+    assert "training_scope" in ds.launch_problems({**config, "training_scope": "control"})[0]
+    config["data_streams"].append(stream(gen, name="second", audit=ce["audit"]))
+    problem, = ds.launch_problems(config)
+    assert "second" in problem and "gain on real data" in problem
+    config["data_streams"].pop()
+    del ce["audit"]
+    gen.write_text("changed")
+    problems = ds.launch_problems(config)
+    assert any("listening audit" in problem for problem in problems)
+    assert any("generator files changed" in problem for problem in problems)
+
+
+@pytest.mark.parametrize("changes", [
+    {"real_benefit": {"waiver": "  too short  "}}, {"real_benefit": {"waiver": 12345678901}},
+    {"real_benefit": {"waiver": "mixing keys is invalid", "path": "effect.json"}},
+    {"real_benefit": {"waiver": "mixing keys is invalid", "other": True}},
+    {"construction": "real_recording"}, {"derived_from": "old.yaml"}, {"carried_from": "missing.yaml"},
+])
+def test_control_only_rejects_invalid_gain_waivers(tmp_path, changes):
+    ce = stream(generator(tmp_path), audit={"waiver": "approved listening exception"},
+                real_benefit={"waiver": "for this control experiment only"})
+    problems = ds.stream_problems({**ce, **changes}, control_only=True)
+    assert any("real_benefit.waiver" in problem for problem in problems)
+
+
+@pytest.mark.parametrize("mark", ["status", "effective", "stream", "summary"])
+def test_control_only_records_cannot_be_carried_or_derived(tmp_path, mark):
+    data = str(tmp_path / "ce.yaml")
+    previous = {"parameters": {"ce_data": data}, "evidence": {"waiver": "ordinary experiment exception"}}
+    status = {"execution": "completed"}
+    stream_config = {"name": "ce", "online": False, "construction": "simulated_mix", "answer": "other",
+                     "text_source": "machine", "audit": {"waiver": "approved listening exception"}, "data_config": data}
+    if mark == "stream":
+        previous["data_streams"] = [{**stream_config, "real_benefit": {"waiver": "control only experiment"}}]
+    elif mark == "summary":
+        status["real_benefit_waivers"] = {"ce": "control only experiment"}
+    else:
+        (previous if mark == "effective" else status)["training_scope"] = "control_only"
+    prior = tmp_path / "effective.yaml"
+    prior.write_text(yaml.safe_dump(previous))
+    (tmp_path / "status.json").write_text(json.dumps(status))
+    for extra in ({}, {"derived_from": data}):
+        problems = ds.stream_problems({**stream_config, "carried_from": str(prior), **extra})
+        assert any("control_only" in problem for problem in problems)
+        assert any("gain on real data" in problem for problem in problems)
+
+
+def test_carry_cannot_hide_control_only_behind_an_intermediate_record(tmp_path):
+    original, intermediate = tmp_path / "first", tmp_path / "second"
+    for attempt in (original, intermediate):
+        attempt.mkdir()
+        (attempt / "status.json").write_text(json.dumps({"execution": "completed"}))
+    ce = stream(generator(tmp_path))
+    previous = {"task": {"kind": "train"}, "data_streams": [ce]}
+    (original / "effective.yaml").write_text(yaml.safe_dump({**previous, "training_scope": "control_only"}))
+    ce["carried_from"] = str(original / "effective.yaml")
+    (intermediate / "effective.yaml").write_text(yaml.safe_dump(previous))
+    current = {**ce, "carried_from": str(intermediate / "effective.yaml")}
+    assert "control_only" in ds._carried(current)
+    (original / "effective.yaml").write_text(yaml.safe_dump(previous))
+    assert "circular" in ds._carried(current)
+    del ce["carried_from"]
+    (original / "effective.yaml").write_text(yaml.safe_dump(previous))
+    assert ds._carried(current) is True
+
+
 def test_answers_are_bound_to_one_render(tmp_path):
     gen = generator(tmp_path)
     first, result = audit(tmp_path, gen)

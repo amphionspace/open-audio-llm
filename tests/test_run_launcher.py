@@ -1,5 +1,6 @@
 import errno
 import json
+import os
 import shlex
 import signal
 import subprocess
@@ -547,8 +548,6 @@ def test_training_checks_catalog_in_worker_environment(tmp_path, monkeypatch):
 
 
 def test_training_runtime_reports_worker_import_path_and_versions(tmp_path):
-    import os
-
     from open_audio_llm.cli import training_runtime
 
     source = tmp_path / "src/open_audio_llm/__init__.py"
@@ -561,6 +560,11 @@ def test_training_runtime_reports_worker_import_path_and_versions(tmp_path):
     runtime = training_runtime(config, dict(os.environ, PYTHONPATH=str(tmp_path / "src")))
     assert runtime["source"]["path"] == str(source)
     assert runtime["packages"]["vllm"] == "0.32.0+cu129"
+    if hasattr(sys.flags, "safe_path"):
+        (tmp_path / "open_audio_llm").mkdir()
+        (tmp_path / "open_audio_llm/__init__.py").touch()
+        safe = training_runtime(config, {"PYTHONPATH": str(tmp_path / "src"), "PYTHONSAFEPATH": "1"})
+        assert safe["source"]["path"] == str(source)
     config["runtime"]["python"] = str(tmp_path / "missing")
     assert training_runtime(config, {})["error"] == "FileNotFoundError"
 
@@ -1161,7 +1165,12 @@ def test_deployment_renders_paths_readonly_models_and_no_environment_overrides(
 
 
 def cluster_recipe(tmp_path):
+    from open_audio_llm import cli
+
     path, config = recipe(tmp_path)
+    worker = tmp_path / "worker-src"
+    worker.mkdir()
+    (worker / "open_audio_llm").symlink_to(Path(cli.__file__).parent, target_is_directory=True)
     keys = tmp_path / "keys"
     keys.mkdir()
     (keys / "sensecore.env").write_text(
@@ -1185,7 +1194,7 @@ def cluster_recipe(tmp_path):
     }
     config["runtime"].update(
         gpus=[0, 1], distributed={"processes": 2, "port": 29781},
-        pythonpath=[{"path": "."}],
+        pythonpath=[{"path": "worker-src"}],
     )
     config["tracking"] = {"enabled": True, "name": "acp-test"}
     config["evidence"] = {"waiver": "unit test of cluster submission only"}
@@ -1442,6 +1451,319 @@ def test_cluster_status_does_not_reuse_an_older_job_or_print_diagnostics(tmp_pat
     assert json.loads(record.read_text()) == previous
 
 
+def control_recipe(tmp_path):
+    from open_audio_llm import cli
+
+    path, config = cluster_recipe(tmp_path)
+    (tmp_path / "open_audio_llm").symlink_to(Path(cli.__file__).parent, target_is_directory=True)
+    (tmp_path / "marked_trainer.py").write_text("CONTROL_ONLY_EXPORT = True\n")
+    config["task"] = {"kind": "train", "module": "marked_trainer", "accepts_config": True}
+    config["training_scope"] = "control_only"
+    config["data_streams"] = [{"name": "ce", "construction": ["real_recording", "simulated_mix"], "online": False,
+                               "answer": "other", "text_source": "machine", "audit": {"waiver": "approved separately"},
+                               "real_benefit": {"waiver": "compare balancing before adoption"}}]
+    path.write_text(yaml.safe_dump(config))
+    return path, config
+
+
+def test_control_only_submission_and_execution_keep_marks(tmp_path, monkeypatch):
+    from open_audio_llm import cli, cluster
+
+    path, _ = control_recipe(tmp_path)
+    assert main(["train", "--config", str(path)]) == 0
+    attempt = tmp_path / "tasks/prepare/attempts/001"
+    submitted = cli.read_status(attempt)
+    assert submitted["training_scope"] == "control_only"
+    assert submitted["real_benefit_waivers"] == {"ce": "compare balancing before adoption"}
+    assert "禁止交付" in (attempt / "README.md").read_text()
+    monkeypatch.setattr(cluster, "placement", lambda: {
+        "nodes": 2, "devices": 2, "node_rank": 0, "master_addr": "10.0.0.1", "port": 23456,
+    })
+    monkeypatch.setattr(cli, "gpu_preflight", lambda *args: ["stop before starting training"])
+    assert cluster.run(attempt) == 1
+    failed = cli.read_status(attempt)
+    assert "stop before starting training" in failed["error"]
+    assert failed["training_scope"] == submitted["training_scope"]
+    assert failed["real_benefit_waivers"] == submitted["real_benefit_waivers"]
+    with pytest.raises(ValueError, match="does not support in-place resume"):
+        cli.allocate(path, attempt, dry_run=True)
+    fresh, next_attempt = cli.allocate(path, dry_run=True)
+    assert next_attempt.name == "002" and fresh["training_scope"] == "control_only"
+    del failed["training_scope"]
+    cli.write_json(attempt / "status.json", failed)
+    with pytest.raises(ValueError, match="control_only training scope"):
+        cluster.run(attempt)
+
+
+def test_control_only_resume_uses_frozen_marks_and_exporter(tmp_path):
+    from open_audio_llm import cli
+
+    path, config = control_recipe(tmp_path)
+    config["task"]["resume_supported"] = True
+    path.write_text(yaml.safe_dump(config))
+    assert main(["train", "--config", str(path)]) == 0
+    attempt = tmp_path / "tasks/prepare/attempts/001"
+    status = {**cli.read_status(attempt), "execution": "failed"}
+    cli.write_json(attempt / "status.json", status)
+    del config["training_scope"]
+    path.write_text(yaml.safe_dump(config))
+    frozen, _ = cli.allocate(path, attempt, dry_run=True)
+    assert frozen["training_scope"] == "control_only" and frozen["recording"]["resuming"]
+    (tmp_path / "marked_trainer.py").write_text("CONTROL_ONLY_EXPORT = True\nchanged = True\n")
+    with pytest.raises(ValueError, match="exporter changed"):
+        cli.allocate(path, attempt, dry_run=True)
+    status["real_benefit_waivers"] = {}
+    cli.write_json(attempt / "status.json", status)
+    with pytest.raises(ValueError, match="control_only training scope"):
+        cli.allocate(path, attempt, dry_run=True)
+
+
+def test_unmarked_trainer_and_old_acp_launcher_cannot_use_control_only(tmp_path):
+    path, _ = control_recipe(tmp_path)
+    trainer = tmp_path / "marked_trainer.py"
+    trainer.write_text("CONTROL_ONLY_EXPORT = False\n")
+    with pytest.raises(ValueError, match="CONTROL_ONLY_EXPORT"):
+        load_config(path)
+    trainer.write_text("CONTROL_ONLY_EXPORT = True\n")
+    (tmp_path / "open_audio_llm").unlink()
+    (tmp_path / "open_audio_llm").mkdir()
+    (tmp_path / "open_audio_llm/__init__.py").touch()
+    assert main(["train", "--config", str(path)]) == 1
+    assert not (tmp_path / "sco/args").exists()
+    status = json.loads((tmp_path / "tasks/prepare/attempts/001/status.json").read_text())
+    assert "matching launcher" in status["error"]
+
+
+def test_control_only_checks_exporter_on_the_training_process_path(tmp_path):
+    path, config = control_recipe(tmp_path)
+    config["runtime"]["environment"] = {"PYTHONSAFEPATH": "1"}
+    (tmp_path / "worker-src/marked_trainer.py").write_text("CONTROL_ONLY_EXPORT = False\n")
+    path.write_text(yaml.safe_dump(config))
+    with pytest.raises(ValueError, match="PYTHONSAFEPATH|CONTROL_ONLY_EXPORT"):
+        load_config(path)
+
+
+def test_control_only_executes_the_checked_file_when_node_skips_cwd(tmp_path, monkeypatch):
+    from open_audio_llm.code_snapshot import check_control_export
+
+    path, _ = control_recipe(tmp_path)
+    trainer = tmp_path / "marked_trainer.py"
+    trainer.write_text("CONTROL_ONLY_EXPORT = True\nprint('checked')\n")
+    (tmp_path / "worker-src/marked_trainer.py").write_text("raise SystemExit('unmarked')\n")
+    config = load_config(path)
+    monkeypatch.setenv("PYTHONSAFEPATH", "1")
+    check_control_export(config, frozen=True)
+    args = command(config)
+    assert "--module" not in args
+    assert args[args.index("--config") - 1] == str(trainer)
+    process = subprocess.run([sys.executable, *args[args.index(str(trainer)):]], cwd=tmp_path,
+                             env=child_environment(config), capture_output=True, text=True, check=True)
+    assert process.stdout.strip() == "checked"
+
+
+@pytest.mark.parametrize("extra", [
+    {"flags": ["--config=/other/effective.yaml", "--output_dir=/other/artifacts/training"]},
+    {"flags": ["--conf", "/other/effective.yaml"]},
+    {"repeated_arguments": {"--config": ["/other/effective.yaml"]}},
+    {"positional": ["--output_dir=/other/artifacts/training"]},
+    {"flags": ["--checkpoint_handoff=/other/handoff.json"]},
+])
+def test_control_only_cannot_redirect_the_exporter(tmp_path, extra):
+    path, config = control_recipe(tmp_path)
+    config["task"].update(arguments={"--output_dir": "artifacts/training"}, **extra)
+    path.write_text(yaml.safe_dump(config))
+    with pytest.raises(ValueError, match="cannot override"):
+        load_config(path)
+
+
+@pytest.mark.parametrize("extra", [
+    {"flags": ["--config=/other/effective.yaml", "--output_dir=/other/artifacts/training"]},
+    {"repeated_arguments": {"--config": ["/other/effective.yaml"]}},
+    {"positional": ["--conf", "/other/effective.yaml"]},
+    {"flags": ["--output_dir=/other/artifacts/training"]},
+    {"arguments": {"--output_dir": None}, "flags": ["--output_dir=/other/artifacts/training"]},
+    {"accepts_config": False, "flags": ["--config=/other/effective.yaml"]},
+])
+def test_ordinary_training_cannot_redirect_the_checked_config(tmp_path, extra):
+    path, config = cluster_recipe(tmp_path)
+    config["task"] = {"kind": "train", "module": "trainer", "accepts_config": True,
+                      "arguments": {"--output_dir": "artifacts/training"}, **extra}
+    path.write_text(yaml.safe_dump(config))
+    with pytest.raises(ValueError, match="cannot override"):
+        load_config(path)
+
+
+def test_control_only_waiver_must_be_literal_before_path_resolution(tmp_path):
+    path, config = control_recipe(tmp_path)
+    config["data_streams"][0]["real_benefit"]["waiver"] = {"path": "x"}
+    path.write_text(yaml.safe_dump(config))
+    with pytest.raises(ValueError, match="real_benefit.waiver must be a literal string"):
+        load_config(path)
+
+
+@pytest.mark.parametrize("field", [
+    "init_model", "export_base", "--model", "--resume_from_checkpoint", "--resume_from_checkpoin",
+    "--retention_teacher", "--ref_model", "--teacher_model", "--reward_model", "--adapters",
+    "--draft_head_init", "--joint_mtp_init",
+])
+def test_control_checkpoint_cannot_initialize_ordinary_training(tmp_path, field):
+    path, config = cluster_recipe(tmp_path)
+    checkpoint = tmp_path / "checkpoint-7"
+    checkpoint.mkdir()
+    source = checkpoint / "SOURCE.json"
+    source.write_text(json.dumps({"training_scope": "control_only"}))
+    if field in {"init_model", "export_base"}:
+        config["parameters"] = {field: str(checkpoint)}
+    elif field in {"--draft_head_init", "--joint_mtp_init"}:
+        directory = checkpoint / "mtp" if field == "--joint_mtp_init" else checkpoint
+        directory.mkdir(exist_ok=True)
+        weights = directory / "model.safetensors"
+        weights.touch()
+        config["task"]["arguments"] = {field: str(weights)}
+    elif field in {"--reward_model", "--adapters"}:
+        config["task"]["arguments"] = {field: ["Org/Model", str(checkpoint)]}
+    else:
+        config["task"]["arguments"] = {field: str(checkpoint)}
+    path.write_text(yaml.safe_dump(config))
+    with pytest.raises(ValueError, match="cannot initialize ordinary training"):
+        load_config(path)
+    source.write_text(json.dumps({"audit": {"waiver": "approved listening exception"}}))
+    assert load_config(path)["task"]["kind"] == "train"
+
+
+@pytest.mark.parametrize("alias", ["home", "runtime_home", "subfolder", "combined"])
+def test_control_checkpoint_cannot_use_swift_path_aliases(tmp_path, monkeypatch, alias):
+    path, config = cluster_recipe(tmp_path)
+    checkpoint = tmp_path / "marked"
+    checkpoint.mkdir()
+    (checkpoint / "SOURCE.json").write_text(json.dumps({"training_scope": "control_only"}))
+    if alias == "runtime_home":
+        config["runtime"]["environment"] = {"HOME": str(tmp_path)}
+    else:
+        monkeypatch.setenv("HOME", str(tmp_path))
+    value = f"{tmp_path}:marked" if alias == "subfolder" else "~/marked"
+    if alias == "combined":
+        value = "~/base:sub/../marked"
+    config["parameters"] = {"init_model": value}
+    path.write_text(yaml.safe_dump(config))
+    with pytest.raises(ValueError, match="cannot initialize ordinary training"):
+        load_config(path)
+
+
+def test_swift_cannot_replace_checked_arguments_from_environment(tmp_path, monkeypatch):
+    path, config = cluster_recipe(tmp_path)
+    override = json.dumps(["--model", "/other/checkpoint"])
+    monkeypatch.setenv("RAY_SWIFT_ARGS", override)
+    inherited = child_environment(load_config(path)).get("RAY_SWIFT_ARGS")
+    assert inherited is None
+    config["runtime"]["environment"] = {"RAY_SWIFT_ARGS": override}
+    path.write_text(yaml.safe_dump(config))
+    with pytest.raises(ValueError, match="RAY_SWIFT_ARGS"):
+        load_config(path)
+
+
+@pytest.mark.parametrize("cluster_path", [False, True])
+def test_swift_training_rejects_old_worker_on_submit_and_resume(tmp_path, monkeypatch, cluster_path):
+    from open_audio_llm import cli, run_config
+
+    path, config = cluster_recipe(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path / "original"))
+    config["task"].update(resume_supported=True, arguments={
+        "--model": "~/checkpoint-7", "--model_kwargs": {"home": str(tmp_path / "experiment")},
+    })
+    checkpoint = tmp_path / "experiment/checkpoint-7"
+    checkpoint.mkdir(parents=True)
+    (checkpoint / "SOURCE.json").write_text(json.dumps({"training_scope": "control_only"}))
+    if cluster_path:
+        del config["runtime"]["pythonpath"]
+        config["cluster"]["environment"]["PYTHONPATH"] = str(tmp_path / "src")
+    else:
+        config["runtime"]["pythonpath"] = [{"path": "src"}]
+    package = tmp_path / "src/open_audio_llm"
+    trainer = package / "integrations/ms_swift/train.py"
+    trainer.parent.mkdir(parents=True)
+    (package / "__init__.py").touch()
+    trainer.write_bytes((Path(cli.__file__).parent / "integrations/ms_swift/train.py").read_bytes())
+    path.write_text(yaml.safe_dump(config))
+    attempt = tmp_path / "tasks/prepare/attempts/001"
+    attempt.mkdir(parents=True)
+    frozen = load_config(path, attempt)
+    (attempt / "effective.yaml").write_text(yaml.safe_dump(frozen))
+    (attempt / "status.json").write_text('{"execution":"failed"}')
+    trainer.write_text("class CatalogArgumentsMixin:\n    pass\n")
+    with pytest.raises(ValueError, match="weight source check"):
+        load_config(path)
+    with pytest.raises(ValueError, match="weight source check"):
+        cli.allocate(path, attempt, False)
+    run_config.check_training_inputs(frozen, {"source": {"path": cli.__file__}})
+    with pytest.raises(ValueError, match="weight source check"):
+        run_config.check_training_inputs(frozen, {"source": {"path": str(package / "__init__.py")}})
+
+
+@pytest.mark.parametrize("path_mode", ["joined", "cluster_safe", "runtime_safe", "normalized", "legacy_python"])
+def test_swift_checks_the_package_selected_by_the_worker_search_path(tmp_path, path_mode):
+    path, config = cluster_recipe(tmp_path)
+    package = tmp_path / "old/open_audio_llm"
+    trainer = package / "integrations/ms_swift/train.py"
+    trainer.parent.mkdir(parents=True)
+    (package / "__init__.py").touch()
+    trainer.write_text("class CatalogArgumentsMixin:\n    pass\n")
+    if path_mode == "joined":
+        config["runtime"]["pythonpath"].insert(0, os.pathsep.join(["old", "tools"]))
+    elif path_mode == "normalized":
+        config["runtime"]["pythonpath"].insert(0, "missing/../old")
+    elif path_mode == "legacy_python":
+        (tmp_path / "open_audio_llm").symlink_to(package)
+        config["cluster"]["environment"]["PYTHONSAFEPATH"] = "1"
+    else:
+        (tmp_path / "open_audio_llm").symlink_to(tmp_path / "worker-src/open_audio_llm")
+        config["runtime"]["pythonpath"] = ["old"]
+        section = "cluster" if path_mode == "cluster_safe" else "runtime"
+        config[section].setdefault("environment", {})["PYTHONSAFEPATH"] = "1"
+    path.write_text(yaml.safe_dump(config))
+    with pytest.raises(ValueError, match="weight source check|PYTHONSAFEPATH"):
+        load_config(path)
+
+
+def test_cluster_node_rejects_a_different_launcher_before_execution(tmp_path, monkeypatch, capsys):
+    from open_audio_llm import cli, cluster
+
+    path, _ = cluster_recipe(tmp_path)
+    assert main(["train", "--config", str(path)]) == 0
+    startup = next(line for line in (tmp_path / "sco/args").read_text().splitlines() if line.startswith("--command="))
+    args = shlex.split(startup)
+    node = args[args.index("open_audio_llm.cli") + 1:]
+    assert Path(node[node.index("--checked-package") + 1]) == Path(cli.__file__).resolve().parent
+    monkeypatch.setattr(cluster, "run", lambda attempt: 0)
+    assert main(node) == 0
+    monkeypatch.setattr(cli, "__file__", str(tmp_path / "other/open_audio_llm/cli.py"))
+    assert main(node) == 2
+    assert "checked package" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("installed", ["old", "unknown"])
+def test_cluster_verifies_swift_in_default_worker_interpreter(tmp_path, installed, monkeypatch):
+    from open_audio_llm import cluster
+
+    path, config = cluster_recipe(tmp_path)
+    del config["runtime"]["pythonpath"]
+    package = tmp_path / "default/open_audio_llm"
+    trainer = package / "integrations/ms_swift/train.py"
+    trainer.parent.mkdir(parents=True)
+    (package / "__init__.py").touch()
+    trainer.write_text("class CatalogArgumentsMixin:\n    pass\n")
+    interpreter = tmp_path / "worker-python"
+    interpreter.write_text(f'#!/bin/sh\nexport PYTHONPATH="{package.parent}"\nexec "{sys.executable}" "$@"\n')
+    interpreter.chmod(0o755)
+    config["runtime"]["python"] = str(interpreter if installed == "old" else tmp_path / "missing-python")
+    path.write_text(yaml.safe_dump(config))
+    monkeypatch.setattr(cluster, "refresh_sco", lambda settings: False)
+    assert main(["train", "--config", str(path)]) == 1
+    status = json.loads((tmp_path / "tasks/prepare/attempts/001/status.json").read_text())
+    assert "weight source check" in status["error"]
+    assert not (tmp_path / "sco/args").exists()
+
+
 def test_cluster_train_submits_job_and_records_it(tmp_path):
     path, _ = cluster_recipe(tmp_path)
     assert main(["train", "--config", str(path)]) == 0
@@ -1471,6 +1793,9 @@ def snapshot_recipe(tmp_path, monkeypatch):
     package.mkdir(parents=True)
     (package / "__init__.py").write_text("")
     (package / "cli.py").write_text("")
+    trainer = package / "integrations/ms_swift/train.py"
+    trainer.parent.mkdir(parents=True)
+    trainer.write_bytes((Path(cluster.__file__).parent / "integrations/ms_swift/train.py").read_bytes())
     (package / "plugin.py").write_text("version = 1")
     (package / "prompt.jinja").write_text("{{ text }}")
     (package / "model.bin").write_bytes(b"not source")
@@ -1492,6 +1817,7 @@ def test_cluster_snapshot_pins_package_plugins_and_recorder(snapshot_recipe, tmp
     preview = yaml.safe_load(capsys.readouterr().out)
     root = Path(preview["config"]["recording"]["code_snapshot"]["root"])
     assert f"PYTHONPATH={root}" in preview["cluster_submit_command"][-1]
+    assert f"--checked-package {root}/open_audio_llm" in preview["cluster_submit_command"][-1]
     assert not (tmp_path / "runs").exists()
     assert main(args) == 0
     saved = yaml.safe_load((attempt / "effective.yaml").read_text())

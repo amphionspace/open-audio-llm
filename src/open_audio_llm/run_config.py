@@ -18,6 +18,7 @@ BUSINESS_ENV = {
     "PYTHON",
     "DEEPSPEED",
     "RESUME_FROM_CHECKPOINT",
+    "RAY_SWIFT_ARGS",
     "RETENTION_TEACHER",
     "PREVIOUS_DATA_CONFIG",
     "AUDIO_DATA_CONTRACT_ROOT",
@@ -159,10 +160,97 @@ def load_effective_config(attempt, *, allow_parameters_only=False):
     raise ValueError(f"{path} is empty or invalid. Recover the saved task configuration before retrying.")
 
 
+TRAINING_WEIGHT_FIELDS = (
+    "model", "resume_from_checkpoint", "retention_teacher", "ref_model", "teacher_model",
+    "reward_model", "adapters", "ref_adapters", "teacher_adapters", "reward_adapters",
+    "draft_head_init", "joint_mtp_init",
+)
+
+
+def training_weight_directories(value, runtime):
+    cwd = Path(runtime["cwd"])
+    expanded = value
+    if value.startswith("~"):
+        environment = runtime.get("environment", {})
+        if "HOME" in environment and (value == "~" or value.startswith("~/")):
+            expanded = str(environment["HOME"]) + value[1:]
+        else:
+            expanded = os.path.expanduser(value)
+        expanded = os.path.abspath(cwd / expanded)
+    if ":" in expanded and not (cwd / expanded).exists():
+        expanded = expanded.replace(":", "/", 1)
+    for path in {cwd / value, Path(os.path.abspath(cwd / expanded))}:
+        if path.is_file():
+            yield path.parent
+            if path.parent.name == "mtp":
+                yield path.parent.parent
+        else:
+            yield path
+
+
+def check_weight_sources(inputs, runtime):
+    from .data_streams import is_control_only
+
+    for group in inputs:
+        for value in group if isinstance(group, (list, tuple)) else [group]:
+            if not isinstance(value, (str, Path)) or not value:
+                continue
+            for directory in training_weight_directories(str(value), runtime):
+                source = directory / "SOURCE.json"
+                if source.is_file() and is_control_only(json.loads(source.read_text())):
+                    raise ValueError(f"{source} is control_only and cannot initialize ordinary training")
+
+
+def check_training_inputs(config, worker=None):
+    from .code_snapshot import check_swift_trainer
+
+    task = config["task"]
+    if task["kind"] != "train":
+        return
+    check_swift_trainer(config, worker)
+    environment = config["runtime"].get("environment", {})
+    if "RAY_SWIFT_ARGS" in environment:
+        raise ValueError("RAY_SWIFT_ARGS cannot replace the checked training arguments")
+    control_only = config.get("training_scope") == "control_only"
+    parameters = config.get("parameters") or {}
+    inputs = [parameters.get("init_model"), parameters.get("export_base")]
+    options = task.get("arguments", {})
+    tokens = task_arguments(task, options)
+    weight_flags = ["--" + field.replace("_", "-") for field in TRAINING_WEIGHT_FIELDS]
+    reading_weights = False
+    output_seen = False
+    for token in tokens:
+        flag, separator, value = str(token).partition("=")
+        flag = flag.replace("_", "-")
+        if not flag.startswith("--"):
+            if reading_weights:
+                inputs.append(token)
+            continue
+        if flag == "--":
+            reading_weights = False
+            continue
+        if "--config".startswith(flag):
+            raise ValueError("Training cannot override the frozen --config. Use task.accepts_config instead")
+        if task.get("accepts_config") and "--output-dir".startswith(flag):
+            if flag != "--output-dir" or options.get("--output_dir") is None or output_seen:
+                raise ValueError("Training cannot override the output directory")
+            output_seen = True
+        if control_only and "--checkpoint-handoff".startswith(flag):
+            raise ValueError("control_only cannot override the checkpoint handoff")
+        reading_weights = any(option.startswith(flag) for option in weight_flags)
+        if reading_weights and separator:
+            inputs.append(value)
+    if not control_only:
+        check_weight_sources(inputs, config["runtime"])
+
+
 def load_config(path, attempt=None):
     config = load_record_config(path, attempt)
     task = config["task"]
+    if "training_scope" in config and task["kind"] != "train":
+        raise ValueError("training_scope is only supported for training")
     if task["kind"] == "train":
+        from .code_snapshot import check_control_export
         from .data_streams import launch_problems as stream_problems
         from .evidence import launch_problems
 
@@ -172,6 +260,8 @@ def load_config(path, attempt=None):
         problems = stream_problems(config)
         if problems:
             raise ValueError("Data stream gate: " + "; ".join(problems))
+        check_control_export(config)
+        check_training_inputs(config)
         options = task.get("arguments", {})
         if (
             attempt is not None
@@ -194,6 +284,10 @@ def load_record_config(path, attempt):
     config = yaml.safe_load(path.read_text(encoding="utf-8"))
     if not isinstance(config, dict) or config.get("version") != 1:
         raise ValueError(f"{path}: expected YAML mapping with version: 1")
+    for stream in config.get("data_streams") or []:
+        benefit = stream.get("real_benefit")
+        if isinstance(benefit, dict) and "waiver" in benefit and not isinstance(benefit["waiver"], str):
+            raise ValueError(f"data stream {stream.get('name')}: real_benefit.waiver must be a literal string")
     config = resolve_values(config, path.parent, attempt)
     experiment = config.get("experiment", {})
     if experiment:
@@ -419,10 +513,10 @@ def command(config, effective_file=None):
                     "--master_addr",
                     dist["master_addr"],
                 ]
-            cmd += [
-                "--module",
-                task["module"],
-            ]
+            if config.get("training_scope") == "control_only":
+                cmd.append(config["recording"]["control_export"]["path"])
+            else:
+                cmd += ["--module", task["module"]]
         else:
             cmd = [python, "-m", task["module"]]
     else:
@@ -459,7 +553,7 @@ def preview(config, effective_file=None):
         config = pin_source(config, dry_run=True)
         return {
             "config": config,
-            "cluster_submit_command": submit_command(config, attempt),
+            "cluster_submit_command": submit_command(config, attempt, dry_run=True),
         }
     from .gpu_guard import guarded_gpus, policy
 

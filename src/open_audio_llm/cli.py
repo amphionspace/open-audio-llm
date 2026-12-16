@@ -20,6 +20,8 @@ from pathlib import Path
 
 import yaml
 
+from .code_snapshot import check_control_export
+from .data_streams import scope_status, verify_scope
 from .gpu_guard import (
     EXIT_BREACH,
     ROOT_ENV,
@@ -35,6 +37,7 @@ from .integrations.vllm import require_vllm_version
 from .run_config import (
     absolute,
     check_credentials,
+    check_training_inputs,
     child_environment,
     command,
     load_config,
@@ -114,8 +117,10 @@ def update_readme(path, status):
             "# 执行记录\n\n[生效配置](effective.yaml)、[状态](status.json)、[日志](logs/)、[产物](artifacts/)。\n"
         )
     )
+    scope = "**仅供对照，禁止交付。**\n\n" if status.get("training_scope") == "control_only" else ""
     block = (
         f"{start}\n\n执行状态：{status['execution']}；质量状态：{status.get('quality', '未核实')}。\n\n"
+        f"{scope}"
         f"开始：{status.get('started', '未知')}；结束：{status.get('ended', '未结束')}；"
         f"退出码：{status.get('exit_code', '未知')}。\n\n{handoff_line(status)}{storage_line(status)}{end}"
     )
@@ -180,11 +185,14 @@ def allocate(config_path, resume=None, dry_run=False):
         if status.get("execution") == "completed":
             raise ValueError("A completed attempt cannot be resumed")
         config = load_effective_config(attempt)
+        verify_scope(config, status)
         check_credentials(config)
         if not config["task"].get("resume_supported"):
             raise ValueError(
                 "This task does not support in-place resume; select --task for a new attempt"
             )
+        check_control_export(config, frozen=True)
+        check_training_inputs(config)
         config["recording"]["resuming"] = True
     else:
         config = load_config(config_path, attempt)
@@ -421,6 +429,7 @@ def execute(config, attempt):
     write_yaml(effective, config)
     status = {
         "execution": "starting",
+        **scope_status(config),
         "quality": "未核实",
         "started": now(),
         "config_file": config["config_file"],
@@ -490,6 +499,7 @@ def execute(config, attempt):
                 restored.append(target)
         if restored:
             status["storage_restored"] = restored
+        check_training_inputs(config, status.get("runtime"))
         if not config["recording"].get("resuming"):
             for source, destination in (
                 config.get("experiment", {}).get("copies", {}).items()
@@ -748,7 +758,8 @@ def run_recipe(path, resume=None, dry_run=False):
                     error = "Data stream gate: " + "; ".join(problems)
                     if resume:
                         raise ValueError(error)
-                    write_json(attempt / "status.json", {"execution": "failed", "error": error, "ended": now()})
+                    write_json(attempt / "status.json", {"execution": "failed", "error": error, "ended": now(),
+                                                         **scope_status(config)})
                     print(error, file=sys.stderr)
                     return 2
                 return submit(config, attempt)
@@ -1003,7 +1014,9 @@ def main(argv=None):
     cluster_parser = sub.add_parser("cluster").add_subparsers(
         dest="operation", required=True
     )
-    cluster_parser.add_parser("run").add_argument("--attempt", type=Path, required=True)
+    cluster_run = cluster_parser.add_parser("run")
+    cluster_run.add_argument("--attempt", type=Path, required=True)
+    cluster_run.add_argument("--checked-package", type=Path)
     status_parser = cluster_parser.add_parser("status", help="show the recorded and live ACP states")
     status_parser.add_argument("--config", type=Path, required=True)
     status_parser.add_argument("--attempt", type=Path, nargs="+", required=True)
@@ -1081,6 +1094,8 @@ def main(argv=None):
                     return 2 if any("query_error" in row or "inspection_error" in row for row in results) else 0
                 print(json.dumps(job_status(options.config, options.attempt[0]), ensure_ascii=False))
                 return 0
+            if options.checked_package and Path(__file__).resolve().parent != options.checked_package:
+                raise ValueError(f"ACP worker did not load the checked package: {options.checked_package}")
             return run(options.attempt)
         if options.action == "storage":
             if options.operation == "finalize":

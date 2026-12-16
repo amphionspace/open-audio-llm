@@ -19,6 +19,7 @@ from transformers import TrainerCallback
 
 from open_audio_llm.data.catalog_dataset import CatalogSwiftDataset, read_data_config
 from open_audio_llm.integrations.ms_swift import apply_patches
+from open_audio_llm.run_config import TRAINING_WEIGHT_FIELDS, check_weight_sources
 from open_audio_llm.run_inspection import missing_trainer_state
 
 apply_patches()
@@ -52,6 +53,10 @@ class CatalogArgumentsMixin:
         self.split_dataset_ratio = 0
         self.lazy_tokenize = True
         super().__post_init__()
+        check_weight_sources(
+            (getattr(self, name, None) for name in (*TRAINING_WEIGHT_FIELDS, "model_dir")),
+            {"cwd": Path.cwd()},
+        )
         if self.resume_from_checkpoint and not (self.resume_only_model or self.deepspeed or self.fsdp):
             checkpoint = Path(self.resume_from_checkpoint)
             missing = missing_trainer_state(checkpoint)
