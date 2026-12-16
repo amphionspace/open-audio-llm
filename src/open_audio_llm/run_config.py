@@ -165,7 +165,8 @@ def check_training_inputs(config):
     task = config["task"]
     if task["kind"] != "train" or config.get("training_scope") == "control_only":
         return
-    inputs = [config.get("parameters", {}).get("init_model")]
+    parameters = config.get("parameters") or {}
+    inputs = [parameters.get("init_model"), parameters.get("export_base")]
     tokens = task_arguments(task, task.get("arguments", {}))
     for index, token in enumerate(tokens):
         flag, separator, value = str(token).partition("=")
@@ -221,6 +222,10 @@ def load_record_config(path, attempt):
     config = yaml.safe_load(path.read_text(encoding="utf-8"))
     if not isinstance(config, dict) or config.get("version") != 1:
         raise ValueError(f"{path}: expected YAML mapping with version: 1")
+    for stream in config.get("data_streams") or []:
+        benefit = stream.get("real_benefit")
+        if isinstance(benefit, dict) and "waiver" in benefit and not isinstance(benefit["waiver"], str):
+            raise ValueError(f"data stream {stream.get('name')}: real_benefit.waiver must be a literal string")
     config = resolve_values(config, path.parent, attempt)
     experiment = config.get("experiment", {})
     if experiment:

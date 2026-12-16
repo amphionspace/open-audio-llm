@@ -1525,14 +1525,37 @@ def test_unmarked_trainer_and_old_acp_launcher_cannot_use_control_only(tmp_path)
     assert "matching launcher" in status["error"]
 
 
-@pytest.mark.parametrize("field", ["init_model", "--model", "--resume_from_checkpoint"])
+@pytest.mark.parametrize("extra", [
+    {"flags": ["--config=/other/effective.yaml", "--output_dir=/other/artifacts/training"]},
+    {"flags": ["--conf", "/other/effective.yaml"]},
+    {"repeated_arguments": {"--config": ["/other/effective.yaml"]}},
+    {"positional": ["--output_dir=/other/artifacts/training"]},
+    {"flags": ["--checkpoint_handoff=/other/handoff.json"]},
+])
+def test_control_only_cannot_redirect_the_exporter(tmp_path, extra):
+    path, config = control_recipe(tmp_path)
+    config["task"].update(arguments={"--output_dir": "artifacts/training"}, **extra)
+    path.write_text(yaml.safe_dump(config))
+    with pytest.raises(ValueError, match="cannot override"):
+        load_config(path)
+
+
+def test_control_only_waiver_must_be_literal_before_path_resolution(tmp_path):
+    path, config = control_recipe(tmp_path)
+    config["data_streams"][0]["real_benefit"]["waiver"] = {"path": "x"}
+    path.write_text(yaml.safe_dump(config))
+    with pytest.raises(ValueError, match="real_benefit.waiver must be a literal string"):
+        load_config(path)
+
+
+@pytest.mark.parametrize("field", ["init_model", "export_base", "--model", "--resume_from_checkpoint"])
 def test_control_checkpoint_cannot_initialize_ordinary_training(tmp_path, field):
     path, config = cluster_recipe(tmp_path)
     checkpoint = tmp_path / "checkpoint-7"
     checkpoint.mkdir()
     source = checkpoint / "SOURCE.json"
     source.write_text(json.dumps({"training_scope": "control_only"}))
-    if field == "init_model":
+    if field in {"init_model", "export_base"}:
         config["parameters"] = {field: str(checkpoint)}
     else:
         config["task"]["arguments"] = {field: str(checkpoint)}

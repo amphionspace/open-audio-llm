@@ -15,11 +15,23 @@ from .training_runtime import source_info
 def check_control_export(config, *, frozen=False, submitting=False):
     if config.get("training_scope") != "control_only":
         return
+    from .run_config import task_arguments
+
     task, runtime = config["task"], config["runtime"]
     module = task.get("module")
-    if (not module or not module.isidentifier() or not task.get("accepts_config") or task.get("script") or task.get("executable")
-            or "--checkpoint_handoff" in task.get("arguments", {})):
+    if (not module or not module.isidentifier() or not task.get("accepts_config")
+            or task.get("script") or task.get("executable")):
         raise ValueError("control_only needs a module that accepts the frozen config and exports marked checkpoints")
+    options = task.get("arguments", {})
+    output_seen = False
+    for token in task_arguments(task, options):
+        flag = str(token).partition("=")[0].replace("_", "-")
+        if not flag.startswith("--"):
+            continue
+        if flag == "--output-dir" and "--output_dir" in options and not output_seen:
+            output_seen = True
+        elif any(option.startswith(flag) for option in ("--config", "--output-dir", "--checkpoint-handoff")):
+            raise ValueError(f"control_only cannot override the frozen config or output via {flag}")
     cwd = Path(runtime["cwd"])
     paths = [str(cwd), *(str(cwd / root) for root in runtime.get("pythonpath", []))]
     spec = PathFinder.find_spec(module, paths)
