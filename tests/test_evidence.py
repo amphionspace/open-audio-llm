@@ -136,6 +136,9 @@ def test_synthetic_sources_judges_each_split(monkeypatch):
     monkeypatch.setattr(adc, "provenance_of", provenance_of)
     keys, bad = evidence.synthetic_sources({"bench@v1:real/asr/zh", "bench@v1:real", "bench@v1:sim/asr/zh",
                                             "bench@v1:tts", "bench@v1", "other@v2:x", "set/asr/zh", None})
-    assert keys == ["bench@v1", "bench@v1:real", "bench@v1:sim", "bench@v1:tts", "other@v2:x"]
-    assert bad == ["bench@v1", "bench@v1:sim", "bench@v1:tts", "other@v2:x"]
+    assert keys == ["(no source)", "bench@v1", "bench@v1:real", "bench@v1:sim", "bench@v1:tts", "other@v2:x", "set"]
+    assert bad == ["(no source)", "bench@v1", "bench@v1:sim", "bench@v1:tts", "other@v2:x", "set"]
     assert evidence.synthetic_sources({"bench@v1:real"}) == (["bench@v1:real"], [])
+    # rows without a readable provenance are not dropped: they keep the set from reading as real
+    assert evidence.synthetic_sources({"bench@v1:real/asr/zh", "set/asr/zh"}) == (["bench@v1:real", "set"], ["set"])
+    assert evidence.synthetic_sources({"bench@v1:real/asr/zh", ""}) == (["(no source)", "bench@v1:real"], ["(no source)"])

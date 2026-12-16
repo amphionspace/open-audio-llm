@@ -281,14 +281,19 @@ def effect(runs, metric, base_name):
     return out
 
 
+NO_SOURCE = "(no source)"
+
+
 def synthetic_sources(sources):
     """(dataset@version:split list, the synthetic ones) of AmphionEval sources 'dataset@version:split/task/lang'; the
     second is None when audio-data-contract cannot tell (no provenance_of, or no catalog).
 
     Each split is judged by its own provenance (split-level fields override the version's), so the real split of a
     version that also has simulated or TTS splits is not refused, and a simulated split is not cleared by real ones.
-    A split the catalog does not know reads as not real. A source without a split is judged by its version."""
-    keys = sorted({str(s).split("/", 1)[0] for s in sources if s and "@" in str(s)})
+    A split the catalog does not know reads as not real. A source without a split is judged by its version. A row
+    without a source, or a source without dataset@version, has no provenance to read and reads as not real too: dropping
+    it would let its samples count toward a gain on "real" data."""
+    keys = sorted({str(s).split("/", 1)[0] if s else NO_SOURCE for s in sources})
     try:
         import audio_data_contract as adc
 
@@ -296,6 +301,8 @@ def synthetic_sources(sources):
 
         def real(key):
             dataset_version, _, split = key.partition(":")
+            if "@" not in dataset_version:
+                return False
             try:
                 provenance = adc.provenance_of(catalog, *dataset_version.split("@", 1), split=split or None)
             except ValueError:  # unknown version or split
