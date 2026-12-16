@@ -1,6 +1,6 @@
 # 训练入口与复现
 
-训练直接从 Catalog 在线构造数据，运行参数集中在 [YAML 配置](../../examples/configs/README.md)。用独立代码副本跑 SFT 或 GRPO 时，训练器必须支持在 Swift 解析参数后复查权重来源。遇到 `Swift trainer lacks the weight source check`，请为新任务同步训练器和启动器，保留旧任务的冻结目录。先填写模型、Python、GPU 和数据路径，预览确认后启动：
+训练直接从 Catalog 在线构造数据，运行参数集中在 [YAML 配置](../../examples/configs/README.md)。先填写模型、Python、GPU 和数据路径，预览确认后启动：
 
 ```bash
 open-audio-llm train --config examples/configs/train/sft.yaml --dry-run
@@ -11,6 +11,8 @@ open-audio-llm train --config examples/configs/train/grpo.yaml
 SFT 的冻结范围通过 `task.arguments` 中的 `--freeze_vit`、`--freeze_aligner`、`--freeze_llm` 配置。阶段切换先按 [模型配置](../../examples/configs/model/merge-lora.yaml) 合并 adapter，再将下一阶段模型路径写入配置。
 
 GRPO 使用普通 Catalog 配方，不支持 SFT 的 samples/reps、动态 batch 或 SpecAugment；示例显式使用 vLLM server。先启动 [rollout 配置](../../examples/configs/rollout/vllm.yaml)，两者使用不同 GPU。验证全局 batch 必须能被 `--num_generations` 整除。
+
+ACP 提交 SFT 或 GRPO 前会静态检查训练器能否在 Swift 解析参数后复查权重来源。若工作目录和包搜索路径中找不到训练器，请把 `runtime.pythonpath` 指向节点可读的源码根目录（通常为仓库的 `src`）。遇到 `Swift trainer lacks the weight source check`，请为新任务同步训练器和启动器，保留旧任务的冻结目录。
 
 独立 server 和训练端使用[统一的 vLLM 0.32 环境](../get-started/installation.md#vllm-serving-环境)和 `ms-swift==4.6.2`。按安装指南从仓库根目录安装项目后，示例配置通过 `OPEN_AUDIO_LLM_ENABLE_EXPERIMENTAL_VLLM_REGISTRY=1` 启用 `AudioLLMForConditionalGeneration`，按 checkpoint 的音频塔和连接层展开每个音频占位符。服务默认仅监听 `127.0.0.1`。
 

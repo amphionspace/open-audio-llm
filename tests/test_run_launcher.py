@@ -1161,7 +1161,12 @@ def test_deployment_renders_paths_readonly_models_and_no_environment_overrides(
 
 
 def cluster_recipe(tmp_path):
+    from open_audio_llm import cli
+
     path, config = recipe(tmp_path)
+    worker = tmp_path / "worker-src"
+    worker.mkdir()
+    (worker / "open_audio_llm").symlink_to(Path(cli.__file__).parent, target_is_directory=True)
     keys = tmp_path / "keys"
     keys.mkdir()
     (keys / "sensecore.env").write_text(
@@ -1185,7 +1190,7 @@ def cluster_recipe(tmp_path):
     }
     config["runtime"].update(
         gpus=[0, 1], distributed={"processes": 2, "port": 29781},
-        pythonpath=[{"path": "."}],
+        pythonpath=[{"path": "worker-src"}],
     )
     config["tracking"] = {"enabled": True, "name": "acp-test"}
     config["evidence"] = {"waiver": "unit test of cluster submission only"}
@@ -1662,6 +1667,29 @@ def test_swift_training_rejects_old_worker_on_submit_and_resume(tmp_path, monkey
     run_config.check_training_inputs(frozen, {"source": {"path": cli.__file__}})
     with pytest.raises(ValueError, match="weight source check"):
         run_config.check_training_inputs(frozen, {"source": {"path": str(package / "__init__.py")}})
+
+
+@pytest.mark.parametrize("installed", ["old", "unknown"])
+def test_cluster_verifies_swift_in_default_worker_interpreter(tmp_path, installed, monkeypatch):
+    from open_audio_llm import cluster
+
+    path, config = cluster_recipe(tmp_path)
+    del config["runtime"]["pythonpath"]
+    package = tmp_path / "default/open_audio_llm"
+    trainer = package / "integrations/ms_swift/train.py"
+    trainer.parent.mkdir(parents=True)
+    (package / "__init__.py").touch()
+    trainer.write_text("class CatalogArgumentsMixin:\n    pass\n")
+    interpreter = tmp_path / "worker-python"
+    interpreter.write_text(f'#!/bin/sh\nexport PYTHONPATH="{package.parent}"\nexec "{sys.executable}" "$@"\n')
+    interpreter.chmod(0o755)
+    config["runtime"]["python"] = str(interpreter if installed == "old" else tmp_path / "missing-python")
+    path.write_text(yaml.safe_dump(config))
+    monkeypatch.setattr(cluster, "refresh_sco", lambda settings: False)
+    assert main(["train", "--config", str(path)]) == 1
+    status = json.loads((tmp_path / "tasks/prepare/attempts/001/status.json").read_text())
+    assert "weight source check" in status["error"]
+    assert not (tmp_path / "sco/args").exists()
 
 
 def test_cluster_train_submits_job_and_records_it(tmp_path):

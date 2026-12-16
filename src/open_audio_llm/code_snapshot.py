@@ -13,7 +13,7 @@ from pathlib import Path
 from .training_runtime import source_info
 
 
-def check_swift_trainer(config, worker=None):
+def check_swift_trainer(config, worker=None, *, submitting=False):
     if config["task"].get("module") != "open_audio_llm.integrations.ms_swift.train":
         return
     if worker is None:
@@ -23,6 +23,9 @@ def check_swift_trainer(config, worker=None):
         roots = runtime.get("pythonpath") or environment.get("PYTHONPATH", "").split(os.pathsep)
         package = PathFinder.find_spec("open_audio_llm", [str(cwd), *(str(cwd / root) for root in roots)])
         if not package or not package.origin:
+            if submitting:
+                raise ValueError("Cannot verify the Swift weight source check before ACP submission; "
+                                 "set runtime.pythonpath to the worker package's source root")
             return
         origin = package.origin
     else:

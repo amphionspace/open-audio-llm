@@ -15,7 +15,7 @@ from pathlib import Path
 
 import yaml
 
-from .code_snapshot import check_control_export, pin_source, verify_snapshot
+from .code_snapshot import check_control_export, check_swift_trainer, pin_source, verify_snapshot
 from .data_streams import scope_status, verify_scope
 from .run_config import child_environment, command, load_effective_config, resolve_values
 
@@ -250,6 +250,7 @@ def submit(config, attempt):
         if not resuming:
             config = pin_source(config)
         check_control_export(config, frozen=True, submitting=True)
+        check_swift_trainer(config, submitting=True)
         write_yaml(attempt / "effective.yaml", config)
         if needs_local_vllm(config):
             check_shared_vllm(config["runtime"])
