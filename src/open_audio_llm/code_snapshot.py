@@ -1,13 +1,52 @@
 """Pin the project package used by queued ACP jobs on shared storage."""
 
+import ast
 import errno
 import hashlib
 import json
 import tempfile
 from copy import deepcopy
+from importlib.machinery import PathFinder
 from pathlib import Path
 
 from .training_runtime import source_info
+
+
+def check_control_export(config, *, frozen=False, submitting=False):
+    if config.get("training_scope") != "control_only":
+        return
+    task, runtime = config["task"], config["runtime"]
+    module = task.get("module")
+    if (not module or not module.isidentifier() or not task.get("accepts_config") or task.get("script") or task.get("executable")
+            or "--checkpoint_handoff" in task.get("arguments", {})):
+        raise ValueError("control_only needs a module that accepts the frozen config and exports marked checkpoints")
+    cwd = Path(runtime["cwd"])
+    paths = [str(cwd), *(str(cwd / root) for root in runtime.get("pythonpath", []))]
+    spec = PathFinder.find_spec(module, paths)
+    if not spec or not spec.origin:
+        raise ValueError(f"control_only cannot verify {module} on runtime.pythonpath")
+    script = Path(spec.origin).resolve()
+    source = script.read_bytes()
+    try:
+        tree = ast.parse(source, filename=str(script))
+    except SyntaxError as exc:
+        raise ValueError(f"Cannot check control_only exporter {script}: {exc}") from exc
+    declarations = [node.value for node in tree.body if isinstance(node, ast.Assign)
+                    and any(getattr(target, "id", None) == "CONTROL_ONLY_EXPORT" for target in node.targets)]
+    if len(declarations) != 1 or not isinstance(declarations[0], ast.Constant) or declarations[0].value is not True:
+        raise ValueError(f"{script} does not declare CONTROL_ONLY_EXPORT = True")
+    export = {"path": str(script), "sha256": hashlib.sha256(source).hexdigest()}
+    if frozen and config["recording"].get("control_export") != export:
+        raise ValueError("control_only exporter changed since submission")
+    config["recording"]["control_export"] = export
+    if submitting:
+        package = PathFinder.find_spec("open_audio_llm", paths)
+        if not package or not package.origin:
+            raise ValueError("control_only needs open_audio_llm on the worker's runtime.pythonpath")
+        worker = Path(package.origin).parent
+        for name in ("cli.py", "cluster.py", "code_snapshot.py", "data_streams.py", "run_config.py"):
+            if not (worker / name).is_file() or (worker / name).read_bytes() != Path(__file__).with_name(name).read_bytes():
+                raise ValueError(f"control_only requires matching launcher code on the worker: {worker / name}")
 
 
 def package_files(package):

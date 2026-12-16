@@ -1442,6 +1442,107 @@ def test_cluster_status_does_not_reuse_an_older_job_or_print_diagnostics(tmp_pat
     assert json.loads(record.read_text()) == previous
 
 
+def control_recipe(tmp_path):
+    from open_audio_llm import cli
+
+    path, config = cluster_recipe(tmp_path)
+    (tmp_path / "open_audio_llm").symlink_to(Path(cli.__file__).parent, target_is_directory=True)
+    (tmp_path / "marked_trainer.py").write_text("CONTROL_ONLY_EXPORT = True\n")
+    config["task"] = {"kind": "train", "module": "marked_trainer", "accepts_config": True}
+    config["training_scope"] = "control_only"
+    config["data_streams"] = [{"name": "ce", "construction": ["real_recording", "simulated_mix"], "online": False,
+                               "answer": "other", "text_source": "machine", "audit": {"waiver": "approved separately"},
+                               "real_benefit": {"waiver": "compare balancing before adoption"}}]
+    path.write_text(yaml.safe_dump(config))
+    return path, config
+
+
+def test_control_only_submission_and_execution_keep_marks(tmp_path, monkeypatch):
+    from open_audio_llm import cli, cluster
+
+    path, _ = control_recipe(tmp_path)
+    assert main(["train", "--config", str(path)]) == 0
+    attempt = tmp_path / "tasks/prepare/attempts/001"
+    submitted = cli.read_status(attempt)
+    assert submitted["training_scope"] == "control_only"
+    assert submitted["real_benefit_waivers"] == {"ce": "compare balancing before adoption"}
+    assert "禁止交付" in (attempt / "README.md").read_text()
+    monkeypatch.setattr(cluster, "placement", lambda: {
+        "nodes": 2, "devices": 2, "node_rank": 0, "master_addr": "10.0.0.1", "port": 23456,
+    })
+    monkeypatch.setattr(cli, "gpu_preflight", lambda *args: ["stop before starting training"])
+    assert cluster.run(attempt) == 1
+    failed = cli.read_status(attempt)
+    assert "stop before starting training" in failed["error"]
+    assert failed["training_scope"] == submitted["training_scope"]
+    assert failed["real_benefit_waivers"] == submitted["real_benefit_waivers"]
+    with pytest.raises(ValueError, match="does not support in-place resume"):
+        cli.allocate(path, attempt, dry_run=True)
+    fresh, next_attempt = cli.allocate(path, dry_run=True)
+    assert next_attempt.name == "002" and fresh["training_scope"] == "control_only"
+    del failed["training_scope"]
+    cli.write_json(attempt / "status.json", failed)
+    with pytest.raises(ValueError, match="control_only training scope"):
+        cluster.run(attempt)
+
+
+def test_control_only_resume_uses_frozen_marks_and_exporter(tmp_path):
+    from open_audio_llm import cli
+
+    path, config = control_recipe(tmp_path)
+    config["task"]["resume_supported"] = True
+    path.write_text(yaml.safe_dump(config))
+    assert main(["train", "--config", str(path)]) == 0
+    attempt = tmp_path / "tasks/prepare/attempts/001"
+    status = {**cli.read_status(attempt), "execution": "failed"}
+    cli.write_json(attempt / "status.json", status)
+    del config["training_scope"]
+    path.write_text(yaml.safe_dump(config))
+    frozen, _ = cli.allocate(path, attempt, dry_run=True)
+    assert frozen["training_scope"] == "control_only" and frozen["recording"]["resuming"]
+    (tmp_path / "marked_trainer.py").write_text("CONTROL_ONLY_EXPORT = True\nchanged = True\n")
+    with pytest.raises(ValueError, match="exporter changed"):
+        cli.allocate(path, attempt, dry_run=True)
+    status["real_benefit_waivers"] = {}
+    cli.write_json(attempt / "status.json", status)
+    with pytest.raises(ValueError, match="control_only training scope"):
+        cli.allocate(path, attempt, dry_run=True)
+
+
+def test_unmarked_trainer_and_old_acp_launcher_cannot_use_control_only(tmp_path):
+    path, _ = control_recipe(tmp_path)
+    trainer = tmp_path / "marked_trainer.py"
+    trainer.write_text("CONTROL_ONLY_EXPORT = False\n")
+    with pytest.raises(ValueError, match="CONTROL_ONLY_EXPORT"):
+        load_config(path)
+    trainer.write_text("CONTROL_ONLY_EXPORT = True\n")
+    (tmp_path / "open_audio_llm").unlink()
+    (tmp_path / "open_audio_llm").mkdir()
+    (tmp_path / "open_audio_llm/__init__.py").touch()
+    assert main(["train", "--config", str(path)]) == 1
+    assert not (tmp_path / "sco/args").exists()
+    status = json.loads((tmp_path / "tasks/prepare/attempts/001/status.json").read_text())
+    assert "matching launcher" in status["error"]
+
+
+@pytest.mark.parametrize("field", ["init_model", "--model", "--resume_from_checkpoint"])
+def test_control_checkpoint_cannot_initialize_ordinary_training(tmp_path, field):
+    path, config = cluster_recipe(tmp_path)
+    checkpoint = tmp_path / "checkpoint-7"
+    checkpoint.mkdir()
+    source = checkpoint / "SOURCE.json"
+    source.write_text(json.dumps({"training_scope": "control_only"}))
+    if field == "init_model":
+        config["parameters"] = {field: str(checkpoint)}
+    else:
+        config["task"]["arguments"] = {field: str(checkpoint)}
+    path.write_text(yaml.safe_dump(config))
+    with pytest.raises(ValueError, match="cannot initialize ordinary training"):
+        load_config(path)
+    source.write_text(json.dumps({"audit": {"waiver": "approved listening exception"}}))
+    assert load_config(path)["task"]["kind"] == "train"
+
+
 def test_cluster_train_submits_job_and_records_it(tmp_path):
     path, _ = cluster_recipe(tmp_path)
     assert main(["train", "--config", str(path)]) == 0

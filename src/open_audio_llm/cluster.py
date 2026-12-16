@@ -15,7 +15,8 @@ from pathlib import Path
 
 import yaml
 
-from .code_snapshot import pin_source, verify_snapshot
+from .code_snapshot import check_control_export, pin_source, verify_snapshot
+from .data_streams import scope_status, verify_scope
 from .run_config import child_environment, command, load_effective_config, resolve_values
 
 # sco accepts the shared SenseCore key from AmphionKeys under its own names.
@@ -233,6 +234,7 @@ def submit(config, attempt):
     display_name = f"{job_name(config, attempt)}-{uuid.uuid4().hex[:16]}"
     status = {
         "execution": "submitting",
+        **scope_status(config),
         "quality": "未核实",
         "config_file": config["config_file"],
         "attempt": str(attempt),
@@ -247,6 +249,7 @@ def submit(config, attempt):
         check(config, attempt)
         if not resuming:
             config = pin_source(config)
+        check_control_export(config, frozen=True, submitting=True)
         write_yaml(attempt / "effective.yaml", config)
         if needs_local_vllm(config):
             check_shared_vllm(config["runtime"])
@@ -515,6 +518,8 @@ def run(attempt):
         layout_error = f"Worker has {layout['devices']} GPUs, runtime.distributed.processes is {distributed['processes']}"
     else:
         try:
+            verify_scope(config, read_status(attempt))
+            check_control_export(config, frozen=True)
             verify_snapshot(config, worker=True)
         except (OSError, ValueError, KeyError) as error:
             layout_error = str(error)

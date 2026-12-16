@@ -103,7 +103,30 @@ def _load(path, kind):
     return data, None
 
 
-def stream_problems(stream):
+def _benefit_waivers(config):
+    return {stream.get("name"): benefit["waiver"] for stream in config.get("data_streams") or []
+            if isinstance(benefit := stream.get("real_benefit"), dict) and "waiver" in benefit}
+
+
+def is_control_only(record):
+    return ("training_scope" in record or bool(record.get("real_benefit_waivers"))
+            or bool(_benefit_waivers(record)) or "control_export" in (record.get("recording") or {}))
+
+
+def scope_status(config):
+    if config.get("training_scope") == "control_only":
+        return {"training_scope": "control_only", "real_benefit_waivers": _benefit_waivers(config)}
+    return {}
+
+
+def verify_scope(config, status):
+    expected = scope_status(config)
+    if is_control_only(config) or is_control_only(status):
+        if not expected or any(status.get(key) != value for key, value in expected.items()):
+            raise ValueError("control_only training scope or real_benefit waivers differ between effective.yaml and status.json")
+
+
+def stream_problems(stream, *, control_only=False):
     name = stream.get("name") or "<unnamed>"
     problems = []
     for key in ("name", "online", "construction", "text_source", "answer"):
@@ -145,8 +168,18 @@ def stream_problems(stream):
     carried = _carried(stream)
     if isinstance(carried, str):
         problems.append(f"data stream {name}: {carried}")
-    if construction & {"concatenated", "tts", "simulated_mix"} and carried is not True:
-        effect, problem = _load(stream.get("real_benefit"), "effect")
+    synthetic = construction & {"concatenated", "tts", "simulated_mix"}
+    benefit = stream.get("real_benefit")
+    if isinstance(benefit, dict) and "waiver" in benefit:
+        reason = benefit["waiver"]
+        if not control_only:
+            problems.append(f"data stream {name}: real_benefit.waiver requires training_scope: control_only")
+        if not synthetic or "carried_from" in stream or "derived_from" in stream:
+            problems.append(f"data stream {name}: real_benefit.waiver is only for new synthetic streams")
+        if set(benefit) != {"waiver"} or not isinstance(reason, str) or len(reason.strip()) < 10:
+            problems.append(f"data stream {name}: real_benefit.waiver must be the only key and give at least 10 characters of reason")
+    elif synthetic and carried is not True:
+        effect, problem = _load(benefit, "effect")
         if problem:
             problems.append(f"data stream {name}: a synthetic stream needs evidence of a gain on real data "
                             f"(open-audio-llm evidence effect on a non-synthetic set; {problem})")
@@ -250,17 +283,20 @@ def catalog_risks(data_config, *, cache_steps=()):
     return risks
 
 
-def _carried(stream):
+def _carried(stream, *, ancestors=frozenset()):
     """Match a completed training's stream, or an exact offline input in a pre-declaration record."""
     source = stream.get("carried_from")
     source = source.get("path") if isinstance(source, dict) else source  # {path: ...} is resolved to a string
     if not source:
         return None
     p = Path(source)
+    if p.resolve() in ancestors:
+        return f"carried_from {p} creates a circular reference"
     if not p.is_file():
         return f"carried_from {p} does not exist"
-    status = p.parent / "status.json"
-    if not status.is_file() or json.loads(status.read_text()).get("execution") != "completed":
+    status_file = p.parent / "status.json"
+    status = json.loads(status_file.read_text()) if status_file.is_file() else {}
+    if status.get("execution") != "completed":
         return f"carried_from {p} is not a completed execution record"
     from .run_config import load_effective_config
 
@@ -270,24 +306,29 @@ def _carried(stream):
         return f"carried_from {p}: {exc}"
     if p.name != "effective.yaml" or previous.get("task", {}).get("kind", "train") != "train":
         return f"carried_from {p} is not a training configuration"
+    if is_control_only(previous) or is_control_only(status):
+        return f"carried_from {p} cannot use a control_only training record"
     base = stream.get("derived_from")  # an earlier data config this one changes only by taking noise away
     data = base or stream.get("data_config")
     generator = (stream.get("generator") or {}).get("sha256")
     if previous.get("data_streams"):
-        matches = any(
+        matches = next((old for old in previous["data_streams"] if
             all(old.get(key) == stream.get(key) for key in ("name", "online", "answer", "text_source"))
             and _as_set(old.get("construction")) == _as_set(stream.get("construction"))
             and old.get("data_config") == data
             and (old.get("generator") or {}).get("sha256") == generator
-            for old in previous["data_streams"]
-        )
+        ), None)
+        if matches and matches.get("carried_from"):
+            upstream = _carried(matches, ancestors=ancestors | {p.resolve()})
+            if isinstance(upstream, str):
+                return upstream
     else:
         matches = not stream.get("online") and data and (
             data == (previous.get("data") or {}).get("config") or data in _trainer_data_paths(previous)
         )
     if not matches or not (data or generator):
         return f"carried_from {p} does not match this stream's data config and generator"
-    if base:
+    if base and not ancestors:
         return _derived_problem(base, stream.get("data_config")) or True
     return True
 
@@ -499,9 +540,12 @@ def launch_problems(config):
     if config["task"].get("kind") != "train":
         return []
     problems = []
+    control_only = config.get("training_scope") == "control_only"
+    if "training_scope" in config and not control_only:
+        problems.append("training_scope must be control_only or omitted")
     names = set()
     for stream in config.get("data_streams") or []:
-        problems += stream_problems(stream)
+        problems += stream_problems(stream, control_only=control_only)
         if stream.get("name") in names:
             problems.append(f"data stream {stream['name']} is declared twice")
         names.add(stream.get("name"))

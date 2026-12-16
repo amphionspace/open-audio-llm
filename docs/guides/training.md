@@ -175,6 +175,8 @@ GRPO 在数据、种子、并行度和批次配置不变时，默认接续原来
 
 ## 登记训练配方
 
+标有 `training_scope: control_only` 的执行及其检查点仅限对照和评测，禁止用来登记交付配方。核对各阶段的 `effective.yaml`、`status.json` 和检查点 `SOURCE.json` 时，注意 `audit.waiver` 只表示听审豁免。详见[仅供对照的训练](experiments.md#仅供对照的训练)。
+
 交付的模型要在 Flow「训练配方」登记它是怎么训出来的，供别人按阶段复现。生成和登记用 algo-pipeline 的通用命令，各框架通用（步骤见 algo-pipeline `docs/training-recipe-onboarding.md`，协议见 `docs/training-recipe.md`）：
 
 ```bash

@@ -159,10 +159,35 @@ def load_effective_config(attempt, *, allow_parameters_only=False):
     raise ValueError(f"{path} is empty or invalid. Recover the saved task configuration before retrying.")
 
 
+def check_training_inputs(config):
+    from .data_streams import is_control_only
+
+    task = config["task"]
+    if task["kind"] != "train" or config.get("training_scope") == "control_only":
+        return
+    inputs = [config.get("parameters", {}).get("init_model")]
+    tokens = task_arguments(task, task.get("arguments", {}))
+    for index, token in enumerate(tokens):
+        flag, separator, value = str(token).partition("=")
+        if flag.replace("_", "-") in {"--model", "--resume-from-checkpoint"}:
+            if separator:
+                inputs.append(value)
+            elif index + 1 < len(tokens):
+                inputs.append(tokens[index + 1])
+    for value in inputs:
+        if isinstance(value, str) and value:
+            source = Path(config["runtime"]["cwd"]) / value / "SOURCE.json"
+            if source.is_file() and is_control_only(json.loads(source.read_text())):
+                raise ValueError(f"{source} is control_only and cannot initialize ordinary training")
+
+
 def load_config(path, attempt=None):
     config = load_record_config(path, attempt)
     task = config["task"]
+    if "training_scope" in config and task["kind"] != "train":
+        raise ValueError("training_scope is only supported for training")
     if task["kind"] == "train":
+        from .code_snapshot import check_control_export
         from .data_streams import launch_problems as stream_problems
         from .evidence import launch_problems
 
@@ -172,6 +197,8 @@ def load_config(path, attempt=None):
         problems = stream_problems(config)
         if problems:
             raise ValueError("Data stream gate: " + "; ".join(problems))
+        check_control_export(config)
+        check_training_inputs(config)
         options = task.get("arguments", {})
         if (
             attempt is not None
