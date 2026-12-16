@@ -1364,6 +1364,98 @@ def test_train_diagnose_uses_matching_windows_and_reports_evidence(tmp_path, cap
     assert "no_complete_rank_window" in json.loads(capsys.readouterr().out)["findings"]
 
 
+@pytest.fixture
+def gpu_attempt(tmp_path):
+    from datetime import datetime, timedelta
+
+    training = tmp_path / "artifacts/training"
+    training.mkdir(parents=True)
+    status = {"started": "2026-12-16T00:00:00+00:00", "ended": "2026-12-16T01:00:00+00:00",
+              "execution": "completed", "history": [{"started": "2026-12-15T23:00:00+00:00"}]}
+    (tmp_path / "status.json").write_text(json.dumps(status))
+    config = {"cluster": {"nodes": 2, "worker_spec": "requested-shape"},
+              "runtime": {"gpus": [0], "distributed": {"devices": 1, "nodes": 2}}}
+    (tmp_path / "effective.yaml").write_text(yaml.safe_dump(config))
+    local_start = datetime(2026, 12, 16, 8)
+    for device, name in enumerate(("gpu.csv", "gpu-rank1.csv")):
+        with (training / name).open("w") as stream:
+            for second in range(-3600, 3600):
+                stamp = local_start + timedelta(seconds=second)
+                value = 96 if second < 0 else 10 + 20 * device
+                stream.write(f"{stamp:%Y/%m/%d %H:%M:%S}.123, 0, GPU-{device}, {value}, 0\n")
+    return training
+
+
+def test_train_diagnose_separates_gpu_sessions_without_writing(tmp_path, gpu_attempt, capsys):
+    def snapshot():
+        return {path: (path.stat().st_mtime_ns, path.read_bytes()) for path in tmp_path.rglob("*") if path.is_file()}
+
+    before = snapshot()
+    args = ["train", "diagnose", "--attempt", str(tmp_path)]
+    assert main(args) == 0
+    unknown = json.loads(capsys.readouterr().out)["gpu_session"]
+    assert unknown["state"] == "unknown" and "timezone" in unknown["reason"]
+    assert main([*args, "--gpu-timezone", "Asia/Shanghai"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert snapshot() == before
+    assert report["gpu_csv_all_samples"] == {"samples": 14400, "mean_utilization_pct": 58}
+    session = report["gpu_session"]
+    assert session["requested"] == {"worker_spec": "requested-shape", "nodes": 2}
+    assert session["visible_per_node"] == 1 and session["sampled_devices"] == session["expected_devices"] == 2
+    assert session["samples"] == 7200 and session["mean_utilization_pct"] == 20
+    assert session["complete_minutes"] == 60 and session["minute_means_pct"] == [20] * 60
+    assert session["state"] == "low" and "gpu_below_30_pct_for_60_minutes" in report["findings"]
+
+
+@pytest.mark.parametrize("change", ["missing_node", "gap", "NaN", "duplicate", "short", "stale", "layout"])
+def test_train_diagnose_incomplete_gpu_evidence_is_unknown(tmp_path, gpu_attempt, change, monkeypatch):
+    from open_audio_llm.training_diagnosis import diagnose
+
+    path = gpu_attempt / "gpu-rank1.csv"
+    if change == "missing_node":
+        path.unlink()
+    elif change in ("gap", "NaN", "duplicate"):
+        lines = path.read_text().splitlines(keepends=True)
+        middle = lines[5400]
+        lines[5400] = {"gap": "", "NaN": middle.replace(", 30,", ", NaN,"), "duplicate": middle * 2}[change]
+        path.write_text("".join(lines))
+    elif change == "layout":
+        path = tmp_path / "effective.yaml"
+        config = yaml.safe_load(path.read_text())
+        config["runtime"]["gpus"] = [0, 1]
+        path.write_text(yaml.safe_dump(config))
+    else:
+        path = tmp_path / "status.json"
+        status = json.loads(path.read_text())
+        if change == "short":
+            status["started"] = "2026-12-16T00:00:01+00:00"
+        else:
+            status["execution"] = "running"
+            monkeypatch.setattr(time, "time", lambda: 1797382860)
+        path.write_text(json.dumps(status))
+    report = diagnose(tmp_path, gpu_timezone="Asia/Shanghai")
+    session = report["gpu_session"]
+    assert session["state"] == "unknown" and session["reason"]
+    if change in ("gap", "NaN"):
+        assert session["complete_minutes"] == 59 and session["minute_means_pct"][30] is None
+    assert "gpu_below_30_pct_for_60_minutes" not in report["findings"]
+
+
+@pytest.mark.parametrize("utilization", [50, 90])
+def test_train_diagnose_one_minute_at_or_above_threshold_breaks_streak(tmp_path, gpu_attempt, utilization):
+    from open_audio_llm.training_diagnosis import diagnose
+
+    path = gpu_attempt / "gpu-rank1.csv"
+    lines = path.read_text().splitlines(keepends=True)
+    for index in range(5400, 5460):
+        lines[index] = lines[index].replace(", 30,", f", {utilization},")
+    path.write_text("".join(lines))
+    report = diagnose(tmp_path, gpu_timezone="Asia/Shanghai")
+    assert report["gpu_session"]["minute_means_pct"][30] == (10 + utilization) / 2
+    assert report["gpu_session"]["state"] == "not_low"
+    assert "gpu_below_30_pct_for_60_minutes" not in report["findings"]
+
+
 def test_cluster_brief_batches_known_jobs_and_describes_missing_entries(tmp_path, monkeypatch, capsys):
     path, _ = cluster_recipe(tmp_path)
     attempts = [tmp_path / str(number) for number in range(3)]

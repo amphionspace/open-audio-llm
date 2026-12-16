@@ -3,25 +3,120 @@
 import csv
 import json
 import re
+import time
 from collections import Counter, defaultdict
+from datetime import datetime, timezone
 from statistics import mean, median
+from typing import NamedTuple
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+import yaml
 
 from .cluster import training_progress
 from .scripts.sync_wandb import TrainingLogTail
 
 
-def _gpu_samples(training):
-    samples = []
-    for path in training.glob("gpu*.csv"):
+class _RankWindow(NamedTuple):
+    wall: float
+    audio: float
+    fetch: float
+    tokens: int | None
+    tokens_capacity: int | None
+    audio_frames: int | None
+    audio_frames_capacity: int | None
+
+
+def _timestamp(value, zone=None):
+    if not isinstance(value, str):
+        raise ValueError("invalid timestamp")
+    stamp = datetime.fromisoformat(value.replace("/", "-").replace("Z", "+00:00"))
+    if stamp.tzinfo is None:
+        if zone is None:
+            raise ValueError("unknown timezone")
+        stamp = stamp.replace(tzinfo=zone)
+        if stamp.utcoffset() != stamp.replace(fold=1).utcoffset():
+            raise ValueError("ambiguous local timestamp")
+    return stamp.timestamp()
+
+
+def _gpu_samples(attempt, status, gpu_timezone):
+    """Keep the all-sample statistic and independently check the last 60 closed minutes."""
+    effective = attempt / "effective.yaml"
+    config = (yaml.safe_load(effective.read_text()) or {}) if effective.is_file() else {}
+    runtime, cluster = config.get("runtime", {}), config.get("cluster", {})
+    layout = runtime.get("distributed", {})
+    nodes = layout.get("nodes", cluster.get("nodes", 1))
+    visible = len(runtime.get("gpus", []))
+    devices = layout.get("devices") or visible
+    zone_name = gpu_timezone or runtime.get("environment", {}).get("TZ") or cluster.get("environment", {}).get("TZ")
+    report = {"state": "unknown", "timezone": zone_name, "visible_per_node": visible or None,
+              "devices_per_node": layout.get("devices"), "nodes": nodes,
+              "requested": {"worker_spec": cluster.get("worker_spec"), "nodes": cluster.get("nodes")}}
+    try:
+        start = _timestamp(status.get("started") or "")
+        end = time.time() if status.get("execution") == "running" else _timestamp(status.get("ended") or "")
+        if start >= end:
+            raise ValueError("invalid session range")
+        zone = ZoneInfo(zone_name) if zone_name else None
+    except (ValueError, TypeError, ZoneInfoNotFoundError):
+        start = end = 0
+        report["reason"] = "unknown_session_or_timezone"
+    boundary = int(end // 60) * 60
+    window = boundary - 3600
+    total = count = session_total = session_count = 0
+    samples = {}
+    for path in (attempt / "artifacts/training").glob("gpu*.csv"):
         with path.open() as stream:
-            for row in csv.reader(stream, skipinitialspace=True):
-                if len(row) >= 4 and row[3].isdigit():
-                    samples.append(int(row[3]))
-    if samples:
-        return {"samples": len(samples), "mean_utilization_pct": mean(samples)}
+            for line in stream:
+                row = next(csv.reader([line], skipinitialspace=True))
+                if len(row) < 4 or not row[3].isdigit():
+                    continue
+                value = int(row[3])
+                count += 1
+                total += value
+                if "reason" in report or not line.endswith("\n"):
+                    continue
+                try:
+                    instant = _timestamp(row[0], zone)
+                except ValueError:
+                    report["reason"] = "unknown_sample_time_or_timezone"
+                    continue
+                if not start <= instant < end or value > 100 or row[2] in ("", "N/A", "[N/A]"):
+                    continue
+                session_count += 1
+                session_total += value
+                if window <= instant < boundary:
+                    device = row[2]
+                    if device not in samples:
+                        samples[device] = bytearray([255]) * 3600
+                    second = int(instant) - window
+                    if samples[device][second] != 255:
+                        report["reason"] = "duplicate_device_second"
+                    samples[device][second] = value
+    history = {"samples": count, "mean_utilization_pct": total / count} if count else None
+    if "reason" in report:
+        return history, report
+    report.update(samples=session_count, mean_utilization_pct=session_total / session_count if session_count else None,
+                  window_end_utc=datetime.fromtimestamp(boundary, timezone.utc).isoformat(),
+                  sampled_devices=len(samples), expected_devices=nodes * devices if devices else None)
+    minutes = []
+    for offset in range(0, 3600, 60):
+        readings = [part for series in samples.values() for part in series[offset:offset + 60] if part != 255]
+        complete = devices and len(samples) == nodes * devices and len(readings) == nodes * devices * 60
+        minutes.append(sum(readings) / len(readings) if complete else None)
+    report.update(minute_means_pct=minutes, complete_minutes=60 - minutes.count(None))
+    if not devices or (visible and devices != visible) or cluster.get("nodes", nodes) != nodes:
+        report["reason"] = "unknown_or_conflicting_device_layout"
+    elif start > window:
+        report["reason"] = "short_session"
+    elif None in minutes:
+        report["reason"] = "missing_device_or_samples"
+    else:
+        report["state"] = "low" if max(minutes) < 30 else "not_low"
+    return history, report
 
 
-def diagnose(attempt, after_step=0):
+def diagnose(attempt, after_step=0, gpu_timezone=None):
     status = json.loads((attempt / "status.json").read_text())
     training = attempt / "artifacts/training"
     args_path = training / "args.json"
@@ -36,12 +131,17 @@ def diagnose(attempt, after_step=0):
             world = row.get("world_size") if row.get("session") else legacy_world
             if not world or row["step"] - row["updates"] < after_step:
                 continue
-            groups[row.get("session"), world, row["step"], row["updates"]][row["rank"]] = row
+            groups[row.get("session"), world, row["step"], row["updates"]][row["rank"]] = _RankWindow(
+                row.get("interval_wall_s"), row.get("audio_seconds"), row.get("batch_fetch_fraction"),
+                row.get("tokens"), row.get("tokens_capacity"), row.get("audio_frames"), row.get("audio_frames_capacity"))
 
     progress = training_progress(attempt)
     findings = []
+    history, session = _gpu_samples(attempt, status, gpu_timezone)
     report = {"session": status.get("started"), "progress": progress, "findings": findings,
-              "gpu_csv_all_samples": _gpu_samples(training)}
+              "gpu_csv_all_samples": history, "gpu_session": session}
+    if session["state"] == "low":
+        findings.append("gpu_below_30_pct_for_60_minutes")
     if status.get("execution") == "running" and progress:
         if progress["missing_ranks"]:
             findings.append("missing_heartbeats")
@@ -64,20 +164,22 @@ def diagnose(attempt, after_step=0):
     for (_, world, step, updates), group in groups.items():
         if group.keys() != set(range(world)) or updates <= 0:
             continue
-        rows = list(group.values())
-        last = max(rows, key=lambda row: row["interval_wall_s"])
-        wall = last["interval_wall_s"]
+        rows = group.values()
+        last = max(group, key=lambda rank: group[rank].wall)
+        wall = group[last].wall
         if wall <= 0:
             continue
-        slowest[last["rank"]] += 1
-        totals.update(wall=wall, updates=updates, audio=sum(row["audio_seconds"] for row in rows))
-        fetch.append(max(row["batch_fetch_fraction"] for row in rows))
-        for field in ("tokens", "audio_frames"):
-            if all(row.get(field + "_capacity") for row in rows):
-                totals[field] += sum(row[field] for row in rows)
-                totals[field + "_capacity"] += sum(row[field + "_capacity"] for row in rows)
-        if all(row.get("tokens") for row in rows):
-            counts = [row["tokens"] for row in rows]
+        slowest[last] += 1
+        totals.update(wall=wall, updates=updates, audio=sum(row.audio for row in rows))
+        fetch.append(max(row.fetch for row in rows))
+        counts = [row.tokens for row in rows]
+        if all(row.tokens_capacity for row in rows):
+            totals["tokens"] += sum(counts)
+            totals["tokens_capacity"] += sum(row.tokens_capacity for row in rows)
+        if all(row.audio_frames_capacity for row in rows):
+            totals["audio_frames"] += sum(row.audio_frames for row in rows)
+            totals["audio_frames_capacity"] += sum(row.audio_frames_capacity for row in rows)
+        if all(counts):
             imbalance.append(max(counts) / mean(counts))
         (saved if any(step - updates <= point < step for point in checkpoints) else regular).append(wall / updates)
 
