@@ -163,18 +163,34 @@ def check_training_inputs(config):
     from .data_streams import is_control_only
 
     task = config["task"]
-    if task["kind"] != "train" or config.get("training_scope") == "control_only":
+    if task["kind"] != "train":
         return
+    control_only = config.get("training_scope") == "control_only"
     parameters = config.get("parameters") or {}
     inputs = [parameters.get("init_model"), parameters.get("export_base")]
-    tokens = task_arguments(task, task.get("arguments", {}))
+    options = task.get("arguments", {})
+    tokens = task_arguments(task, options)
+    output_seen = False
     for index, token in enumerate(tokens):
         flag, separator, value = str(token).partition("=")
-        if flag.replace("_", "-") in {"--model", "--resume-from-checkpoint"}:
+        flag = flag.replace("_", "-")
+        if not flag.startswith("--"):
+            continue
+        if "--config".startswith(flag):
+            raise ValueError("Training cannot override the frozen --config. Use task.accepts_config instead")
+        if task.get("accepts_config") and "--output-dir".startswith(flag):
+            if flag != "--output-dir" or "--output_dir" not in options or output_seen:
+                raise ValueError("Training cannot override the output directory")
+            output_seen = True
+        if control_only and "--checkpoint-handoff".startswith(flag):
+            raise ValueError("control_only cannot override the checkpoint handoff")
+        if flag in {"--model", "--resume-from-checkpoint"}:
             if separator:
                 inputs.append(value)
             elif index + 1 < len(tokens):
                 inputs.append(tokens[index + 1])
+    if control_only:
+        return
     for value in inputs:
         if isinstance(value, str) and value:
             source = Path(config["runtime"]["cwd"]) / value / "SOURCE.json"

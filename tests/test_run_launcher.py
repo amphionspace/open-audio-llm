@@ -1540,6 +1540,22 @@ def test_control_only_cannot_redirect_the_exporter(tmp_path, extra):
         load_config(path)
 
 
+@pytest.mark.parametrize("extra", [
+    {"flags": ["--config=/other/effective.yaml", "--output_dir=/other/artifacts/training"]},
+    {"repeated_arguments": {"--config": ["/other/effective.yaml"]}},
+    {"positional": ["--conf", "/other/effective.yaml"]},
+    {"flags": ["--output_dir=/other/artifacts/training"]},
+    {"accepts_config": False, "flags": ["--config=/other/effective.yaml"]},
+])
+def test_ordinary_training_cannot_redirect_the_checked_config(tmp_path, extra):
+    path, config = cluster_recipe(tmp_path)
+    config["task"] = {"kind": "train", "module": "trainer", "accepts_config": True,
+                      "arguments": {"--output_dir": "artifacts/training"}, **extra}
+    path.write_text(yaml.safe_dump(config))
+    with pytest.raises(ValueError, match="cannot override"):
+        load_config(path)
+
+
 def test_control_only_waiver_must_be_literal_before_path_resolution(tmp_path):
     path, config = control_recipe(tmp_path)
     config["data_streams"][0]["real_benefit"]["waiver"] = {"path": "x"}
