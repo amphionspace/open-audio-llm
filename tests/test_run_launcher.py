@@ -1484,6 +1484,35 @@ def test_train_diagnose_checks_device_ownership_and_preserves_legacy_stats(tmp_p
     assert "gpu_below_30_pct_for_60_minutes" not in report["findings"]
 
 
+@pytest.mark.parametrize("change", ["no_nodes", "no_processes", "heartbeat", "performance", "old_session"])
+def test_train_diagnose_requires_consistent_acp_layout(tmp_path, gpu_attempt, change):
+    from open_audio_llm.training_diagnosis import diagnose
+
+    path = tmp_path / "effective.yaml"
+    config = yaml.safe_load(path.read_text())
+    layout = config["runtime"]["distributed"]
+    if change == "no_nodes":
+        del config["cluster"]["nodes"], layout["nodes"]
+    else:
+        config["cluster"]["nodes"] = layout["nodes"] = 1
+    if change == "no_processes":
+        del layout["processes"]
+    path.write_text(yaml.safe_dump(config))
+    (gpu_attempt / "gpu-rank1.csv").unlink()
+    session = "old" if change == "old_session" else json.loads((tmp_path / "status.json").read_text())["started"]
+    row = dict(session=session, world_size=2, rank=0, step=10, updates=10, phase="training", timestamp=1)
+    if change in ("heartbeat", "old_session"):
+        (tmp_path / "logs").mkdir()
+        (tmp_path / "logs/progress-rank0.json").write_text(json.dumps(row))
+    if change in ("performance", "old_session"):
+        (gpu_attempt / "performance-rank0.jsonl").write_text(json.dumps(row) + "\n")
+    result = diagnose(tmp_path, after_step=100, gpu_timezone="Asia/Shanghai")["gpu_session"]
+    if change == "old_session":
+        assert result["state"] == "low"
+    else:
+        assert result["state"] == "unknown" and result["reason"] == "unknown_or_conflicting_device_layout"
+
+
 def test_cluster_brief_batches_known_jobs_and_describes_missing_entries(tmp_path, monkeypatch, capsys):
     path, _ = cluster_recipe(tmp_path)
     attempts = [tmp_path / str(number) for number in range(3)]

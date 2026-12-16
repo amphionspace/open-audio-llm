@@ -39,7 +39,7 @@ def _timestamp(value, zone=None):
     return stamp.timestamp()
 
 
-def _gpu_layout(attempt, gpu_timezone):
+def _gpu_layout(attempt, gpu_timezone, world_sizes):
     effective = attempt / "effective.yaml"
     config = (yaml.safe_load(effective.read_text()) or {}) if effective.is_file() else {}
     runtime, cluster = config.get("runtime", {}), config.get("cluster", {})
@@ -52,18 +52,20 @@ def _gpu_layout(attempt, gpu_timezone):
               "processes_per_node": layout.get("processes"), "nodes": nodes,
               "requested": {"worker_spec": cluster.get("worker_spec"), "nodes": cluster.get("nodes")}}
     if (type(nodes) is not int or nodes <= 0 or type(devices) is not int or devices <= 0
+            or ("cluster" in config and not ("nodes" in cluster and "nodes" in layout and "processes" in layout))
             or cluster.get("nodes", nodes) != nodes or not isinstance(visible, list)
-            or (visible and len(set(map(str, visible))) != devices)):
+            or (visible and not len(visible) == len(set(map(str, visible))) == devices)
+            or any(world != nodes * devices for world in world_sizes)):
         report["reason"] = "unknown_or_conflicting_device_layout"
         return report, {}, set()
     files = {f"gpu-rank{node * devices}.csv" if node else "gpu.csv": devices for node in range(nodes)}
     return report, files, set(map(str, visible))
 
 
-def _gpu_samples(attempt, status, gpu_timezone):
+def _gpu_samples(attempt, status, gpu_timezone, world_sizes):
     """Keep the all-sample statistic and independently check the last 60 closed minutes."""
     try:
-        report, files, visible = _gpu_layout(attempt, gpu_timezone)
+        report, files, visible = _gpu_layout(attempt, gpu_timezone, world_sizes)
     except (OSError, ValueError, TypeError, AttributeError, yaml.YAMLError):
         report = {"state": "unknown", "reason": "invalid_effective_config"}
     try:
@@ -147,21 +149,24 @@ def diagnose(attempt, after_step=0, gpu_timezone=None):
     args = json.loads(args_path.read_text()) if args_path.exists() else {}
     legacy_world = args.get("global_world_size") if not any(
         entry.get("started") for entry in status.get("history", [])) else None
+    world_sizes = {legacy_world} if legacy_world else set()
     groups = defaultdict(dict)
     for path in training.glob("performance-rank*.jsonl"):
         for row in TrainingLogTail().rows(path):
             if row.get("session") and row["session"] != status.get("started"):
                 continue
             world = row.get("world_size") if row.get("session") else legacy_world
+            if world:
+                world_sizes.add(world)
             if not world or row["step"] - row["updates"] < after_step:
                 continue
             groups[row.get("session"), world, row["step"], row["updates"]][row["rank"]] = _RankWindow(
                 row.get("interval_wall_s"), row.get("audio_seconds"), row.get("batch_fetch_fraction"),
                 row.get("tokens"), row.get("tokens_capacity"), row.get("audio_frames"), row.get("audio_frames_capacity"))
 
-    progress = training_progress(attempt)
+    progress = training_progress(attempt, world_sizes=world_sizes)
     findings = []
-    history, session = _gpu_samples(attempt, status, gpu_timezone)
+    history, session = _gpu_samples(attempt, status, gpu_timezone, world_sizes)
     report = {"session": status.get("started"), "progress": progress, "findings": findings,
               "gpu_csv_all_samples": history, "gpu_session": session}
     if session["state"] == "low":
