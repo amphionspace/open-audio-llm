@@ -1565,7 +1565,11 @@ def test_control_only_waiver_must_be_literal_before_path_resolution(tmp_path):
         load_config(path)
 
 
-@pytest.mark.parametrize("field", ["init_model", "export_base", "--model", "--resume_from_checkpoint", "--resume_from_checkpoin"])
+@pytest.mark.parametrize("field", [
+    "init_model", "export_base", "--model", "--resume_from_checkpoint", "--resume_from_checkpoin",
+    "--retention_teacher", "--ref_model", "--teacher_model", "--reward_model", "--adapters",
+    "--draft_head_init", "--joint_mtp_init",
+])
 def test_control_checkpoint_cannot_initialize_ordinary_training(tmp_path, field):
     path, config = cluster_recipe(tmp_path)
     checkpoint = tmp_path / "checkpoint-7"
@@ -1574,6 +1578,14 @@ def test_control_checkpoint_cannot_initialize_ordinary_training(tmp_path, field)
     source.write_text(json.dumps({"training_scope": "control_only"}))
     if field in {"init_model", "export_base"}:
         config["parameters"] = {field: str(checkpoint)}
+    elif field in {"--draft_head_init", "--joint_mtp_init"}:
+        directory = checkpoint / "mtp" if field == "--joint_mtp_init" else checkpoint
+        directory.mkdir(exist_ok=True)
+        weights = directory / "model.safetensors"
+        weights.touch()
+        config["task"]["arguments"] = {field: str(weights)}
+    elif field in {"--reward_model", "--adapters"}:
+        config["task"]["arguments"] = {field: ["Org/Model", str(checkpoint)]}
     else:
         config["task"]["arguments"] = {field: str(checkpoint)}
     path.write_text(yaml.safe_dump(config))
@@ -1583,7 +1595,7 @@ def test_control_checkpoint_cannot_initialize_ordinary_training(tmp_path, field)
     assert load_config(path)["task"]["kind"] == "train"
 
 
-@pytest.mark.parametrize("alias", ["home", "runtime_home", "subfolder"])
+@pytest.mark.parametrize("alias", ["home", "runtime_home", "subfolder", "combined"])
 def test_control_checkpoint_cannot_use_swift_path_aliases(tmp_path, monkeypatch, alias):
     path, config = cluster_recipe(tmp_path)
     checkpoint = tmp_path / "marked"
@@ -1594,6 +1606,8 @@ def test_control_checkpoint_cannot_use_swift_path_aliases(tmp_path, monkeypatch,
     else:
         monkeypatch.setenv("HOME", str(tmp_path))
     value = f"{tmp_path}:marked" if alias == "subfolder" else "~/marked"
+    if alias == "combined":
+        value = "~/base:sub/../marked"
     config["parameters"] = {"init_model": value}
     path.write_text(yaml.safe_dump(config))
     with pytest.raises(ValueError, match="cannot initialize ordinary training"):

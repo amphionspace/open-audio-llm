@@ -189,4 +189,4 @@ data_streams:
 
 只支持接收 `--config` 且在模块顶层声明 `CONTROL_ONLY_EXPORT = True` 的训练器。训练器须在每个检查点发布前把 `training_scope`、`real_benefit_waivers` 和 `attempt_dir` 写进 `SOURCE.json`，评测包保留同一记录。训练模块须能从 `runtime.cwd` 或 `runtime.pythonpath` 解析。ACP 提交前还会核对两端的启动器代码。`effective.yaml` 保留声明和导出脚本摘要，`status.json` 记录用途和每条豁免流的理由。原本支持原地续训的任务保留冻结范围，失败后另开执行会重新过门。
 
-普通训练不能用已标记的检查点初始化或恢复，也不能通过 `carried_from` 间接沿用对照记录。要让实验中的改动进入交付，须用对应改动的真实收益证据发起普通训练，再按[训练配方登记流程](training.md)核对来源。
+普通训练不能用已标记的检查点初始化或恢复，也不能把它用作教师、参考模型、奖励模型、适配器或预测头，或通过 `carried_from` 间接沿用对照记录。要让实验中的改动进入交付，须用对应改动的真实收益证据发起普通训练，再按[训练配方登记流程](training.md)核对来源。

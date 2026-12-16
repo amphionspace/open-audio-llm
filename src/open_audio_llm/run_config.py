@@ -160,6 +160,27 @@ def load_effective_config(attempt, *, allow_parameters_only=False):
     raise ValueError(f"{path} is empty or invalid. Recover the saved task configuration before retrying.")
 
 
+def training_weight_directories(value, runtime):
+    cwd = Path(runtime["cwd"])
+    expanded = value
+    if value.startswith("~"):
+        environment = runtime.get("environment", {})
+        if "HOME" in environment and (value == "~" or value.startswith("~/")):
+            expanded = str(environment["HOME"]) + value[1:]
+        else:
+            expanded = os.path.expanduser(value)
+        expanded = os.path.abspath(cwd / expanded)
+    if ":" in expanded and not (cwd / expanded).exists():
+        expanded = expanded.replace(":", "/", 1)
+    for path in {cwd / value, Path(os.path.abspath(cwd / expanded))}:
+        if path.is_file():
+            yield path.parent
+            if path.parent.name == "mtp":
+                yield path.parent.parent
+        else:
+            yield path
+
+
 def check_training_inputs(config):
     from .data_streams import is_control_only
 
@@ -174,11 +195,22 @@ def check_training_inputs(config):
     inputs = [parameters.get("init_model"), parameters.get("export_base")]
     options = task.get("arguments", {})
     tokens = task_arguments(task, options)
+    weight_flags = (
+        "--model", "--resume-from-checkpoint", "--retention-teacher", "--ref-model", "--teacher-model",
+        "--reward-model", "--adapters", "--ref-adapters", "--teacher-adapters", "--reward-adapters",
+        "--draft-head-init", "--joint-mtp-init",
+    )
+    reading_weights = False
     output_seen = False
-    for index, token in enumerate(tokens):
+    for token in tokens:
         flag, separator, value = str(token).partition("=")
         flag = flag.replace("_", "-")
-        if not flag.startswith("--") or flag == "--":
+        if not flag.startswith("--"):
+            if reading_weights:
+                inputs.append(token)
+            continue
+        if flag == "--":
+            reading_weights = False
             continue
         if "--config".startswith(flag):
             raise ValueError("Training cannot override the frozen --config. Use task.accepts_config instead")
@@ -188,23 +220,15 @@ def check_training_inputs(config):
             output_seen = True
         if control_only and "--checkpoint-handoff".startswith(flag):
             raise ValueError("control_only cannot override the checkpoint handoff")
-        if "--model".startswith(flag) or "--resume-from-checkpoint".startswith(flag):
-            if separator:
-                inputs.append(value)
-            elif index + 1 < len(tokens):
-                inputs.append(tokens[index + 1])
+        reading_weights = any(option.startswith(flag) for option in weight_flags)
+        if reading_weights and separator:
+            inputs.append(value)
     if control_only:
         return
-    cwd = Path(config["runtime"]["cwd"])
     for value in inputs:
         if not isinstance(value, str) or not value:
             continue
-        expanded = os.path.expanduser(value)
-        if "HOME" in environment and (value == "~" or value.startswith("~/")):
-            expanded = str(environment["HOME"]) + value[1:]
-        if ":" in expanded and not (cwd / expanded).exists():
-            expanded = expanded.replace(":", "/", 1)
-        for directory in {cwd / value, Path(os.path.abspath(cwd / expanded))}:
+        for directory in training_weight_directories(value, config["runtime"]):
             source = directory / "SOURCE.json"
             if source.is_file() and is_control_only(json.loads(source.read_text())):
                 raise ValueError(f"{source} is control_only and cannot initialize ordinary training")
