@@ -30,9 +30,28 @@ jobs:
           # CPU wheels keep the CUDA libraries (several GB) out of the runner.
           uv pip install --torch-backend cpu -r requirements-ci.txt
 
-      - run: .venv/bin/python -m pytest -q -rs tests
+      - name: Install ffmpeg and verify AAC encoding
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          ffmpeg -nostdin -loglevel error -f lavfi -i sine=duration=0.1 -c:a aac -f adts - >/dev/null
+
+      - run: .venv/bin/python -m pytest -q -rs --junitxml=results.xml tests
         env:
           PYTHONPATH: src
+
+      - name: Verify M4A seeking and FLAC fallback ran
+        shell: python
+        run: |
+          from xml.etree import ElementTree
+
+          cases = {case.get('name'): case for case in ElementTree.parse('results.xml').iter('testcase')
+                   if case.get('classname').split('.')[-1] == 'test_m4a_backend'}
+          for name in ('test_lhotse_reads_m4a_through_the_seeking_backend',
+                       'test_load_mono_prefers_the_transcoded_flac_and_falls_back_to_the_m4a'):
+              if name not in cases or cases[name].find('skipped') is not None:
+                  raise SystemExit(f'{name} missing or skipped')
+              print(f"{name} passed in {cases[name].get('time')}s")
 
   conventions:
     if: github.event_name == 'pull_request'
