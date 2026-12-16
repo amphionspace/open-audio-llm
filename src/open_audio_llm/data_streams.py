@@ -45,6 +45,9 @@ TEXT_SOURCES = {"human", "human_final", "machine", "model_output", "tts_script",
 ANSWERS = {"asr_all", "ts_target", "asr_hotwords", "other"}
 SYNTHETIC = {"concatenated", "tts", "simulated_mix", "unknown"}
 TRUSTED_TEXT = {"human", "human_final", "none"}
+# evidence.PROVENANCE_CHECK: real_benefit files from before every row's source was judged (#401) are not trusted.
+# Kept here, not imported: the node runs this file as a script.
+PROVENANCE_CHECK = 2
 # evidence effect metrics whose gain is a drop on any set; "nonempty" (fewer outputs on silence, more on speech) and
 # "value" (custom scores) have no fixed direction, so they cannot show a gain.
 GAIN_IS_DROP = {"error_rate", "inserted_rate", "inserted"}
@@ -158,6 +161,10 @@ def stream_problems(stream):
             problems.append(f"data stream {name}: the real-data evidence names no evaluation sets")
         elif effect.get("synthetic_sources") is None:
             problems.append(f"data stream {name}: the real-data evidence has no provenance check of its sets")
+        elif effect.get("provenance_check") != PROVENANCE_CHECK:
+            # its synthetic_sources may miss rows without a readable source (#401): regenerate, do not trust it
+            problems.append(f"data stream {name}: the real-data evidence predates the per-row provenance check; "
+                            f"regenerate it with open-audio-llm evidence effect")
         elif effect["synthetic_sources"]:
             problems.append(f"data stream {name}: the real-data evidence is on synthetic sets "
                             f"({', '.join(effect['synthetic_sources'][:3])})")
