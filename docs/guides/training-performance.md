@@ -75,7 +75,7 @@ CUDA event 只在日志区间结束时同步，不在每个微批次强制同步
 
 `gpu_session` 按 `status.json` 的 `started` 切分本轮，运行中截至当前，结束后截至 `ended`。`nvidia-smi` 时间通常没有时区。若 `effective.yaml` 未记录节点的 `TZ`，请确认训练节点时区后加 `--gpu-timezone UTC` 或 `--gpu-timezone Asia/Shanghai`。诊断机时区不参与推断。`--after-step` 仅筛选性能区间。
 
-- `requested` 列出申请的 `worker_spec` 和节点数。`visible_per_node` 来自 `runtime.gpus`，`devices_per_node` 来自运行时记录的节点布局，`sampled_devices` 是最近一小时采到的不同设备 UUID 数。请分别核对，减少可见设备不会改变申请规格。
+- `requested` 列出申请的 `worker_spec` 和节点数。`visible_per_node` 来自 `runtime.gpus`，`processes_per_node` 来自 `runtime.distributed.processes`，ACP 启动时核对每卡一个进程。`sampled_devices` 是最近一小时采到的不同设备 UUID 数。按节点核对文件名、设备编号和 UUID，减少可见设备不会改变申请规格。
 - `samples` 和 `mean_utilization_pct` 汇总本轮可识别的采样。`minute_means_pct` 按时间列出最近 60 个已结束的自然分钟，每个设备每秒都要有一次有效读数。缺样分钟显示 `null`。`complete_minutes` 是完整分钟数。只有 60 个分钟的作业均值都严格低于 30% 时才提示 `gpu_below_30_pct_for_60_minutes`。中途有一分钟达到 30% 就中断连续计数。
 - `state: unknown` 时看 `reason`。运行时间不足、时区或设备数不明、采样中断、重复和日志过期都无法确认连续低利用率。采样定时漂移跨过整秒也会导致缺样。先核对日志、心跳、取数和保存进度，再由作业负责人决定缩卡或撤下空等作业。诊断命令不会操作作业。
 

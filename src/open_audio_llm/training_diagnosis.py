@@ -39,54 +39,78 @@ def _timestamp(value, zone=None):
     return stamp.timestamp()
 
 
-def _gpu_samples(attempt, status, gpu_timezone):
-    """Keep the all-sample statistic and independently check the last 60 closed minutes."""
+def _gpu_layout(attempt, gpu_timezone):
     effective = attempt / "effective.yaml"
     config = (yaml.safe_load(effective.read_text()) or {}) if effective.is_file() else {}
     runtime, cluster = config.get("runtime", {}), config.get("cluster", {})
     layout = runtime.get("distributed", {})
     nodes = layout.get("nodes", cluster.get("nodes", 1))
-    visible = len(runtime.get("gpus", []))
-    devices = layout.get("devices") or visible
+    visible = runtime.get("gpus", [])
+    devices = layout.get("processes", len(visible))
     zone_name = gpu_timezone or runtime.get("environment", {}).get("TZ") or cluster.get("environment", {}).get("TZ")
-    report = {"state": "unknown", "timezone": zone_name, "visible_per_node": visible or None,
-              "devices_per_node": layout.get("devices"), "nodes": nodes,
+    report = {"state": "unknown", "timezone": zone_name, "visible_per_node": len(visible) or None,
+              "processes_per_node": layout.get("processes"), "nodes": nodes,
               "requested": {"worker_spec": cluster.get("worker_spec"), "nodes": cluster.get("nodes")}}
+    if (type(nodes) is not int or nodes <= 0 or type(devices) is not int or devices <= 0
+            or cluster.get("nodes", nodes) != nodes or not isinstance(visible, list)
+            or (visible and len(set(map(str, visible))) != devices)):
+        report["reason"] = "unknown_or_conflicting_device_layout"
+        return report, {}, set()
+    files = {f"gpu-rank{node * devices}.csv" if node else "gpu.csv": devices for node in range(nodes)}
+    return report, files, set(map(str, visible))
+
+
+def _gpu_samples(attempt, status, gpu_timezone):
+    """Keep the all-sample statistic and independently check the last 60 closed minutes."""
+    try:
+        report, files, visible = _gpu_layout(attempt, gpu_timezone)
+    except (OSError, ValueError, TypeError, AttributeError, yaml.YAMLError):
+        report = {"state": "unknown", "reason": "invalid_effective_config"}
     try:
         start = _timestamp(status.get("started") or "")
         end = time.time() if status.get("execution") == "running" else _timestamp(status.get("ended") or "")
         if start >= end:
             raise ValueError("invalid session range")
-        zone = ZoneInfo(zone_name) if zone_name else None
+        zone = ZoneInfo(report["timezone"]) if report.get("timezone") else None
     except (ValueError, TypeError, ZoneInfoNotFoundError):
         start = end = 0
         report["reason"] = "unknown_session_or_timezone"
     boundary = int(end // 60) * 60
     window = boundary - 3600
     total = count = session_total = session_count = 0
-    samples = {}
+    samples, slots = {}, defaultdict(dict)
     for path in (attempt / "artifacts/training").glob("gpu*.csv"):
+        previous = None
+        node = slots[path.name]
         with path.open() as stream:
             for line in stream:
-                row = next(csv.reader([line], skipinitialspace=True))
-                if len(row) < 4 or not row[3].isdigit():
+                row = next(csv.reader([line], skipinitialspace=True)) if '"' in line else line.split(",", 4)
+                if len(row) < 4 or not row[3].strip().isdigit():
                     continue
                 value = int(row[3])
                 count += 1
                 total += value
                 if "reason" in report or not line.endswith("\n"):
                     continue
-                try:
-                    instant = _timestamp(row[0], zone)
-                except ValueError:
-                    report["reason"] = "unknown_sample_time_or_timezone"
+                if row[0] != previous:
+                    try:
+                        instant = _timestamp(row[0], zone)
+                    except ValueError:
+                        report["reason"] = "unknown_sample_time_or_timezone"
+                        continue
+                    previous = row[0]
+                if not start <= instant < end or value > 100:
                     continue
-                if not start <= instant < end or value > 100 or row[2] in ("", "N/A", "[N/A]"):
+                index, device = row[1].strip(), row[2].strip()
+                if not index.isdecimal() or device in ("", "N/A", "[N/A]"):
                     continue
                 session_count += 1
                 session_total += value
                 if window <= instant < boundary:
-                    device = row[2]
+                    if ((visible and index not in visible and device not in visible)
+                            or node.setdefault(index, device) != device):
+                        report["reason"] = "unexpected_device"
+                        continue
                     if device not in samples:
                         samples[device] = bytearray([255]) * 3600
                     second = int(instant) - window
@@ -96,18 +120,18 @@ def _gpu_samples(attempt, status, gpu_timezone):
     history = {"samples": count, "mean_utilization_pct": total / count} if count else None
     if "reason" in report:
         return history, report
+    expected = sum(files.values())
+    matches = {name: len(devices) for name, devices in slots.items() if devices} == files
     report.update(samples=session_count, mean_utilization_pct=session_total / session_count if session_count else None,
                   window_end_utc=datetime.fromtimestamp(boundary, timezone.utc).isoformat(),
-                  sampled_devices=len(samples), expected_devices=nodes * devices if devices else None)
+                  sampled_devices=len(samples), expected_devices=expected)
     minutes = []
     for offset in range(0, 3600, 60):
         readings = [part for series in samples.values() for part in series[offset:offset + 60] if part != 255]
-        complete = devices and len(samples) == nodes * devices and len(readings) == nodes * devices * 60
+        complete = matches and len(samples) == expected and len(readings) == expected * 60
         minutes.append(sum(readings) / len(readings) if complete else None)
     report.update(minute_means_pct=minutes, complete_minutes=60 - minutes.count(None))
-    if not devices or (visible and devices != visible) or cluster.get("nodes", nodes) != nodes:
-        report["reason"] = "unknown_or_conflicting_device_layout"
-    elif start > window:
+    if start > window:
         report["reason"] = "short_session"
     elif None in minutes:
         report["reason"] = "missing_device_or_samples"

@@ -1374,7 +1374,7 @@ def gpu_attempt(tmp_path):
               "execution": "completed", "history": [{"started": "2026-12-15T23:00:00+00:00"}]}
     (tmp_path / "status.json").write_text(json.dumps(status))
     config = {"cluster": {"nodes": 2, "worker_spec": "requested-shape"},
-              "runtime": {"gpus": [0], "distributed": {"devices": 1, "nodes": 2}}}
+              "runtime": {"gpus": [0], "distributed": {"processes": 1, "nodes": 2}}}
     (tmp_path / "effective.yaml").write_text(yaml.safe_dump(config))
     local_start = datetime(2026, 12, 16, 8)
     for device, name in enumerate(("gpu.csv", "gpu-rank1.csv")):
@@ -1401,6 +1401,7 @@ def test_train_diagnose_separates_gpu_sessions_without_writing(tmp_path, gpu_att
     assert report["gpu_csv_all_samples"] == {"samples": 14400, "mean_utilization_pct": 58}
     session = report["gpu_session"]
     assert session["requested"] == {"worker_spec": "requested-shape", "nodes": 2}
+    assert session["processes_per_node"] == 1
     assert session["visible_per_node"] == 1 and session["sampled_devices"] == session["expected_devices"] == 2
     assert session["samples"] == 7200 and session["mean_utilization_pct"] == 20
     assert session["complete_minutes"] == 60 and session["minute_means_pct"] == [20] * 60
@@ -1453,6 +1454,33 @@ def test_train_diagnose_one_minute_at_or_above_threshold_breaks_streak(tmp_path,
     report = diagnose(tmp_path, gpu_timezone="Asia/Shanghai")
     assert report["gpu_session"]["minute_means_pct"][30] == (10 + utilization) / 2
     assert report["gpu_session"]["state"] == "not_low"
+    assert "gpu_below_30_pct_for_60_minutes" not in report["findings"]
+
+
+@pytest.mark.parametrize("change", ["wrong_index", "wrong_node", "swapped_uuid", "damaged_config"])
+def test_train_diagnose_checks_device_ownership_and_preserves_legacy_stats(tmp_path, gpu_attempt, change):
+    from open_audio_llm.training_diagnosis import diagnose
+
+    path = gpu_attempt / "gpu-rank1.csv"
+    if change == "wrong_index":
+        path.write_text(path.read_text().replace(", 0, GPU-1", ", 2, GPU-1"))
+    elif change == "wrong_node":
+        with (gpu_attempt / "gpu.csv").open("a") as stream:
+            stream.write(path.read_text().replace(", 0, GPU-1", ", 1, GPU-1"))
+        path.unlink()
+        config = tmp_path / "effective.yaml"
+        settings = yaml.safe_load(config.read_text())
+        del settings["runtime"]["gpus"]
+        config.write_text(yaml.safe_dump(settings))
+    elif change == "swapped_uuid":
+        lines = path.read_text().splitlines(keepends=True)
+        lines[5400] = lines[5400].replace("GPU-1", "GPU-2")
+        path.write_text("".join(lines))
+    else:
+        (tmp_path / "effective.yaml").write_text("runtime: [")
+    report = diagnose(tmp_path, gpu_timezone="Asia/Shanghai")
+    assert report["gpu_csv_all_samples"] == {"samples": 14400, "mean_utilization_pct": 58}
+    assert report["gpu_session"]["state"] == "unknown"
     assert "gpu_below_30_pct_for_60_minutes" not in report["findings"]
 
 
