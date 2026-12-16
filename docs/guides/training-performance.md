@@ -69,7 +69,15 @@ CUDA event 只在日志区间结束时同步，不在每个微批次强制同步
 
 ## 定位瓶颈
 
+起训前先写清三个问题。要验证什么假设？什么结果算通过？到哪一步或出现什么结果就提前停？拿到足以回答问题的结论后及时收卡。
+
 `open-audio-llm train diagnose --attempt <执行目录> [--after-step 1000]` 只读本地记录，输出 JSON。吞吐按完整区间的总音频秒数除以各区间最慢 rank 墙钟的总和。`--after-step` 只保留起点不早于指定步数的区间。缺卡和区间不匹配不计入吞吐。没有会话标记的旧日志仅在没有此前训练会话且 `args.json` 记录了总进程数时汇总。
+
+`gpu_session` 按 `status.json` 的 `started` 切分本轮，运行中截至当前，结束后截至 `ended`。`nvidia-smi` 时间通常没有时区。若 `effective.yaml` 未记录节点的 `TZ`，请确认训练节点时区后加 `--gpu-timezone UTC` 或 `--gpu-timezone Asia/Shanghai`。诊断机时区不参与推断。`--after-step` 仅筛选性能区间。
+
+- `requested` 列出申请的 `worker_spec` 和节点数。`visible_per_node` 来自 `runtime.gpus`，`processes_per_node` 来自 `runtime.distributed.processes`，ACP 启动时核对每卡一个进程。`sampled_devices` 是最近一小时采到的不同设备 UUID 数。按节点核对文件名、设备编号和 UUID，减少可见设备不会改变申请规格。ACP 申请或运行布局缺失、本轮心跳或性能日志中的 `world_size` 与布局冲突时返回未知。
+- `samples` 和 `mean_utilization_pct` 汇总本轮可识别的采样。`minute_means_pct` 按时间列出最近 60 个已结束的自然分钟，每个设备每秒都要有一次有效读数。缺样分钟显示 `null`。`complete_minutes` 是完整分钟数。只有 60 个分钟的作业均值都严格低于 30% 时才提示 `gpu_below_30_pct_for_60_minutes`。中途有一分钟达到 30% 就中断连续计数。
+- `state: unknown` 时看 `reason`。运行时间不足、时区或设备数不明、采样中断、重复和日志过期都无法确认连续低利用率。采样定时漂移跨过整秒也会导致缺样。先核对日志、心跳、取数和保存进度，再由作业负责人决定缩卡或撤下空等作业。诊断命令不会操作作业。
 
 `findings` 用于排查。最慢取数占比中位数达到 20%、最大与平均 token 量之比中位数达到 1.15、填充达到 20%、含保存后开销的区间每步中位耗时达到其他区间的 1.5 倍都会提示。运行中的心跳超过 180 秒时还要核对保存和验证。GPU CSV 统计全部设备采样，包含续训前和其他共用进程的活动，平均利用率低于 70% 时建议检查 CUDA 时间线。这些提示不改变任务状态。
 

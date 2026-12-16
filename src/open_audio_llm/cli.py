@@ -994,6 +994,7 @@ def main(argv=None):
                 "diagnose", help="inspect local training throughput and bottlenecks")
             diagnosis.add_argument("--attempt", type=Path, required=True)
             diagnosis.add_argument("--after-step", type=int, default=0)
+            diagnosis.add_argument("--gpu-timezone", help="IANA time zone of the GPU logger, e.g. UTC or Asia/Shanghai")
     experiment_parser = sub.add_parser("experiment")
     run_parser = experiment_parser.add_subparsers(
         dest="operation", required=True
@@ -1080,7 +1081,8 @@ def main(argv=None):
             if options.operation == "diagnose":
                 from .training_diagnosis import diagnose
 
-                print(json.dumps(diagnose(options.attempt, options.after_step), ensure_ascii=False, indent=2))
+                report = diagnose(options.attempt, options.after_step, options.gpu_timezone)
+                print(json.dumps(report, ensure_ascii=False, indent=2))
                 return 0
             if not options.config:
                 parser.error("train requires --config or diagnose --attempt")
