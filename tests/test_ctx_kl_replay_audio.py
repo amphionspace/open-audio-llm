@@ -164,7 +164,7 @@ def test_replay_mask_preserves_padding_and_causality(trainer):
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA graph replay requires a GPU")
-def test_frozen_graph_replay_preserves_gradients_and_isolates_equal_lengths(trainer):
+def test_frozen_graph_replay_preserves_gradients_and_isolates_equal_lengths(trainer, monkeypatch):
     model = make_model().cuda().bfloat16()
     teacher = make_model().cuda().bfloat16().eval().requires_grad_(False)
     teacher.thinker.audio_tower.load_state_dict(model.thinker.audio_tower.state_dict())
@@ -180,7 +180,10 @@ def test_frozen_graph_replay_preserves_gradients_and_isolates_equal_lengths(trai
         expected = trainer.decision_kl(model, teacher, batch, 3, True)
         expected_ce = model(**batch, use_cache=False).loss
         trainer.graph_features(host, graphs)
-        actual = trainer.decision_kl(model, teacher, host, 3, True, graphs)
+        with monkeypatch.context() as patch:
+            patch.setattr(torch.cuda, "synchronize", lambda: pytest.fail("device-wide sync on capture"))
+            patch.setattr(torch.cuda, "empty_cache", lambda: pytest.fail("allocator flush on capture"))
+            actual = trainer.decision_kl(model, teacher, host, 3, True, graphs)
         actual_ce = model(**trainer.ce_inputs(model, host, graphs), use_cache=False).loss
         assert len(graphs.graphs) == 1
         features = torch.randn(3, 128, 16, device="cuda", dtype=torch.bfloat16)

@@ -114,6 +114,7 @@ class FrozenAudioGraphs:
         self.graphs = {}
         self.warmed = set()
         self.pool = torch.cuda.graph_pool_handle()
+        self.capture_stream = torch.cuda.Stream(device=next(encoder.parameters()).device)
 
     def _transform(self, hidden):
         boundaries = torch.arange(2, device=hidden.device, dtype=torch.int32) * len(hidden)
@@ -132,8 +133,15 @@ class FrozenAudioGraphs:
                 return self._transform(hidden)
             graph = torch.cuda.CUDAGraph()
             static = torch.empty_like(hidden)
-            with torch.cuda.graph(graph, pool=self.pool):
-                output = self._transform(static)
+            current = torch.cuda.current_stream(hidden.device)
+            self.capture_stream.wait_stream(current)
+            with torch.cuda.stream(self.capture_stream):
+                graph.capture_begin(pool=self.pool)
+                try:
+                    output = self._transform(static)
+                finally:
+                    graph.capture_end()
+            current.wait_stream(self.capture_stream)
             self.graphs[length] = graph, static, output
         graph, static, output = self.graphs[length]
         static.copy_(hidden)
