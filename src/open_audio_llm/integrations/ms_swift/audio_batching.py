@@ -103,7 +103,7 @@ class FrozenAudioGraphs:
     """Replay a frozen SDPA tower at exact post-convolution lengths on one training stream.
 
     The shared pool is used serially. Copy each result out before another replay can overwrite it.
-    The first occurrence warms the kernels and one-off lengths never allocate a graph.
+    By default each length warms up once before capture. Long jobs can record the graphs at startup.
     """
 
     def __init__(self, encoder, max_graphs=512):
@@ -123,6 +123,30 @@ class FrozenAudioGraphs:
         hidden = self.encoder.ln_post(hidden)
         return self.encoder.proj2(self.encoder.act(self.encoder.proj1(hidden)))
 
+    def _capture(self, static):
+        graph = torch.cuda.CUDAGraph()
+        graph.capture_begin(pool=self.pool)
+        try:
+            output = self._transform(static)
+        finally:
+            graph.capture_end()
+        self.graphs[len(static)] = graph, static, output
+
+    @torch.no_grad()
+    def prewarm(self):
+        """Record exact lengths on one shared input before training, largest first for pool reuse."""
+        if self.graphs or self.max_graphs < 1:
+            return
+        projection = self.encoder.conv_out
+        static = projection.weight.new_zeros(min(512, self.max_graphs), projection.out_features)
+        current = torch.cuda.current_stream(static.device)
+        self.capture_stream.wait_stream(current)
+        with torch.cuda.stream(self.capture_stream):
+            self._transform(static)
+            for length in range(len(static), 0, -1):
+                self._capture(static[:length])
+        current.wait_stream(self.capture_stream)
+
     def _encode(self, hidden):
         length = len(hidden)
         if length not in self.graphs:
@@ -131,18 +155,12 @@ class FrozenAudioGraphs:
             if length not in self.warmed:
                 self.warmed.add(length)
                 return self._transform(hidden)
-            graph = torch.cuda.CUDAGraph()
             static = torch.empty_like(hidden)
             current = torch.cuda.current_stream(hidden.device)
             self.capture_stream.wait_stream(current)
             with torch.cuda.stream(self.capture_stream):
-                graph.capture_begin(pool=self.pool)
-                try:
-                    output = self._transform(static)
-                finally:
-                    graph.capture_end()
+                self._capture(static)
             current.wait_stream(self.capture_stream)
-            self.graphs[length] = graph, static, output
         graph, static, output = self.graphs[length]
         static.copy_(hidden)
         graph.replay()

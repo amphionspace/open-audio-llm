@@ -168,6 +168,25 @@ def test_replay_mask_preserves_padding_and_causality(trainer):
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA graph replay requires a GPU")
+def test_prewarmed_graphs_share_input_and_isolate_mixed_lengths(trainer):
+    model = make_model().cuda().bfloat16().eval().requires_grad_(False)
+    graphs = trainer.frozen_audio_graphs(model, model, True)
+    graphs.max_graphs = 4
+    with torch.autocast("cuda", dtype=torch.bfloat16):
+        graphs.prewarm()
+        assert set(graphs.graphs) == {1, 2, 3, 4}
+        assert len({static.data_ptr() for _, static, _ in graphs.graphs.values()}) == 1
+        features = torch.randn(4, 128, 48, device="cuda", dtype=torch.bfloat16)
+        lengths = [16, 24, 16, 48]
+        enrolls = [0, 8, 0, 0]
+        expected = model.thinker.get_audio_features(features, audio_feature_lengths=torch.tensor(lengths),
+                                                    enroll_n_frames=enrolls)
+        actual = graphs(features, lengths, enrolls)
+        graphs(features.flip(0), lengths, enrolls)
+    torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA graph replay requires a GPU")
 def test_frozen_graph_replay_preserves_gradients_and_isolates_equal_lengths(trainer, monkeypatch):
     model = make_model().cuda().bfloat16()
     teacher = make_model().cuda().bfloat16().eval().requires_grad_(False)

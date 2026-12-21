@@ -555,9 +555,14 @@ def main():
     model.train()
     share_audio = configure_replay_audio(model, teacher)
     graphs = frozen_audio_graphs(model, teacher, share_audio) if P.get("frozen_audio_graphs", True) else None
+    if graphs is not None:
+        prewarm = steps >= graphs.max_graphs and torch.cuda.get_device_properties(dev).total_memory >= 75 * 2**30
+        if P.get("prewarm_audio_graphs", prewarm):
+            with torch.autocast("cuda", dtype=torch.bfloat16):
+                graphs.prewarm()
     if rank == 0:
         print(f"audio_tower.training={model.thinker.audio_tower.training} share_replay_audio={share_audio} "
-              f"frozen_audio_graphs={graphs is not None}", flush=True)
+              f"frozen_audio_graphs={graphs is not None} prewarmed={len(graphs.graphs) if graphs else 0}", flush=True)
     ce_it = batches(ce_set, ce_sampler, P["ce_workers"])
     rp_it = batches(rp_set, rp_sampler, P["replay_workers"])
     if decision_n:
