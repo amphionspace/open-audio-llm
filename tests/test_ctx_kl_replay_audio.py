@@ -1,0 +1,115 @@
+from pathlib import Path
+
+import pytest
+import torch
+
+
+@pytest.fixture
+def trainer(monkeypatch):
+    pytest.importorskip("qwen_asr")
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "runs/ts-overlap-20261119/scripts"))
+    import ctx_kl_train
+
+    return ctx_kl_train
+
+
+def make_model():
+    from qwen_asr.core.transformers_backend.configuration_qwen3_asr import Qwen3ASRThinkerConfig
+    from qwen_asr.core.transformers_backend.modeling_qwen3_asr import Qwen3ASRThinkerForConditionalGeneration
+    from open_audio_llm.tsasr.sep_token import (
+        AudioSepToken, _patch_get_audio_features, _patch_hf_encoder_forward, _patch_thinker_forward,
+    )
+
+    config = Qwen3ASRThinkerConfig(
+        audio_config=dict(d_model=32, encoder_layers=2, encoder_attention_heads=4, encoder_ffn_dim=64,
+                          output_dim=16, downsample_hidden_size=8, n_window=50),
+        text_config=dict(hidden_size=16, intermediate_size=32, num_hidden_layers=1, num_attention_heads=2,
+                         num_key_value_heads=2, head_dim=8, vocab_size=32, rope_scaling={"rope_type": "default"}),
+        audio_token_id=27,
+    )
+    config.audio_config._attn_implementation = "sdpa"
+    thinker = Qwen3ASRThinkerForConditionalGeneration(config)
+    thinker.audio_tower.add_module("sep_token", AudioSepToken(config.audio_config.d_model))
+    _patch_hf_encoder_forward(thinker.audio_tower)
+    _patch_get_audio_features(thinker)
+    _patch_thinker_forward(thinker)
+    thinker.audio_tower.requires_grad_(False)
+    model = torch.nn.Module()
+    model.thinker = thinker
+    model.forward = thinker.forward
+    return model.train()
+
+
+def make_batch():
+    return {
+        "input_features": torch.randn(2, 128, 24),
+        "feature_attention_mask": torch.arange(24)[None, :] < torch.tensor([[16], [24]]),
+        "enroll_n_frames": torch.tensor([0, 8]),
+        "input_ids": torch.tensor([[1, 27, 27, 2, 3, 4, 0, 0], [1, 27, 27, 27, 27, 2, 3, 5]]),
+        "attention_mask": torch.tensor([[1, 1, 1, 1, 1, 1, 0, 0], [1, 1, 1, 1, 1, 1, 1, 1]]),
+        "labels": torch.tensor([[-100, -100, -100, -100, 3, 4, -100, -100], [-100] * 6 + [3, 5]]),
+    }
+
+
+@pytest.mark.parametrize("batched", [False, True])
+def test_replay_reuses_only_audio_and_preserves_gradients(trainer, batched):
+    from open_audio_llm.integrations.ms_swift.audio_batching import enable_batched_audio
+
+    torch.manual_seed(12)
+    model = make_model()
+    teacher = make_model().eval().requires_grad_(False)
+    tower = model.thinker.audio_tower
+    teacher.thinker.audio_tower.load_state_dict(tower.state_dict())
+    if batched:
+        enable_batched_audio(model)
+        enable_batched_audio(teacher)
+    batch = make_batch()
+    expected = trainer.decision_kl(model, teacher, batch, language=3)
+    expected.sum().backward()
+    gradients = {name: param.grad.clone() for name, param in model.named_parameters() if param.requires_grad}
+    model.zero_grad(set_to_none=True)
+
+    assert trainer.configure_replay_audio(model, teacher)
+    assert model.thinker.model.training and not tower.training
+    student_calls, teacher_calls = [], []
+    tower.register_forward_hook(lambda module, args, output: student_calls.append(output.last_hidden_state.requires_grad))
+    teacher.thinker.audio_tower.register_forward_hook(lambda module, args, output: teacher_calls.append(1))
+    actual = trainer.decision_kl(model, teacher, batch, language=3, share_audio=True)
+    actual.sum().backward()
+    torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+    for name, param in model.named_parameters():
+        if param.requires_grad:
+            torch.testing.assert_close(param.grad, gradients[name], rtol=0, atol=0)
+    assert not student_calls
+    calls = 1 if batched else 2
+    assert len(teacher_calls) == calls
+    changed = trainer.decision_kl(model, teacher, make_batch(), language=3, share_audio=True)
+    assert len(teacher_calls) == calls * 2 and not torch.equal(changed, actual)
+    model(**batch, use_cache=False).loss.backward()
+    assert student_calls == [False] * calls
+
+
+def test_replay_requires_matching_deterministic_frozen_towers(trainer):
+    model = make_model()
+    teacher = make_model().eval().requires_grad_(False)
+    tower = model.thinker.audio_tower
+    teacher.thinker.audio_tower.load_state_dict(tower.state_dict())
+    tower.sep_token.requires_grad_(True)
+    assert not trainer.configure_replay_audio(model, teacher) and tower.training
+    trainer.decision_kl(model, teacher, make_batch(), language=3).sum().backward()
+    assert tower.sep_token.weight.grad is not None
+    tower.requires_grad_(False)
+    tower.config.attention_dropout = 0.1
+    assert not trainer.configure_replay_audio(model, teacher) and tower.training
+    tower.config.attention_dropout = 0.0
+    teacher.thinker.audio_tower.sep_token.weight.add_(1)
+    assert not trainer.configure_replay_audio(model, teacher) and not tower.training
+
+
+def test_replay_keeps_custom_audio_inputs_on_the_native_path(trainer):
+    batch = make_batch()
+    for inputs in (dict(batch, enrollment_lengths=[[8, 8], [8, 8]]),
+                   dict(batch, inputs_embeds=torch.randn(2, 8, 16)),
+                   dict(batch, input_features=batch["input_features"].clone().requires_grad_())):
+        teacher_inputs, student_inputs = trainer.replay_inputs(None, None, inputs, share_audio=True)
+        assert teacher_inputs is inputs and student_inputs is inputs

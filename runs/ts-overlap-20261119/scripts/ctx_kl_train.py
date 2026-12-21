@@ -166,7 +166,53 @@ def first_item(items):
     return items[0]
 
 
-def decision_kl(model, teacher, batch, language):
+def configure_replay_audio(model, teacher):
+    """Disable the SEP encoder's training-only gradient anchor and check reuse once after model.train()."""
+    tower = model.thinker.audio_tower
+    reference = teacher.thinker.audio_tower
+    if any(param.requires_grad for param in tower.parameters()):
+        return False
+    if any(getattr(tower.config, key) for key in ("dropout", "attention_dropout", "activation_dropout")):
+        return False
+    tower.eval()
+    if reference.training or any(param.requires_grad for param in reference.parameters()):
+        return False
+    if (type(tower) is not type(reference) or tower.config.to_dict() != reference.config.to_dict()
+            or tower.config._attn_implementation != reference.config._attn_implementation
+            or getattr(model, "_audio_encoder_batching_enabled", False)
+            != getattr(teacher, "_audio_encoder_batching_enabled", False)):
+        return False
+    student_state = dict(tower.named_parameters()) | dict(tower.named_buffers())
+    teacher_state = dict(reference.named_parameters()) | dict(reference.named_buffers())
+    return student_state.keys() == teacher_state.keys() and all(
+        value.device == teacher_state[name].device and value.dtype == teacher_state[name].dtype
+        and torch.equal(value, teacher_state[name]) for name, value in student_state.items()
+    )
+
+
+def replay_inputs(model, teacher, inputs, share_audio):
+    """Encode this batch once, keeping each decoder's own text embeddings and gradient path."""
+    features = inputs.get("input_features")
+    if not share_audio or features is None or features.requires_grad:
+        return inputs, inputs
+    if inputs.get("inputs_embeds") is not None or inputs.get("enrollment_lengths") is not None:
+        return inputs, inputs
+
+    def merge(thinker, audio):
+        embeds = thinker.get_input_embeddings()(inputs["input_ids"])
+        mask = thinker.get_placeholder_mask(inputs["input_ids"], inputs_embeds=embeds)
+        return dict(inputs, input_features=None, inputs_embeds=embeds.masked_scatter(mask, audio.to(embeds)))
+
+    with torch.no_grad():
+        audio = teacher.thinker.get_audio_features(
+            features, feature_attention_mask=inputs.get("feature_attention_mask"),
+            audio_feature_lengths=inputs.get("audio_feature_lengths"), enroll_n_frames=inputs.get("enroll_n_frames"),
+        )
+        teacher_inputs = merge(teacher.thinker, audio)
+    return teacher_inputs, merge(model.thinker, audio)
+
+
+def decision_kl(model, teacher, batch, language, share_audio=False):
     """Per-row KL(teacher || student) at the presence decision, each row's second supervised token (the first must be
     "language"). Rows are right padded by the collator; the model is causal, so each row's logits ignore the padding."""
     labels = batch["labels"][:, 1:]
@@ -176,9 +222,10 @@ def decision_kl(model, teacher, batch, language):
     assert bool((first.sum(1) == 1).all()) and bool((labels[first] == language).all()), "a row not starting with 'language'"
     assert bool((second.sum(1) == 1).all()), "a row without a presence-decision token"
     inputs = {k: v for k, v in batch.items() if k not in DROP and k != "labels"}
+    teacher_inputs, student_inputs = replay_inputs(model, teacher, inputs, share_audio)
     with torch.no_grad():
-        t_logits = teacher(**inputs, use_cache=False).logits[:, :-1][second].float()
-    s_logits = model(**inputs, use_cache=False).logits[:, :-1][second].float()
+        t_logits = teacher(**teacher_inputs, use_cache=False).logits[:, :-1][second].float()
+    s_logits = model(**student_inputs, use_cache=False).logits[:, :-1][second].float()
     return F.kl_div(s_logits.log_softmax(-1), t_logits.log_softmax(-1), log_target=True, reduction="none").sum(-1)
 
 
@@ -353,8 +400,9 @@ def main():
         labels = batch["labels"][:, 1:]
         mask = labels != -100
         inputs = {k: v for k, v in batch.items() if k not in DROP and k != "labels"}
+        teacher_inputs, student_inputs = replay_inputs(model, teacher, inputs, share_audio)
         with torch.no_grad():
-            t_logits = teacher(**inputs, use_cache=False).logits[:, :-1][mask].float()
+            t_logits = teacher(**teacher_inputs, use_cache=False).logits[:, :-1][mask].float()
             if text_rules:
                 gold = labels.tolist()
                 bits = torch.tensor([b for r in range(mask.shape[0])
@@ -367,7 +415,7 @@ def main():
                         removed = hit.softmax(-1)[:, lead].sum(-1)
                         rule_acc[i] += torch.stack([sel.sum().float(), removed.sum(), (removed > 0.05).sum().float()])
                         t_logits[sel] = hit.masked_fill(lead, NEG)
-        s_logits = model(**inputs, use_cache=False).logits[:, :-1][mask].float()
+        s_logits = model(**student_inputs, use_cache=False).logits[:, :-1][mask].float()
         tok = F.kl_div(s_logits.log_softmax(-1), t_logits.log_softmax(-1), log_target=True, reduction="none").sum(-1)
         rows = mask.nonzero()[:, 0]
         per = torch.zeros(mask.shape[0], device=dev).index_add_(0, rows, tok.detach()) / mask.sum(1).clamp_min(1)
@@ -437,6 +485,9 @@ def main():
               f"({'parameters.steps' if P.get('steps') is not None else str(P['views']) + ' views'}), "
               f"warmup {warmup}, saves at {saves}", flush=True)
     model.train()
+    share_audio = configure_replay_audio(model, teacher)
+    if rank == 0:
+        print(f"audio_tower.training={model.thinker.audio_tower.training} share_replay_audio={share_audio}", flush=True)
     ce_it = batches(ce_set, ce_sampler, P["ce_workers"])
     rp_it = batches(rp_set, rp_sampler, P["replay_workers"])
     if decision_n:
@@ -493,7 +544,7 @@ def main():
             for i in range(0, decision_n, P["decision_micro_batch"]):
                 db = to_dev(template.data_collator(kept[i:i + P["decision_micro_batch"]]))
                 with torch.autocast("cuda", dtype=torch.bfloat16):
-                    d = decision_kl(model, teacher, db, language)
+                    d = decision_kl(model, teacher, db, language, share_audio)
                     (P["kl_weight"] * decision_weight * d.sum() / decision_n).backward()
                 dcb_sum.index_add_(0, db["catalog_task"], d.detach())
                 dcb_n.index_add_(0, db["catalog_task"], torch.ones_like(d.detach()))
