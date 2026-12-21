@@ -243,14 +243,16 @@ def replay_positions(labels, language, device):
     return tuple(value.to(device, non_blocking=True) for value in (coords, starts + 1, sizes))
 
 
-def prepare_replay_mask(thinker, inputs, host_mask):
-    """Share the full causal mask when SDPA would materialize it for a padded batch."""
+def prepare_sdpa_mask(thinker, inputs, host_mask):
+    """Keep the no-padding check on the host and retain SDPA's native causal fast path."""
     if (host_mask is None or host_mask.ndim != 2 or inputs.get("position_ids") is not None
-            or thinker.model.config._attn_implementation != "sdpa" or bool(host_mask.all())):
+            or thinker.model.config._attn_implementation != "sdpa" or inputs.get("cache_position") is not None):
         return inputs
     mask = inputs["attention_mask"]
     positions, _ = thinker.get_rope_index(mask)
     width = mask.shape[-1]
+    if bool(host_mask.all()):
+        return dict(inputs, position_ids=positions, attention_mask=host_mask, cache_position=torch.arange(width))
     causal = torch.ones((width, width), device=mask.device, dtype=torch.bool).tril_()
     return dict(inputs, position_ids=positions, attention_mask=mask.bool()[:, None, None, :] & causal)
 
@@ -460,8 +462,8 @@ def main():
         batch = {key: value.to(dev, non_blocking=True) if torch.is_tensor(value) and key not in host else value
                  for key, value in batch.items()}
         batch["input_features"] = batch["input_features"].to(torch.bfloat16)
-        if replay and graphs is not None:
-            batch = prepare_replay_mask(model.thinker, batch, host_mask)
+        if graphs is not None:
+            batch = prepare_sdpa_mask(model.thinker, batch, host_mask)
         return batch
 
     def replay_kl(batch):

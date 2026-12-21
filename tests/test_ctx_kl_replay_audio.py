@@ -151,7 +151,7 @@ def test_replay_mask_preserves_padding_and_causality(trainer):
     model = make_model()
     batch = make_batch()
     mask = batch["attention_mask"]
-    prepared = trainer.prepare_replay_mask(model.thinker, batch, mask)
+    prepared = trainer.prepare_sdpa_mask(model.thinker, batch, mask)
     assert prepared["attention_mask"].shape == (2, 1, 8, 8)
     assert not prepared["attention_mask"][0, 0, :, 6:].any()
     assert not prepared["attention_mask"].triu(1).any()
@@ -159,8 +159,12 @@ def test_replay_mask_preserves_padding_and_causality(trainer):
     actual = model(**prepared, use_cache=False).logits
     torch.testing.assert_close(actual, expected, atol=0, rtol=0)
     plain = dict(batch, attention_mask=torch.ones_like(mask))
-    assert trainer.prepare_replay_mask(model.thinker, plain, plain["attention_mask"]) is plain
-    assert trainer.prepare_replay_mask(model.thinker, prepared, mask) is prepared
+    fast = trainer.prepare_sdpa_mask(model.thinker, plain, plain["attention_mask"])
+    assert fast["attention_mask"] is plain["attention_mask"]
+    assert fast["cache_position"].tolist() == list(range(mask.shape[-1]))
+    torch.testing.assert_close(model(**fast, use_cache=False).logits, model(**plain, use_cache=False).logits,
+                               atol=0, rtol=0)
+    assert trainer.prepare_sdpa_mask(model.thinker, prepared, mask) is prepared
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA graph replay requires a GPU")
@@ -184,7 +188,13 @@ def test_frozen_graph_replay_preserves_gradients_and_isolates_equal_lengths(trai
             patch.setattr(torch.cuda, "synchronize", lambda: pytest.fail("device-wide sync on capture"))
             patch.setattr(torch.cuda, "empty_cache", lambda: pytest.fail("allocator flush on capture"))
             actual = trainer.decision_kl(model, teacher, host, 3, True, graphs)
-        actual_ce = model(**trainer.ce_inputs(model, host, graphs), use_cache=False).loss
+        prepared = trainer.prepare_sdpa_mask(model.thinker, host, host["attention_mask"].cpu())
+        actual_ce = model(**trainer.ce_inputs(model, prepared, graphs), use_cache=False).loss
+        plain = dict(host, attention_mask=torch.ones_like(host["attention_mask"]))
+        fast = trainer.prepare_sdpa_mask(model.thinker, plain, plain["attention_mask"].cpu())
+        assert fast["cache_position"].device.type == fast["attention_mask"].device.type == "cpu"
+        torch.testing.assert_close(model(**fast, use_cache=False).loss, model(**plain, use_cache=False).loss,
+                                   rtol=0, atol=0)
         assert len(graphs.graphs) == 1
         features = torch.randn(3, 128, 16, device="cuda", dtype=torch.bfloat16)
         reference = teacher.thinker.get_audio_features(features, audio_feature_lengths=torch.tensor([16] * 3),

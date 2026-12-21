@@ -106,7 +106,7 @@ class FrozenAudioGraphs:
     The first occurrence warms the kernels and one-off lengths never allocate a graph.
     """
 
-    def __init__(self, encoder, max_graphs=256):
+    def __init__(self, encoder, max_graphs=512):
         if encoder.training or any(parameter.requires_grad for parameter in encoder.parameters()):
             raise ValueError("Frozen audio graphs require a frozen encoder in eval mode")
         self.encoder = encoder
