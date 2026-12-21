@@ -36,6 +36,8 @@ resists drift.
   `views` times; linear warmup, then cosine from lr to min_lr.
 - parameters.frozen_audio_graphs (default true) captures repeated encoder lengths on compatible frozen BF16 SDPA
   towers. Short runs can disable graph warmup with false while retaining same-batch audio reuse.
+- parameters.overlap_replay_audio (default false) uses a second CUDA stream after prewarming the audio graphs.
+  It encodes the current replay batch while the student runs the CE decoder and its backward pass.
 - rank 0 appends ms-swift shaped rows to <output_dir>/logging.jsonl (read by the launcher's W&B recorder) and the
   per-task replay KL to <output_dir>/replay-kl-by-task.jsonl.
 - checkpoints at parameters.save_fractions of the steps: full model dirs under parameters.checkpoint_root (11.17's
@@ -257,7 +259,25 @@ def prepare_sdpa_mask(thinker, inputs, host_mask):
     return dict(inputs, position_ids=positions, attention_mask=mask.bool()[:, None, None, :] & causal)
 
 
-def replay_inputs(model, teacher, inputs, share_audio, graphs=None):
+def backward_ce(model, batch, graphs, accum, replay=None, stream=None):
+    """Order the two uses of the shared graph pool, allowing the CE decoder to run alongside replay audio."""
+    audio = None
+    with torch.autocast("cuda", dtype=torch.bfloat16):
+        inputs = ce_inputs(model, batch, graphs)
+        if stream is not None:
+            current = torch.cuda.current_stream(stream.device)
+            stream.wait_stream(current)
+            with torch.cuda.stream(stream):
+                audio = graph_features(replay, graphs)
+        loss = model(**inputs, use_cache=False).loss
+    (loss / accum).backward()
+    if audio is not None:
+        current.wait_stream(stream)
+        audio.record_stream(current)
+    return loss, audio
+
+
+def replay_inputs(model, teacher, inputs, share_audio, graphs=None, audio=None):
     """Encode this batch once, keeping each decoder's own text embeddings and gradient path."""
     features = inputs.get("input_features")
     if not share_audio or features is None or features.requires_grad:
@@ -266,7 +286,8 @@ def replay_inputs(model, teacher, inputs, share_audio, graphs=None):
         return inputs, inputs
 
     with torch.no_grad():
-        audio = graph_features(inputs, graphs)
+        if audio is None:
+            audio = graph_features(inputs, graphs)
         if audio is None:
             audio = teacher.thinker.get_audio_features(
                 features, feature_attention_mask=inputs.get("feature_attention_mask"),
@@ -466,13 +487,13 @@ def main():
             batch = prepare_sdpa_mask(model.thinker, batch, host_mask)
         return batch
 
-    def replay_kl(batch):
+    def replay_kl(batch, audio=None):
         """Mean over supervised tokens of KL(teacher || student); the KL at each sample's presence decision (the token
         after "language": None or a language); per-sample values of both for the task log."""
         labels = batch["labels"][:, 1:]
         (rows, cols), decisions, sizes = replay_positions(labels, language, dev)
         inputs = {k: v for k, v in batch.items() if k not in DROP and k != "labels"}
-        teacher_inputs, student_inputs = replay_inputs(model, teacher, inputs, share_audio, graphs)
+        teacher_inputs, student_inputs = replay_inputs(model, teacher, inputs, share_audio, graphs, audio)
         with torch.no_grad():
             t_logits = teacher(**teacher_inputs, use_cache=False).logits[rows, cols].float()
             if text_rules:
@@ -555,14 +576,18 @@ def main():
     model.train()
     share_audio = configure_replay_audio(model, teacher)
     graphs = frozen_audio_graphs(model, teacher, share_audio) if P.get("frozen_audio_graphs", True) else None
+    replay_stream = None
     if graphs is not None:
         prewarm = steps >= graphs.max_graphs and torch.cuda.get_device_properties(dev).total_memory >= 75 * 2**30
         if P.get("prewarm_audio_graphs", prewarm):
             with torch.autocast("cuda", dtype=torch.bfloat16):
                 graphs.prewarm()
+            if P.get("overlap_replay_audio", False):
+                replay_stream = torch.cuda.Stream(device=dev)
     if rank == 0:
         print(f"audio_tower.training={model.thinker.audio_tower.training} share_replay_audio={share_audio} "
-              f"frozen_audio_graphs={graphs is not None} prewarmed={len(graphs.graphs) if graphs else 0}", flush=True)
+              f"frozen_audio_graphs={graphs is not None} prewarmed={len(graphs.graphs) if graphs else 0} "
+              f"overlap_replay_audio={replay_stream is not None}", flush=True)
     ce_it = batches(ce_set, ce_sampler, P["ce_workers"])
     rp_it = batches(rp_set, rp_sampler, P["replay_workers"])
     if decision_n:
@@ -590,13 +615,13 @@ def main():
             cb = to_dev(next(ce_it))
             if text_only:
                 cb["labels"] = drop_prefix(cb["labels"])
-            with torch.autocast("cuda", dtype=torch.bfloat16):
-                ce = model(**ce_inputs(model, cb, graphs), use_cache=False).loss
-            (ce / accum).backward()
-            rb = to_dev(next(rp_it), replay=True)
+            rb = to_dev(next(rp_it), replay=True) if replay_stream is not None else None
+            ce, audio = backward_ce(model, cb, graphs, accum, rb, replay_stream)
+            if rb is None:
+                rb = to_dev(next(rp_it), replay=True)
             tasks = rb["catalog_task"]
             with torch.autocast("cuda", dtype=torch.bfloat16):
-                kl, dec, per, per_dec = replay_kl(rb)
+                kl, dec, per, per_dec = replay_kl(rb, audio)
                 (P["kl_weight"] * (kl + replay_decision_weight * dec) / accum).backward()
             # per micro-batch / accum, so acc[2] still counts steps and the logged means are over all micro-batches
             acc += torch.stack([ce.detach().float(), kl.detach().float(), torch.ones((), device=dev),

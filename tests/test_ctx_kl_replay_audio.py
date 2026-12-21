@@ -167,6 +167,39 @@ def test_replay_mask_preserves_padding_and_causality(trainer):
     assert trainer.prepare_sdpa_mask(model.thinker, prepared, mask) is prepared
 
 
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="Overlapping audio and CE requires a GPU")
+def test_overlapped_replay_audio_matches_serial_ce_and_replay(trainer, monkeypatch):
+    model = make_model().cuda().bfloat16().train()
+    teacher = make_model().cuda().bfloat16().eval().requires_grad_(False)
+    teacher.thinker.audio_tower.load_state_dict(model.thinker.audio_tower.state_dict())
+    graphs = trainer.frozen_audio_graphs(model, teacher, trainer.configure_replay_audio(model, teacher))
+    graphs.max_graphs = 4
+    stream = torch.cuda.Stream()
+    batch = make_batch()
+    for key in ("input_ids", "attention_mask", "labels"):
+        batch[key] = batch[key].cuda()
+    batch["input_features"] = batch["input_features"].cuda().bfloat16()
+    replay = dict(batch, input_features=torch.randn_like(batch["input_features"]))
+    with torch.autocast("cuda", dtype=torch.bfloat16):
+        graphs.prewarm()
+    expected, empty = trainer.backward_ce(model, batch, graphs, 2)
+    assert empty is None
+    gradients = [param.grad for param in model.parameters() if param.requires_grad]
+    model.zero_grad(set_to_none=True)
+    with torch.autocast("cuda", dtype=torch.bfloat16):
+        original = trainer.replay_inputs(model, teacher, replay, True, graphs)
+    actual, audio = trainer.backward_ce(model, batch, graphs, 2, replay, stream)
+    with torch.autocast("cuda", dtype=torch.bfloat16):
+        trainer.graph_features(batch, graphs)
+        monkeypatch.setattr(trainer, "graph_features", lambda *_: pytest.fail("duplicate replay encode"))
+        reused = trainer.replay_inputs(model, teacher, replay, True, graphs, audio)
+    torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+    torch.testing.assert_close([param.grad for param in model.parameters() if param.requires_grad], gradients,
+                               rtol=0, atol=0)
+    for result, reference in zip(reused, original, strict=True):
+        torch.testing.assert_close(result["inputs_embeds"], reference["inputs_embeds"], rtol=0, atol=0)
+
+
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA graph replay requires a GPU")
 def test_prewarmed_graphs_share_input_and_isolate_mixed_lengths(trainer):
     model = make_model().cuda().bfloat16().eval().requires_grad_(False)
