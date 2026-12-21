@@ -89,6 +89,25 @@ def test_replay_reuses_only_audio_and_preserves_gradients(trainer, batched):
     assert student_calls == [False] * calls
 
 
+@pytest.mark.parametrize("share_audio", [False, True])
+def test_serial_replay_targets_match_supervised_tokens(trainer, share_audio):
+    model = make_model()
+    teacher = make_model().eval().requires_grad_(False)
+    if share_audio:
+        teacher.thinker.audio_tower.load_state_dict(model.thinker.audio_tower.state_dict())
+    assert trainer.configure_replay_audio(model, teacher) is share_audio
+    batch = make_batch()
+    mask = batch["labels"][:, 1:] != -100
+    inputs, logits, (coords, decisions, sizes) = trainer.replay_targets(model, teacher, batch, 3, share_audio, None)
+    assert "labels" not in inputs
+    torch.testing.assert_close(logits, teacher(**batch, use_cache=False).logits[:, :-1][mask], rtol=0, atol=0)
+    assert coords.tolist() == mask.nonzero().T.tolist()
+    assert decisions.tolist() == [1, 3] and sizes.tolist() == [2, 2]
+    student = model(**inputs, use_cache=False).logits
+    torch.testing.assert_close(student, model(**batch, use_cache=False).logits, rtol=0, atol=0)
+    assert student.requires_grad and not logits.requires_grad
+
+
 def test_replay_requires_matching_deterministic_frozen_towers(trainer):
     model = make_model()
     teacher = make_model().eval().requires_grad_(False)
@@ -174,12 +193,12 @@ def test_overlapped_replay_audio_matches_serial_ce_and_replay(trainer, monkeypat
     teacher.thinker.audio_tower.load_state_dict(model.thinker.audio_tower.state_dict())
     graphs = trainer.frozen_audio_graphs(model, teacher, trainer.configure_replay_audio(model, teacher))
     graphs.max_graphs = 4
-    stream = torch.cuda.Stream()
+    overlap = trainer.ReplayOverlap(teacher, 3, "cuda")
     batch = make_batch()
     for key in ("input_ids", "attention_mask", "labels"):
         batch[key] = batch[key].cuda()
     batch["input_features"] = batch["input_features"].cuda().bfloat16()
-    replay = dict(batch, input_features=torch.randn_like(batch["input_features"]))
+    replay = dict(batch, input_features=torch.randn_like(batch["input_features"]), labels=batch["labels"].cpu())
     with torch.autocast("cuda", dtype=torch.bfloat16):
         graphs.prewarm()
     expected, empty = trainer.backward_ce(model, batch, graphs, 2)
@@ -187,17 +206,20 @@ def test_overlapped_replay_audio_matches_serial_ce_and_replay(trainer, monkeypat
     gradients = [param.grad for param in model.parameters() if param.requires_grad]
     model.zero_grad(set_to_none=True)
     with torch.autocast("cuda", dtype=torch.bfloat16):
-        original = trainer.replay_inputs(model, teacher, replay, True, graphs)
-    actual, audio = trainer.backward_ce(model, batch, graphs, 2, replay, stream)
+        original = trainer.replay_targets(model, teacher, replay, 3, True, graphs)
+    with overlap.executor:
+        actual, prefetched = trainer.backward_ce(model, batch, graphs, 2, replay, overlap)
     with torch.autocast("cuda", dtype=torch.bfloat16):
         trainer.graph_features(batch, graphs)
         monkeypatch.setattr(trainer, "graph_features", lambda *_: pytest.fail("duplicate replay encode"))
-        reused = trainer.replay_inputs(model, teacher, replay, True, graphs, audio)
+        monkeypatch.setattr(teacher, "forward", lambda **_: pytest.fail("duplicate teacher forward"))
+        reused = trainer.replay_targets(model, teacher, replay, 3, True, graphs, prefetched)
     torch.testing.assert_close(actual, expected, rtol=0, atol=0)
     torch.testing.assert_close([param.grad for param in model.parameters() if param.requires_grad], gradients,
                                rtol=0, atol=0)
-    for result, reference in zip(reused, original, strict=True):
-        torch.testing.assert_close(result["inputs_embeds"], reference["inputs_embeds"], rtol=0, atol=0)
+    torch.testing.assert_close(reused, original, rtol=0, atol=0)
+    assert not reused[1].requires_grad
+    assert reused[0]["inputs_embeds"].requires_grad
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA graph replay requires a GPU")
