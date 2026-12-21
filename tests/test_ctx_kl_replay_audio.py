@@ -52,6 +52,31 @@ def make_batch():
     }
 
 
+def test_grpo_completion_logits_with_sep_keep_projection_and_decoder_gradients():
+    pytest.importorskip("qwen_asr")
+    from trl.trainer.utils import selective_log_softmax
+
+    from open_audio_llm.integrations.ms_swift.grpo_shared_prefix import _completion_logps
+
+    torch.manual_seed(15)
+    model = make_model()
+    model.thinker.audio_tower.proj2.requires_grad_(True)
+    inputs = make_batch()
+    mask = inputs.pop("labels")[:, -4:] != -100
+    tokens = inputs["input_ids"][:, -4:]
+    expected = selective_log_softmax(model(**inputs, use_cache=False).logits[:, -5:-1] / 0.7, tokens)
+    expected[mask].sum().backward()
+    gradients = {name: param.grad.clone() for name, param in model.named_parameters() if param.requires_grad}
+    model.zero_grad()
+    actual, _ = _completion_logps(model, inputs, mask, 0.7)
+    torch.testing.assert_close(actual, expected.masked_fill(~mask, 0))
+    actual.sum().backward()
+    for name, param in model.named_parameters():
+        if param.requires_grad:
+            torch.testing.assert_close(param.grad, gradients[name])
+    assert model(**inputs, use_cache=False).logits.shape[:2] == inputs["input_ids"].shape
+
+
 def test_grpo_cached_decode_matches_full_prefix_with_left_padding_and_sep():
     pytest.importorskip("qwen_asr")
     from open_audio_llm.integrations.ms_swift.register_qwen3_asr import Qwen3ASRTemplate

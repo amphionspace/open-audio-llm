@@ -20,6 +20,7 @@ from open_audio_llm.integrations.ms_swift.grpo_vllm_rollout import (
     group_prompts,
     install_vllm_rollout,
     policy_weights,
+    share_hf_rollout_inputs,
 )
 
 PAD = 9
@@ -80,6 +81,18 @@ def test_rollout_decodes_only_inline_audio_once_per_sample_rate(tmp_path):
     assert load.call_count == 4
 
 
+def test_rollout_skips_path_probes_only_for_long_inline_wavs():
+    cache = _RolloutAudioCache(None)
+    load = Mock(return_value=np.ones(3))
+    with patch("os.path.exists", return_value=True) as exists:
+        for _ in range(2):
+            cache.decode(load, "UklGR" + "A" * 2000, 16000)
+        exists.assert_not_called()
+        for _ in range(2):
+            cache.decode(load, "UklGR-local.wav", 16000)
+    assert load.call_count == 3
+
+
 def test_rollout_mels_match_waveform_and_options_and_isolate_rows():
     extractor = Mock(dither=0, hop_length=160, return_value={"input_features": torch.ones(2)})
     cache = _RolloutAudioCache(extractor)
@@ -98,6 +111,25 @@ def test_rollout_mels_match_waveform_and_options_and_isolate_rows():
     cache([waveform], return_tensors="pt")
     cache([waveform], return_tensors="pt")
     assert extractor.call_count == 5
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_hf_rollout_transfers_cached_mel_once_to_the_rank_device(enabled):
+    source = Mock()
+    source.to.return_value = torch.ones(3)
+    source.clone.return_value = torch.ones(3)
+    extractor = Mock(dither=0, side_effect=lambda *args, **kwargs: {
+        "input_features": source, "attention_mask": torch.ones(3),
+    })
+    cache = _RolloutAudioCache(extractor, keep_on_device=enabled)
+    for _ in range(2):
+        output = cache([np.zeros(8)], device="cuda:2", return_tensors="pt")
+        assert output["attention_mask"].device.type == "cpu"
+    assert extractor.call_count == 1
+    if enabled:
+        source.to.assert_called_once_with("cuda:2")
+    else:
+        source.to.assert_not_called()
 
 
 def test_rollout_mels_are_released_after_failures_and_success():
@@ -184,6 +216,7 @@ def test_rollout_defaults_use_the_expanded_prompt_length(rollout_engine):
     params = [call.args[1][0] for call in engine.llm.generate.call_args_list]
     assert params[0] == params[1]
     assert params[0].structured_outputs is None
+    assert not params[0].detokenize
     assert params[0].seed is None
     assert [param.max_tokens for param in params] == [28, 28, 7, 0]
     assert params[-1].repetition_penalty == 0.0
@@ -201,11 +234,13 @@ def test_rollout_keeps_request_sampling_controls_for_each_group(rollout_engine):
         SimpleNamespace(prompt_token_ids=[1, PAD], outputs=[completion, completion]),
         SimpleNamespace(prompt_token_ids=[2, PAD], outputs=[completion]),
     ]
-    config = RequestConfig(seed=0, frequency_penalty=0.4, presence_penalty=-0.5, structured_outputs_regex="yes|no")
+    config = RequestConfig(seed=0, frequency_penalty=0.4, presence_penalty=-0.5, structured_outputs_regex="yes|no",
+                           stop=["END"])
     engine.infer([{}, {}, {}], config)
     params = engine.llm.generate.call_args.args[1]
     assert [param.n for param in params] == [2, 1]
     for param in params:
+        assert param.detokenize and param.stop == ["END"]
         assert param.bad_words == ["<|audio_start|>", "<|audio_end|>", "<|audio_pad|>"]
         assert param.structured_outputs.regex == "yes|no"
         assert param.seed == 0
@@ -223,6 +258,7 @@ def test_rollout_metrics_follow_request_order_after_grouping(rollout_engine, ear
     requests = [RolloutInferRequest(messages=[{"role": "user", "content": str(token)}], audios=["UklGRw=="],
                                    uuid=str(index)) for index, token in enumerate(tokens)]
     engine.hf_engine.template._grpo_audio_cache = _RolloutAudioCache(SimpleNamespace(dither=not early_group))
+    engine.hf_engine.template.tokenizer.backend_tokenizer.model.dropout = None
     items = [{"input_ids": [token, PAD], "template_inputs": token} for token in (tokens[:2] if early_group else tokens)]
     engine.hf_engine._batch_encode.return_value = items, None
     engine._audio_embeddings = Mock(return_value=[torch.zeros(1, 4)] * 2)
@@ -244,6 +280,27 @@ def test_rollout_metrics_follow_request_order_after_grouping(rollout_engine, ear
     assert [call.args[0] for call in metric.update.call_args_list] == responses
 
 
+def test_hf_rollout_restores_independent_rows_and_preserves_non_strict_errors():
+    template = SimpleNamespace(_grpo_audio_cache=None, feature_extractor=SimpleNamespace(dither=0))
+    requests = [SimpleNamespace(messages=[{"role": "user", "content": text}], audios=["UklGRw=="])
+                for text in ("first", "second", "first")]
+    encoded = [{"template_inputs": ["first"], "input_features": torch.ones(2)}, {"template_inputs": ["second"]}]
+    encode = Mock(return_value=(encoded, []))
+    engine = SimpleNamespace(template=template, _batch_encode=encode)
+    trainer = SimpleNamespace(template=template, engine=engine,
+                              _generate_and_score_completions=lambda strict: engine._batch_encode(requests, strict))
+    share_hf_rollout_inputs(trainer)
+    rows, errors = trainer._generate_and_score_completions(True)
+    encode.assert_called_once_with(requests[:2], strict=True)
+    assert not errors and [row["template_inputs"][0] for row in rows] == ["first", "second", "first"]
+    rows[0]["input_features"].zero_()
+    rows[0]["template_inputs"].clear()
+    assert rows[2]["input_features"].sum() == 2 and rows[2]["template_inputs"] == ["first"]
+    encode.return_value = (encoded, [(1, ValueError("bad audio"))])
+    assert trainer._generate_and_score_completions(False) is encode.return_value
+    encode.assert_called_with(requests, strict=False)
+
+
 def test_early_grouping_keeps_non_plain_requests_separate():
     template = SimpleNamespace(_grpo_audio_cache=_RolloutAudioCache(SimpleNamespace(dither=0)))
     request = dict(messages=[{"role": "user", "content": "<audio>"}], audios=["UklGRw=="])
@@ -252,6 +309,10 @@ def test_early_grouping_keeps_non_plain_requests_separate():
         item = SimpleNamespace(**{**request, **extra})
         unique, order = _unique_requests(template, [item, item])
         assert len(unique) == 2 and list(order) == [0, 1]
+    template.tokenizer = SimpleNamespace(backend_tokenizer=SimpleNamespace(model=SimpleNamespace(dropout=0.1)))
+    item = SimpleNamespace(**request)
+    unique, order = _unique_requests(template, [item, item])
+    assert len(unique) == 2 and list(order) == [0, 1]
 
 
 @pytest.mark.parametrize("failure", ["abort", "error", "missing output", "missing logprob"])

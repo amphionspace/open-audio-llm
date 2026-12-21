@@ -28,6 +28,70 @@ def audio_template(request, monkeypatch):
     return module, template
 
 
+@pytest.fixture
+def qwen_tokenizer():
+    from tokenizers import Tokenizer, decoders, models
+    from transformers import Qwen2TokenizerFast, __version__
+
+    vocab = {token: index for index, token in enumerate('012345')}
+    if __version__.startswith('5.'):
+        return Qwen2TokenizerFast(vocab=vocab, merges=[], clean_up_tokenization_spaces=False)
+    backend = Tokenizer(models.BPE(vocab=vocab, merges=[]))
+    backend.decoder = decoders.ByteLevel()
+    return Qwen2TokenizerFast(tokenizer_object=backend, clean_up_tokenization_spaces=False)
+
+
+@pytest.mark.parametrize("audio_template", ["qwen3"], indirect=True)
+def test_grpo_batched_stop_preserves_string_suffix_and_finished_rows(audio_template, monkeypatch, qwen_tokenizer):
+    module, template = audio_template
+    template._grpo_kv_cache = True
+    model = SimpleNamespace(thinker=SimpleNamespace(lm_head=torch.nn.Linear(8, 16)))
+    original = module.StopWordsCriteria(qwen_tokenizer, ["12", "34"])
+    custom = module.StopWordsCriteria(qwen_tokenizer, [[3, 4]])
+
+    def generate(self, model, stopping_criteria, **kwargs):
+        rule, other = stopping_criteria
+        assert isinstance(rule, module._BatchStopWords) and other is custom
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        ids = torch.tensor([[1, 2, 1, 2, 5], [1, 2, 9, 3, 4]], device=device)
+        for width, expected in ((3, [False, False]), (4, [True, False]), (5, [True, True])):
+            done = rule(ids[:, :width], None)
+            assert done.device == ids.device and done.tolist() == expected
+            assert torch.equal(done, original(ids[:, :width], None))
+        extended = torch.nn.functional.pad(ids, (0, 21))
+        assert rule(extended, None).tolist() == [True, True]
+        assert module._batch_stop_words(original) is original
+
+    monkeypatch.setattr(module.Template, "generate", generate)
+    template.generate(model, stopping_criteria=[original, custom])
+
+
+@pytest.mark.parametrize("audio_template", ["qwen3"], indirect=True)
+def test_grpo_cache_shares_only_deterministic_text_within_batch(audio_template, monkeypatch, qwen_tokenizer):
+    from open_audio_llm.integrations.ms_swift.grpo_vllm_rollout import _RolloutAudioCache
+
+    module, template = audio_template
+    monkeypatch.setattr(module, 'NATIVE_ASR', False)
+    template.processor = qwen_tokenizer
+    calls = []
+
+    def tokenize(self, context, **kwargs):
+        calls.append(context)
+        return [1, 2]
+
+    monkeypatch.setattr(module.Template, '_tokenize', tokenize)
+    template._grpo_audio_cache = _RolloutAudioCache(None)
+    template._tokenize('12').clear()
+    assert template._tokenize('12') == [1, 2]
+    assert calls == ['12']
+    template._tokenize('12', padding=True)
+    template._grpo_audio_cache = _RolloutAudioCache(None)
+    template._tokenize('12')
+    qwen_tokenizer.backend_tokenizer.model.dropout = 0.2
+    template._tokenize('12')
+    assert calls == ['12'] * 4
+
+
 @pytest.mark.parametrize("audio_template", ["qwen3"], indirect=True)
 @pytest.mark.parametrize("failure", [False, True])
 def test_grpo_cache_only_projects_last_token_during_rollout(audio_template, monkeypatch, failure):

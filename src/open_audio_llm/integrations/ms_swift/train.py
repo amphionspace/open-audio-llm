@@ -338,7 +338,7 @@ class CatalogTrainingMixin:
                 # makes the scoring forward scatter more audio positions than there are features (masked_scatter
                 # assert, GRPO round 9 at step 273; an "<|audio_start|>" completion was logged earlier in that run).
                 # The local engine copies suppress_tokens from this generation config into every request.
-                from .grpo_vllm_rollout import _share_rollout_audio, rollout_audio_token_ids
+                from .grpo_vllm_rollout import rollout_audio_token_ids, share_hf_rollout_inputs
 
                 tokenizer = getattr(trainer.processing_class, "tokenizer", trainer.processing_class)
                 audio_ids = rollout_audio_token_ids(tokenizer, model_type=getattr(self.args, "model_type", None))
@@ -351,7 +351,7 @@ class CatalogTrainingMixin:
                     if not hasattr(template, "_grpo_kv_cache") or not hasattr(trainer.model, "thinker"):
                         raise ValueError("GRPO_HF_KV_CACHE requires the legacy qwen-asr Transformers rollout")
                     template._grpo_kv_cache = True
-                    _share_rollout_audio(trainer, template)
+                    share_hf_rollout_inputs(trainer)
             if os.environ.get("GRPO_EFFICIENT_LOGPS") == "1":
                 from .grpo_shared_prefix import install_efficient_logps
 

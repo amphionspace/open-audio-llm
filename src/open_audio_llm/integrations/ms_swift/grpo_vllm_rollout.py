@@ -19,6 +19,7 @@ import logging
 import os
 from collections import OrderedDict
 from concurrent.futures import Future
+from copy import deepcopy
 from importlib.metadata import version
 from threading import Lock
 
@@ -42,11 +43,17 @@ AUDIO_PREFIXES = ("thinker.audio_tower.", "model.audio_tower.", "model.multi_mod
 WRAPPER_PREFIXES = ("_checkpoint_wrapped_module.",)
 
 
+def _inline_wav(value):
+    """Match the ms-swift path length heuristic before probing a possible local filename."""
+    return isinstance(value, str) and value.startswith("UklGR") and (len(value) > 2000 or not os.path.exists(value))
+
+
 class _RolloutAudioCache:
     """Share immutable waveform decodes and deterministic Whisper features for one generation batch."""
 
-    def __init__(self, extractor):
+    def __init__(self, extractor, *, keep_on_device=False):
         self.extractor = extractor
+        self.keep_on_device = keep_on_device
         self.pending = {}
         self.lock = Lock()
 
@@ -68,19 +75,26 @@ class _RolloutAudioCache:
         return future.result()
 
     def decode(self, load_audio, value, sampling_rate):
-        inline_wav = isinstance(value, str) and value.startswith("UklGR") and not os.path.exists(value)
-        if isinstance(value, bytes) or inline_wav:
+        if isinstance(value, bytes) or _inline_wav(value):
             key = ("wav", sampling_rate, value)
             return self._once(key, lambda: load_audio(value, sampling_rate=sampling_rate)).copy()
         return load_audio(value, sampling_rate=sampling_rate)
 
     def __call__(self, audios, **kwargs):
+        def extract():
+            result = self.extractor(audios, **kwargs)
+            device = kwargs.get("device")
+            if (self.keep_on_device and kwargs.get("return_tensors") == "pt" and device
+                    and torch.device(device).type == "cuda"):
+                result["input_features"] = result["input_features"].to(device)
+            return result
+
         if (len(audios) != 1 or not isinstance(audios[0], np.ndarray) or audios[0].ndim != 1
                 or getattr(self.extractor, "dither", 0) or kwargs.get("return_tensors") != "pt"):
-            return self.extractor(audios, **kwargs)
+            return extract()
         waveform = audios[0]
         key = ("mel", waveform.dtype.str, waveform.tobytes(), tuple(sorted(kwargs.items())))
-        result = self._once(key, lambda: self.extractor(audios, **kwargs))
+        result = self._once(key, extract)
         return {name: tensor.clone() for name, tensor in result.items()}
 
 
@@ -91,7 +105,8 @@ def _share_rollout_audio(trainer, rollout_template):
     generate = trainer._generate_and_score_completions
 
     def generate_with_shared_audio(inputs):
-        cache = _RolloutAudioCache(template.feature_extractor)
+        cache = _RolloutAudioCache(template.feature_extractor,
+                                   keep_on_device=getattr(rollout_template, "_grpo_kv_cache", False))
         template._grpo_audio_cache = rollout_template._grpo_audio_cache = cache
         try:
             return generate(inputs)
@@ -143,12 +158,14 @@ def _unique_requests(template, requests):
     cache = getattr(template, "_grpo_audio_cache", None)
     if not isinstance(cache, _RolloutAudioCache) or getattr(cache, "dither", 0):
         return requests, range(len(requests))
+    backend = getattr(getattr(template, "tokenizer", None), "backend_tokenizer", None)
+    if getattr(getattr(backend, "model", None), "dropout", None):
+        return requests, range(len(requests))
     unique, order, seen = [], [], {}
     for request in requests:
         audios = getattr(request, "audios", None)
         messages = getattr(request, "messages", None)
-        if (not audios or len(audios) != 1 or not isinstance(audios[0], str) or not audios[0].startswith("UklGR")
-                or os.path.exists(audios[0]) or not messages
+        if (not audios or len(audios) != 1 or not _inline_wav(audios[0]) or not messages
                 or any(not isinstance(message, dict) or set(message) != {"role", "content"}
                        or not all(isinstance(value, str) for value in message.values()) for message in messages)
                 or any(value is not None and not (isinstance(value, (dict, list)) and not value)
@@ -160,6 +177,24 @@ def _unique_requests(template, requests):
             unique.append(request)
         order.append(seen[key])
     return unique, order
+
+
+def share_hf_rollout_inputs(trainer):
+    """Render duplicate HF requests once while preserving the original generation batch shape."""
+    engine = trainer.engine
+    _share_rollout_audio(trainer, engine.template)
+    encode = engine._batch_encode
+
+    def encode_batch(infer_requests, strict):
+        if not strict:
+            return encode(infer_requests, strict=strict)
+        unique, order = _unique_requests(engine.template, infer_requests)
+        rendered, errors = encode(unique, strict=True)
+        if len(unique) == len(infer_requests):
+            return rendered, errors
+        return [deepcopy(rendered[index]) for index in order], errors
+
+    engine._batch_encode = encode_batch
 
 
 def group_prompts(encoded: list[dict], order=None) -> "OrderedDict[str, list[int]]":
@@ -338,6 +373,7 @@ class VllmAudioRolloutEngine:
                 min_p=request_config.min_p or 0.0,
                 repetition_penalty=request_config.repetition_penalty if request_config.repetition_penalty is not None else 1.0,
                 stop=request_config.stop or None,
+                detokenize=bool(request_config.stop),
                 max_tokens=max_tokens,
                 logprobs=0,
                 skip_special_tokens=False,

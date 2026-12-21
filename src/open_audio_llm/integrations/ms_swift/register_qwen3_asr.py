@@ -111,6 +111,7 @@ from swift.model import (
     register_model_arch,
 )
 from swift.template import Template, TemplateMeta, register_template
+from swift.template.utils import StopWordsCriteria
 from swift.template.vision_utils import load_audio, load_batch
 from swift.utils import get_env_args, get_logger
 
@@ -348,6 +349,33 @@ def _last_token_only(module, inputs):
     return (inputs[0][:, -1:],)
 
 
+class _BatchStopWords(StopWordsCriteria):
+    """Check the same 20-token text window as ms-swift, skipping already finished rows."""
+
+    def __call__(self, input_ids, scores, **kwargs):
+        if self.start_idx == -1:
+            self.start_idx = input_ids.shape[1] - 1
+            self.is_done = [False] * input_ids.shape[0]
+        start = max(self.start_idx, input_ids.shape[1] - 20)
+        rows = input_ids[:, start:].tolist()
+        active = [index for index, done in enumerate(self.is_done) if not done]
+        texts = self.tokenizer.backend_tokenizer.decode_batch([rows[index] for index in active],
+                                                              skip_special_tokens=False)
+        for index, text in zip(active, texts, strict=True):
+            self.is_done[index] = any(word in text for word in self.stop_words)
+        return torch.tensor(self.is_done, device=input_ids.device, dtype=torch.bool)
+
+
+def _batch_stop_words(rule):
+    from transformers import Qwen2TokenizerFast
+
+    if (type(rule) is StopWordsCriteria and rule.start_idx == -1 and not rule.tokenizer_kwargs
+            and type(rule.tokenizer) is Qwen2TokenizerFast and not rule.tokenizer.clean_up_tokenization_spaces
+            and all(isinstance(word, str) for word in rule.stop_words)):
+        return _BatchStopWords(rule.tokenizer, rule.stop_words)
+    return rule
+
+
 class Qwen3ASRTemplate(Template):
     """Template for Qwen3-ASR-1.7B audio-to-text model.
 
@@ -399,6 +427,10 @@ class Qwen3ASRTemplate(Template):
             kwargs['input_features'] = features.to(model.dtype)
         if self._grpo_kv_cache:
             kwargs['use_cache'] = True
+            if kwargs.get('stopping_criteria'):
+                from transformers import StoppingCriteriaList
+
+                kwargs['stopping_criteria'] = StoppingCriteriaList(map(_batch_stop_words, kwargs['stopping_criteria']))
             with model.thinker.lm_head.register_forward_pre_hook(_last_token_only):
                 return super().generate(model, *args, **kwargs)
         return super().generate(model, *args, **kwargs)
@@ -536,6 +568,17 @@ class Qwen3ASRTemplate(Template):
                 n_window=window,
             )
         return ['<|audio_start|>'] + ['<|audio_pad|>'] * n_tokens + ['<|audio_end|>']
+
+    def _tokenize(self, context, **kwargs):
+        cache = self._grpo_audio_cache
+        if cache is not None and not NATIVE_ASR and not kwargs and isinstance(context, str):
+            from transformers import Qwen2TokenizerFast
+
+            tokenizer = self.tokenizer
+            if type(tokenizer) is Qwen2TokenizerFast and not getattr(tokenizer.backend_tokenizer.model, 'dropout', None):
+                tokenize = super()._tokenize
+                return cache._once(('text', id(tokenizer), context), lambda: tokenize(context)).copy()
+        return super()._tokenize(context, **kwargs)
 
     def _encode(self, inputs) -> Dict[str, Any]:
         encoded = self._encode_audio(inputs)

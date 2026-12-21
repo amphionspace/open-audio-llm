@@ -10,6 +10,7 @@ from trl.trainer.utils import selective_log_softmax
 from open_audio_llm.integrations.ms_swift.grpo_shared_prefix import (
     _completion_logps,
     _matching_audio,
+    _supports_completion_logits,
     install_efficient_logps,
     pack_shared_prefix,
     shared_prefix_logps,
@@ -75,6 +76,26 @@ def test_rows_that_differ_fall_back():
     inputs, keep = batch([5, 6, 7], [[11, 12], [13]])
     inputs["pixel_values"] = torch.zeros(2, 3)  # an input whose batching is unknown here
     assert pack_shared_prefix(inputs, keep, torch.float32) is None
+
+
+def test_completion_projection_limits_legacy_deepspeed_to_zero_one():
+    legacy = type("Qwen3ASRForConditionalGeneration", (), {
+        "__module__": "qwen_asr.core.transformers_backend.modeling_qwen3_asr",
+    })()
+    state = SimpleNamespace(deepspeed_plugin=None)
+    trainer = SimpleNamespace(args=SimpleNamespace(deepspeed=True), accelerator=SimpleNamespace(state=state))
+    wrapped = SimpleNamespace(module=legacy)
+    inputs = {"feature_attention_mask": torch.ones(2, 4)}
+    assert not _supports_completion_logits(trainer, wrapped, inputs)
+    state.deepspeed_plugin = SimpleNamespace(zero_stage=1)
+    assert _supports_completion_logits(trainer, wrapped, inputs)
+    assert not _supports_completion_logits(trainer, wrapped, {})
+    assert not _supports_completion_logits(trainer, tiny_model(), inputs)
+    for stage in (2, 3):
+        state.deepspeed_plugin.zero_stage = stage
+        assert not _supports_completion_logits(trainer, wrapped, inputs)
+    trainer.args.deepspeed = None
+    assert _supports_completion_logits(trainer, legacy, inputs)
 
 
 def test_completion_projection_preserves_scores_entropy_and_gradients():

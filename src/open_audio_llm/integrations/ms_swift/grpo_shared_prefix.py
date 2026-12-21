@@ -98,6 +98,19 @@ def _audio_hook(trainer, model, inputs, batch, state):
     return trainer.model.model.register_forward_pre_hook(inject, with_kwargs=True)
 
 
+def _supports_completion_logits(trainer, model, inputs):
+    base = getattr(model, "module", model)
+    if _native_asr(base):
+        return not trainer.args.deepspeed and "input_features_mask" in inputs
+    if (type(base).__module__ != "qwen_asr.core.transformers_backend.modeling_qwen3_asr"
+            or type(base).__name__ != "Qwen3ASRForConditionalGeneration" or "feature_attention_mask" not in inputs):
+        return False
+    if not trainer.args.deepspeed:
+        return True
+    plugin = getattr(trainer.accelerator.state, "deepspeed_plugin", None)
+    return getattr(plugin, "zero_stage", None) == 1
+
+
 def _completion_logps(model, inputs, mask, temperature, entropy_fn=None):
     """Project only the hidden states predicting supervised tokens, in ms-swift mask order."""
     width = mask.shape[1]
@@ -106,11 +119,16 @@ def _completion_logps(model, inputs, mask, temperature, entropy_fn=None):
         return None
 
     def select(module, args):
-        return (args[0][rows, columns].unsqueeze(0),)
+        hidden = args[0][:, -(width + 1):-1]
+        return (hidden[rows, columns].unsqueeze(0),)
 
     base = getattr(model, "module", model)
-    with base.lm_head.register_forward_pre_hook(select):
-        logits = model(**dict(inputs, use_cache=False, logits_to_keep=width + 1)).logits
+    decoder = getattr(base, "thinker", base)
+    kwargs = dict(inputs, use_cache=False)
+    if decoder is base:
+        kwargs["logits_to_keep"] = width + 1
+    with decoder.lm_head.register_forward_pre_hook(select):
+        logits = model(**kwargs).logits
     logits.div_(temperature)
     tokens = inputs["input_ids"][:, -width:][rows, columns]
 
@@ -227,8 +245,8 @@ def install_efficient_logps(trainer) -> None:
         with context:
             if (completion_logits and on_policy and trainer.model.training and not trainer.dynamic_num_samples
                     and not trainer.template.padding_free and trainer.template.sequence_parallel_size == 1
-                    and not trainer.args.deepspeed and not getattr(trainer, "is_fsdp_enabled", False)
-                    and _native_asr(getattr(model, "module", model)) and "input_features_mask" in model_inputs):
+                    and not getattr(trainer, "is_fsdp_enabled", False)
+                    and _supports_completion_logits(trainer, model, model_inputs)):
                 result = _completion_logps(model, model_inputs, grpo_batch.completion_mask, trainer.temperature,
                                            entropy_from_logits if compute_entropy else None)
                 if result is not None:

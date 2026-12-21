@@ -29,8 +29,10 @@ def test_no_column_without_meta_on_every_sample_or_without_completion_logging():
     wrapped = log_rollout_with_meta(lambda self, samples: None)
     wrapped(trainer, [SimpleNamespace(extra={"grpo_meta": "{}"}), SimpleNamespace(extra={})])
     assert "grpo_meta" not in trainer._logs
-    trainer, _ = _trainer(log_completions=False)
+    trainer, calls = _trainer(log_completions=False)
+    wrapped = log_rollout_with_meta(lambda self, samples: calls.append(len(samples)))
     wrapped(trainer, [SimpleNamespace(extra={"grpo_meta": "{}"})])
+    assert not calls
     assert "grpo_meta" not in trainer._logs
 
 
