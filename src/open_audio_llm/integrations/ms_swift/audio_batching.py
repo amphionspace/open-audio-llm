@@ -45,6 +45,24 @@ def _padded_rows(lengths, width, device):
     return valid.to(device, non_blocking=pinned), positions.to(device, non_blocking=pinned)
 
 
+def _conv_chunks(encoder, chunks):
+    """Preserve the width and ordering of one native convolution batch."""
+    padded = pad_sequence(chunks, batch_first=True).transpose(1, 2).unsqueeze(1)
+    embedded = []
+    for part in padded.split(encoder.conv_chunksize):
+        part = F.gelu(encoder.conv2d1(part))
+        part = F.gelu(encoder.conv2d2(part))
+        embedded.append(F.gelu(encoder.conv2d3(part)))
+    embedded = torch.cat(embedded)
+    batch, channels, frequency, time = embedded.shape
+    embedded = encoder.conv_out(
+        embedded.permute(0, 3, 1, 2).contiguous().view(batch, time, channels * frequency)
+    )
+    embedded = embedded + encoder.positional_embedding.positional_embedding[:time].to(embedded.dtype)
+    _, positions = _padded_rows([(len(chunk) + 7) // 8 for chunk in chunks], time, embedded.device)
+    return embedded.flatten(0, 1).index_select(0, positions)
+
+
 def _conv_clips(encoder, clips):
     """Conv each clip independently, using the native 100-frame chunk width.
 
@@ -52,35 +70,83 @@ def _conv_clips(encoder, clips):
     short-clip convolution tensor the same width as the serial encoder.
     """
     lengths = [int(clip.shape[-1]) for clip in clips]
-    device = clips[0].device
     groups = {}
     for index, length in enumerate(lengths):
         groups.setdefault(min(length, 100), []).append(index)
     audio_hidden = [None] * len(clips)
     for indexes in groups.values():
-        chunks, chunk_lengths, output_lengths = [], [], []
+        chunks, output_lengths = [], []
         for index in indexes:
             parts = clips[index].T.split(100)
             chunks.extend(parts)
-            chunk_lengths.extend(len(part) for part in parts)
             output_lengths.append(sum((len(part) + 7) // 8 for part in parts))
-        padded = pad_sequence(chunks, batch_first=True).transpose(1, 2).unsqueeze(1)
-        embedded = []
-        for part in padded.split(encoder.conv_chunksize):
-            part = F.gelu(encoder.conv2d1(part))
-            part = F.gelu(encoder.conv2d2(part))
-            embedded.append(F.gelu(encoder.conv2d3(part)))
-        embedded = torch.cat(embedded)
-        batch, channels, frequency, time = embedded.shape
-        embedded = encoder.conv_out(
-            embedded.permute(0, 3, 1, 2).contiguous().view(batch, time, channels * frequency)
-        )
-        embedded = embedded + encoder.positional_embedding.positional_embedding[:time].to(embedded.dtype)
-        _, positions = _padded_rows([(length + 7) // 8 for length in chunk_lengths], time, device)
-        selected = embedded.flatten(0, 1).index_select(0, positions)
+        selected = _conv_chunks(encoder, chunks)
         for index, hidden in zip(indexes, selected.split(output_lengths)):
             audio_hidden[index] = hidden
     return audio_hidden
+
+
+def _conv_utterance(encoder, features, enroll):
+    """Chunk enrollment and mixture independently, padding both to the same width."""
+    enroll = min(max(enroll, 0), features.shape[-1])
+    if not enroll:
+        return _conv_chunks(encoder, features.T.split(100))
+    prefix = features.T[:enroll].split(100)
+    mixture = features.T[enroll:].split(100) if enroll < features.shape[-1] else ()
+    hidden = _conv_chunks(encoder, prefix + mixture)
+    offset = sum((len(chunk) + 7) // 8 for chunk in prefix)
+    token = encoder.sep_token.weight.reshape(1, -1).to(hidden)
+    return torch.cat((hidden[:offset], token, hidden[offset:]))
+
+
+class FrozenAudioGraphs:
+    """Replay a frozen SDPA tower at exact post-convolution lengths on one training stream.
+
+    The shared pool is used serially. Copy each result out before another replay can overwrite it.
+    The first occurrence warms the kernels and one-off lengths never allocate a graph.
+    """
+
+    def __init__(self, encoder, max_graphs=256):
+        if encoder.training or any(parameter.requires_grad for parameter in encoder.parameters()):
+            raise ValueError("Frozen audio graphs require a frozen encoder in eval mode")
+        self.encoder = encoder
+        self.max_graphs = max_graphs
+        self.graphs = {}
+        self.warmed = set()
+        self.pool = torch.cuda.graph_pool_handle()
+
+    def _transform(self, hidden):
+        boundaries = torch.arange(2, device=hidden.device, dtype=torch.int32) * len(hidden)
+        for layer in self.encoder.layers:
+            hidden = layer(hidden, boundaries)[0]
+        hidden = self.encoder.ln_post(hidden)
+        return self.encoder.proj2(self.encoder.act(self.encoder.proj1(hidden)))
+
+    def _encode(self, hidden):
+        length = len(hidden)
+        if length not in self.graphs:
+            if length > 512 or len(self.graphs) >= self.max_graphs:
+                return self._transform(hidden)
+            if length not in self.warmed:
+                self.warmed.add(length)
+                return self._transform(hidden)
+            graph = torch.cuda.CUDAGraph()
+            static = torch.empty_like(hidden)
+            with torch.cuda.graph(graph, pool=self.pool):
+                output = self._transform(static)
+            self.graphs[length] = graph, static, output
+        graph, static, output = self.graphs[length]
+        static.copy_(hidden)
+        graph.replay()
+        return output.clone()
+
+    @torch.no_grad()
+    def __call__(self, features, lengths, enroll_n_frames):
+        enrolls = _enroll_list(enroll_n_frames, len(features))
+        return torch.cat([
+            self._encode(_conv_utterance(self.encoder, sample[:, :length], enroll))
+            for sample, length, enroll in zip(features, lengths, enrolls, strict=True)
+        ])
 
 
 def _stitch_sep(encoder, hidden_rows, groups):

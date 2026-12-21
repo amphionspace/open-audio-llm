@@ -113,3 +113,88 @@ def test_replay_keeps_custom_audio_inputs_on_the_native_path(trainer):
                    dict(batch, input_features=batch["input_features"].clone().requires_grad_())):
         teacher_inputs, student_inputs = trainer.replay_inputs(None, None, inputs, share_audio=True)
         assert teacher_inputs is inputs and student_inputs is inputs
+
+
+def test_frozen_audio_preserves_native_convolution_shapes(trainer):
+    from open_audio_llm.integrations.ms_swift.audio_batching import FrozenAudioGraphs, _conv_utterance
+    from open_audio_llm.tsasr.sep_token import conv_pack_features, expand_enroll_mix_lens, stitch_sep_between_segments
+
+    model = make_model()
+    with pytest.raises(ValueError, match="eval mode"):
+        FrozenAudioGraphs(model.thinker.audio_tower)
+    tower = model.thinker.audio_tower.eval()
+    assert trainer.frozen_audio_graphs(model, model, True) is None
+    for length, enroll in ((37, 0), (60, 15), (240, 15), (315, 202), (100, 100), (32, 40)):
+        features = torch.randn(128, length)
+        segments, groups = expand_enroll_mix_lens(torch.tensor([length]), enroll)
+        hidden, sizes = conv_pack_features(tower, features, segments)
+        expected, _ = stitch_sep_between_segments(hidden, sizes, groups, tower.sep_token.weight)
+        torch.testing.assert_close(_conv_utterance(tower, features, enroll), expected, rtol=0, atol=0)
+
+
+def test_replay_positions_preserve_shifted_logits_and_decisions(trainer):
+    labels = torch.tensor([[-100, 3, -100, 4, 5], [3, 6, -100, -100, -100]])
+    (rows, cols), decisions, sizes = trainer.replay_positions(labels, 3, "cpu")
+    logits = torch.randn(2, 6, 7, requires_grad=True)
+    selected = logits[rows, cols]
+    expected = logits[:, :-1][labels != -100]
+    torch.testing.assert_close(selected, expected)
+    torch.testing.assert_close(selected[decisions], expected[[1, 4]])
+    assert sizes.tolist() == [3, 2]
+    with pytest.raises(AssertionError, match="presence-decision"):
+        trainer.replay_positions(labels[:, :3], 3, "cpu")
+    with pytest.raises(AssertionError, match="language"):
+        trainer.replay_positions(labels, 4, "cpu")
+
+
+def test_replay_mask_preserves_padding_and_causality(trainer):
+    model = make_model()
+    batch = make_batch()
+    mask = batch["attention_mask"]
+    prepared = trainer.prepare_replay_mask(model.thinker, batch, mask)
+    assert prepared["attention_mask"].shape == (2, 1, 8, 8)
+    assert not prepared["attention_mask"][0, 0, :, 6:].any()
+    assert not prepared["attention_mask"].triu(1).any()
+    expected = model(**batch, use_cache=False).logits
+    actual = model(**prepared, use_cache=False).logits
+    torch.testing.assert_close(actual, expected, atol=0, rtol=0)
+    plain = dict(batch, attention_mask=torch.ones_like(mask))
+    assert trainer.prepare_replay_mask(model.thinker, plain, plain["attention_mask"]) is plain
+    assert trainer.prepare_replay_mask(model.thinker, prepared, mask) is prepared
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA graph replay requires a GPU")
+def test_frozen_graph_replay_preserves_gradients_and_isolates_equal_lengths(trainer):
+    model = make_model().cuda().bfloat16()
+    teacher = make_model().cuda().bfloat16().eval().requires_grad_(False)
+    teacher.thinker.audio_tower.load_state_dict(model.thinker.audio_tower.state_dict())
+    assert trainer.configure_replay_audio(model, teacher)
+    graphs = trainer.frozen_audio_graphs(model, teacher, True)
+    assert graphs is not None
+    graphs.max_graphs = 1
+    batch = {key: value.cuda() for key, value in make_batch().items()}
+    batch["input_features"] = batch["input_features"].bfloat16()
+    host = dict(batch, feature_attention_mask=batch["feature_attention_mask"].cpu(),
+                enroll_n_frames=batch["enroll_n_frames"].cpu())
+    with torch.autocast("cuda", dtype=torch.bfloat16):
+        expected = trainer.decision_kl(model, teacher, batch, 3, True)
+        expected_ce = model(**batch, use_cache=False).loss
+        trainer.graph_features(host, graphs)
+        actual = trainer.decision_kl(model, teacher, host, 3, True, graphs)
+        actual_ce = model(**trainer.ce_inputs(model, host, graphs), use_cache=False).loss
+        assert len(graphs.graphs) == 1
+        features = torch.randn(3, 128, 16, device="cuda", dtype=torch.bfloat16)
+        reference = teacher.thinker.get_audio_features(features, audio_feature_lengths=torch.tensor([16] * 3),
+                                                       enroll_n_frames=[0] * 3)
+        torch.cuda.set_sync_debug_mode("error")
+        try:
+            repeated = graphs(features, [16] * 3, [0] * 3)
+        finally:
+            torch.cuda.set_sync_debug_mode("default")
+    torch.testing.assert_close(repeated, reference, rtol=0, atol=0)
+    torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+    torch.testing.assert_close(actual_ce, expected_ce, rtol=0, atol=0)
+    params = [param for param in model.parameters() if param.requires_grad]
+    expected_grads = torch.autograd.grad(expected.sum() + expected_ce, params)
+    actual_grads = torch.autograd.grad(actual.sum() + actual_ce, params)
+    torch.testing.assert_close(actual_grads, expected_grads, rtol=0, atol=0)
