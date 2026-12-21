@@ -353,6 +353,7 @@ class Qwen3ASRTemplate(Template):
     """
 
     placeholder_tokens = ['<|audio_pad|>']
+    _grpo_audio_cache = None
 
     def init_env_args(self) -> None:
         super().init_env_args()
@@ -383,7 +384,7 @@ class Qwen3ASRTemplate(Template):
 
     @property
     def feature_extractor(self):
-        return getattr(self, '_feature_extractor', None) or self.processor.feature_extractor
+        return self._grpo_audio_cache or getattr(self, '_feature_extractor', None) or self.processor.feature_extractor
 
     def generate(self, model, *args, **kwargs):
         # Training casts float inputs to the DeepSpeed dtype; GRPO rollouts call generate directly.
@@ -453,6 +454,8 @@ class Qwen3ASRTemplate(Template):
 
         if isinstance(value, np.ndarray):
             return mono_waveform(value)
+        if self._grpo_audio_cache is not None:
+            return self._grpo_audio_cache.decode(load_audio, value, self.sampling_rate)
         return load_audio(value, sampling_rate=self.sampling_rate)
 
     def _cache_ts_mel(self, inputs, enroll_wav) -> None:

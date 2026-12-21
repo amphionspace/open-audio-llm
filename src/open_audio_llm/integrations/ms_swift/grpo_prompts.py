@@ -6,6 +6,7 @@ import base64
 import json
 import random
 from bisect import bisect_right
+from copy import deepcopy
 from itertools import islice
 from pathlib import Path
 
@@ -107,6 +108,11 @@ class GRPOPromptPlan(Dataset):
 
     def __len__(self) -> int:
         return len(self.plan)
+
+    def __getitems__(self, indices: list[int]) -> list[dict]:
+        """Render a repeated draw once per loader batch, with independent mutable rows for ms-swift."""
+        prompts = {index: self[index] for index in dict.fromkeys(indices)}
+        return [deepcopy(prompts[index]) for index in indices]
 
     def __getitem__(self, index: int) -> dict:
         _, record, _ = self.plan[index]

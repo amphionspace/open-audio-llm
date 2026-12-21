@@ -18,6 +18,10 @@ ACP 提交 SFT 或 GRPO 前会静态检查训练器能否在 Swift 解析参数�
 
 使用项目内置的 GRPO rollout 时，数据配置中的 `rollout.engine` 设为 `vllm`，训练参数 `--use_vllm` 保持 `false`，避免同时启动 ms-swift 自带的 rollout。两种模式都会在启动训练前检查 `runtime.python` 中的 vLLM 版本，即使配方省略了 `task.backend`。
 
+使用 `grpo` 采样计划时，DataLoader 在一批内只渲染一次重复的采样位置，每条回答仍有独立的消息和标签。内置 vLLM 的 Qwen3-ASR 模板还会在同一轮生成与训练编码之间复用内嵌 WAV 的解码结果和相同波形的 Mel 特征。启用 `dither` 时每次重新提取 Mel。缓存随本轮编码结束而释放，不跨训练步保存。
+
+调优短音频 GRPO 时，先固定卡数、`--num_generations` 和每次更新的回答总数。显存充足时，可将 `--per_device_train_batch_size` 从 8 提到 16，同时将 `--gradient_accumulation_steps` 从 2 降到 1。也可试用 `--gradient_checkpointing false` 和 `--vit_gradient_checkpointing false` 减少反向传播时的重算。用长音频和最长回答检查显存峰值，再比较预热后的端到端回答数/秒。微批变化可能影响浮点舍入和后续采样。
+
 两端使用同一份模型、`--model_type audio_llm` 和 `--truncation_strategy delete`。调大上下文时，同时修改两端的 `--max_length` 和服务端的 `--vllm_max_model_len`，为展开后的音频和生成内容预留空间。
 
 通用 Audio-LLM 的 `qwen3asr` 音频塔在上述环境中使用 Transformers 原生编码器，无需安装 `qwen-asr`。添加独立连接层时，Qwen3-ASR 和 Qwen3-Omni 音频塔都输出原始 `d_model` 维特征，连接层的 `input_dim` 应与它一致。

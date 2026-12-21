@@ -1,7 +1,9 @@
 import json
 from collections import Counter
+from unittest.mock import patch
 
 import pytest
+from torch.utils.data import DataLoader
 
 from open_audio_llm.integrations.ms_swift.grpo_prompts import GRPOPromptPlan
 from test_catalog_sampler import dataset
@@ -78,6 +80,20 @@ class _Rendering:
         return {"audios": [b"RIFF"], "task": "ts_asr", "solution": "language None<asr_text>",
                 "online_mix_info": {"mixture": {"kind": "absent", "interferers": [
                     {"clip": f"c{record}", "lookalike": True}]}}}
+
+
+def test_loader_renders_each_draw_once_per_batch_and_keeps_generations_independent():
+    dataset = _Rendering(recipe())
+    plan = GRPOPromptPlan(dataset, prompts=40, epoch=3)
+    indices = [3, 1, 3, 1]
+    expected = [plan[index] for index in indices]
+    loader = DataLoader(plan, batch_sampler=[indices, indices], collate_fn=list)
+    with patch.object(_Rendering, "__getitem__", wraps=dataset.__getitem__) as render:
+        first, second = loader
+        assert render.call_count == 4
+    assert first == second == expected
+    first[0]["audios"].clear()
+    assert first[2] == second[0] == expected[0]
 
 
 def test_every_prompt_carries_its_origin_and_online_mix_build(tmp_path):

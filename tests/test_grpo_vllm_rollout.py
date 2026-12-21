@@ -1,15 +1,20 @@
+import base64
 import os
 import pickle
 import runpy
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import numpy as np
 import pytest
 import torch
 
 from open_audio_llm.integrations.ms_swift.grpo_vllm_rollout import (
     VllmAudioRolloutEngine,
+    _RolloutAudioCache,
+    _share_rollout_audio,
     collapse_audio_pads,
     group_prompts,
     install_vllm_rollout,
@@ -51,13 +56,67 @@ def test_generations_of_one_prompt_share_a_group_in_first_seen_order():
     assert list(group_prompts(items).values()) == [[0, 2], [1], [3]]
 
 
-def test_grouping_keeps_enrollment_boundaries_and_valid_frames_separate():
+@pytest.mark.parametrize("mask_key", ["feature_attention_mask", "input_features_mask"])
+def test_grouping_keeps_enrollment_boundaries_and_valid_frames_separate(mask_key):
     item = encoded([1, PAD], [[0.5] * 10])
     item["enrollment_lengths"] = torch.tensor([[2, 3, 0]])
-    item["feature_attention_mask"] = torch.ones(1, 10)
+    item[mask_key] = torch.ones(1, 10)
     changed_split = dict(item, enrollment_lengths=torch.tensor([[3, 2, 0]]))
-    shorter = dict(item, feature_attention_mask=torch.tensor([[1] * 9 + [0]]))
+    shorter = {**item, mask_key: torch.tensor([[1] * 9 + [0]])}
     assert list(group_prompts([item, changed_split, shorter, item]).values()) == [[0, 3], [1], [2]]
+
+
+def test_rollout_decodes_only_inline_audio_once_per_sample_rate(tmp_path):
+    cache = _RolloutAudioCache(None)
+    load = Mock(return_value=np.ones(3))
+    audio = base64.b64encode(b"RIFF\x00\x00\x00\x00WAVE").decode()
+    cache.decode(load, audio, 16000)[0] = 0
+    assert cache.decode(load, audio, 16000).tolist() == [1, 1, 1]
+    cache.decode(load, audio, 8000)
+    assert load.call_count == 2
+    for _ in range(2):
+        cache.decode(load, str(tmp_path / "sample.wav"), 16000)
+    assert load.call_count == 4
+
+
+def test_rollout_mels_match_waveform_and_options_and_isolate_rows():
+    extractor = Mock(dither=0, hop_length=160, return_value={"input_features": torch.ones(2)})
+    cache = _RolloutAudioCache(extractor)
+    assert cache.hop_length == 160
+    waveform = np.ones(200, dtype=np.float32)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(lambda audio: cache([audio], return_tensors="pt"), [waveform.copy() for _ in range(8)]))
+    assert extractor.call_count == 1
+    results[0]["input_features"].zero_()
+    assert results[1]["input_features"].tolist() == [1, 1]
+    cache([waveform], return_tensors="pt", padding=True)
+    waveform[0] = 0
+    cache([waveform], return_tensors="pt")
+    assert extractor.call_count == 3
+    extractor.dither = 0.01
+    cache([waveform], return_tensors="pt")
+    cache([waveform], return_tensors="pt")
+    assert extractor.call_count == 5
+
+
+def test_rollout_mels_are_released_after_failures_and_success():
+    extractor = Mock(dither=0, side_effect=[ValueError("invalid audio"), {"input_features": torch.ones(1)}])
+    training = SimpleNamespace(feature_extractor=extractor, _grpo_audio_cache=None)
+    rollout = SimpleNamespace(feature_extractor=extractor, _grpo_audio_cache=None)
+
+    def generate(waveform):
+        rollout._grpo_audio_cache([waveform], return_tensors="pt")
+        return training._grpo_audio_cache([waveform], return_tensors="pt")
+
+    trainer = SimpleNamespace(template=training, _generate_and_score_completions=generate)
+    _share_rollout_audio(trainer, rollout)
+    waveform = np.ones(200)
+    with pytest.raises(ValueError, match="invalid audio"):
+        trainer._generate_and_score_completions(waveform)
+    assert training._grpo_audio_cache is rollout._grpo_audio_cache is None
+    assert trainer._generate_and_score_completions(waveform)["input_features"].item() == 1
+    assert extractor.call_count == 2
+    assert training._grpo_audio_cache is rollout._grpo_audio_cache is None
 
 
 @pytest.mark.parametrize("native", [False, True])

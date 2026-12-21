@@ -9,7 +9,7 @@ reloaded from the policy whenever the optimizer has stepped.
 The engine replaces ms-swift's ``TransformersEngine`` (``trainer.engine``) and keeps its
 ``infer`` contract: one ``ChatCompletionResponse`` per request, with token ids, sampled-token
 logprobs and the finish reason. Identical prompts (a GRPO group) become one vLLM request with
-``n`` samples, so their prefill is shared.
+``n`` samples and share the audio embedding from the policy.
 """
 
 from __future__ import annotations
@@ -18,8 +18,11 @@ import hashlib
 import logging
 import os
 from collections import OrderedDict
+from concurrent.futures import Future
 from importlib.metadata import version
+from threading import Lock
 
+import numpy as np
 import torch
 
 from open_audio_llm.constants import (
@@ -37,6 +40,65 @@ AUDIO_TOKENS = ("<|audio_start|>", "<|audio_end|>", AUDIO_PAD)  # never valid in
 AUDIO_PREFIXES = ("thinker.audio_tower.", "model.audio_tower.", "model.multi_modal_projector.")
 # Activation-checkpoint wrappers rename parameters; vLLM expects checkpoint names.
 WRAPPER_PREFIXES = ("_checkpoint_wrapped_module.",)
+
+
+class _RolloutAudioCache:
+    """Share immutable waveform decodes and deterministic Whisper features for one generation batch."""
+
+    def __init__(self, extractor):
+        self.extractor = extractor
+        self.pending = {}
+        self.lock = Lock()
+
+    def __getattr__(self, name):
+        return getattr(self.extractor, name)
+
+    def _once(self, key, compute):
+        with self.lock:
+            future = self.pending.get(key)
+            owner = future is None
+            if owner:
+                future = self.pending[key] = Future()
+        if owner:
+            try:
+                future.set_result(compute())
+            except BaseException as error:
+                future.set_exception(error)
+                raise
+        return future.result()
+
+    def decode(self, load_audio, value, sampling_rate):
+        inline_wav = isinstance(value, str) and value.startswith("UklGR") and not os.path.exists(value)
+        if isinstance(value, bytes) or inline_wav:
+            key = ("wav", sampling_rate, value)
+            return self._once(key, lambda: load_audio(value, sampling_rate=sampling_rate)).copy()
+        return load_audio(value, sampling_rate=sampling_rate)
+
+    def __call__(self, audios, **kwargs):
+        if (len(audios) != 1 or not isinstance(audios[0], np.ndarray) or audios[0].ndim != 1
+                or getattr(self.extractor, "dither", 0) or kwargs.get("return_tensors") != "pt"):
+            return self.extractor(audios, **kwargs)
+        waveform = audios[0]
+        key = ("mel", waveform.dtype.str, waveform.tobytes(), tuple(sorted(kwargs.items())))
+        result = self._once(key, lambda: self.extractor(audios, **kwargs))
+        return {name: tensor.clone() for name, tensor in result.items()}
+
+
+def _share_rollout_audio(trainer, rollout_template):
+    template = trainer.template
+    if not hasattr(template, "_grpo_audio_cache") or template.feature_extractor is not rollout_template.feature_extractor:
+        return
+    generate = trainer._generate_and_score_completions
+
+    def generate_with_shared_audio(inputs):
+        cache = _RolloutAudioCache(template.feature_extractor)
+        template._grpo_audio_cache = rollout_template._grpo_audio_cache = cache
+        try:
+            return generate(inputs)
+        finally:
+            template._grpo_audio_cache = rollout_template._grpo_audio_cache = None
+
+    trainer._generate_and_score_completions = generate_with_shared_audio
 
 
 def rollout_audio_token_ids(tokenizer, *, model_type=None) -> list[int]:
@@ -68,7 +130,7 @@ def prompt_key(encoded: dict) -> str:
     features = encoded.get("input_features")
     if features is not None:
         digest.update(features.detach().cpu().contiguous().float().numpy().tobytes())
-    for key in ("feature_attention_mask", "enrollment_lengths"):
+    for key in ("feature_attention_mask", "input_features_mask", "enrollment_lengths"):
         if encoded.get(key) is not None:
             digest.update(key.encode())
             digest.update(torch.as_tensor(encoded[key]).cpu().numpy().tobytes())
@@ -325,4 +387,6 @@ def install_vllm_rollout(trainer, options: dict) -> VllmAudioRolloutEngine:
         return rollout(inputs)
 
     trainer._rollout_samples = rollout_with_current_weights
+    if hasattr(trainer, "template"):
+        _share_rollout_audio(trainer, engine.hf_engine.template)
     return engine
