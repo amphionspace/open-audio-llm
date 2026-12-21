@@ -36,7 +36,8 @@ resists drift.
   `views` times; linear warmup, then cosine from lr to min_lr.
 - parameters.frozen_audio_graphs (default true) captures repeated encoder lengths on compatible frozen BF16 SDPA
   towers. Short runs can disable graph warmup with false while retaining same-batch audio reuse.
-- parameters.overlap_replay_audio (default false) uses a second CUDA stream after prewarming the audio graphs.
+- parameters.prewarm_audio_graphs records all lengths up front by default for runs of at least 512 steps on GPUs
+  with at least 75 GiB. parameters.overlap_replay_audio defaults on for those runs and requires prewarming.
   It overlaps frozen replay encoding with CE decoding, then runs the teacher alongside the CE backward pass.
 - rank 0 appends ms-swift shaped rows to <output_dir>/logging.jsonl (read by the launcher's W&B recorder) and the
   per-task replay KL to <output_dir>/replay-kl-by-task.jsonl.
@@ -617,7 +618,7 @@ def main():
         if P.get("prewarm_audio_graphs", prewarm):
             with torch.autocast("cuda", dtype=torch.bfloat16):
                 graphs.prewarm()
-            if P.get("overlap_replay_audio", False):
+            if P.get("overlap_replay_audio", prewarm):
                 overlap = ReplayOverlap(teacher, language, dev)
     if rank == 0:
         print(f"audio_tower.training={model.thinker.audio_tower.training} share_replay_audio={share_audio} "
