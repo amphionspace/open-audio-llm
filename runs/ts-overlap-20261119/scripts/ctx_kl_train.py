@@ -34,6 +34,11 @@ resists drift.
   sample per rank, whose decision gradients barely agree between samples (tasks/09-eval-deckl "判定").
 - steps = parameters.steps when set, else views x the CE batches of one epoch per rank, so each CE record is seen about
   `views` times; linear warmup, then cosine from lr to min_lr.
+- parameters.frozen_audio_graphs (default true) captures repeated encoder lengths on compatible frozen BF16 SDPA
+  towers. Short runs can disable graph warmup with false while retaining same-batch audio reuse.
+- parameters.prewarm_audio_graphs records all lengths up front by default for runs of at least 512 steps on GPUs
+  with at least 75 GiB. parameters.overlap_replay_audio defaults on for those runs and requires prewarming.
+  It overlaps frozen replay encoding with CE decoding, then runs the teacher alongside the CE backward pass.
 - rank 0 appends ms-swift shaped rows to <output_dir>/logging.jsonl (read by the launcher's W&B recorder) and the
   per-task replay KL to <output_dir>/replay-kl-by-task.jsonl.
 - checkpoints at parameters.save_fractions of the steps: full model dirs under parameters.checkpoint_root (11.17's
@@ -67,6 +72,7 @@ import re
 import sys
 import shutil
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
 
@@ -166,7 +172,170 @@ def first_item(items):
     return items[0]
 
 
-def decision_kl(model, teacher, batch, language):
+def configure_replay_audio(model, teacher):
+    """Disable the SEP encoder's training-only gradient anchor and check reuse once after model.train()."""
+    tower = model.thinker.audio_tower
+    reference = teacher.thinker.audio_tower
+    if any(param.requires_grad for param in tower.parameters()):
+        return False
+    if any(getattr(tower.config, key) for key in ("dropout", "attention_dropout", "activation_dropout")):
+        return False
+    tower.eval()
+    if reference.training or any(param.requires_grad for param in reference.parameters()):
+        return False
+    if (type(tower) is not type(reference) or tower.config.to_dict() != reference.config.to_dict()
+            or tower.config._attn_implementation != reference.config._attn_implementation
+            or getattr(model, "_audio_encoder_batching_enabled", False)
+            != getattr(teacher, "_audio_encoder_batching_enabled", False)):
+        return False
+    student_state = dict(tower.named_parameters()) | dict(tower.named_buffers())
+    teacher_state = dict(reference.named_parameters()) | dict(reference.named_buffers())
+    return student_state.keys() == teacher_state.keys() and all(
+        value.device == teacher_state[name].device and value.dtype == teacher_state[name].dtype
+        and torch.equal(value, teacher_state[name]) for name, value in student_state.items()
+    )
+
+
+def frozen_audio_graphs(model, teacher, share_audio):
+    """Use one graph cache for the matching frozen towers on this rank."""
+    from importlib.metadata import version
+
+    tower = teacher.thinker.audio_tower
+    if (not share_audio or getattr(model, "_audio_encoder_batching_enabled", False)
+            or not getattr(tower, "_sep_token_patched", False) or not hasattr(tower, "sep_token")
+            or tower.n_window != 50 or any(thinker.model.config._attn_implementation != "sdpa"
+                                           for thinker in (model.thinker, teacher.thinker))
+            or tower.config._attn_implementation != "sdpa" or not next(tower.parameters()).is_cuda
+            or next(tower.parameters()).dtype != torch.bfloat16 or version("qwen-asr") != "0.0.6"):
+        return None
+    from open_audio_llm.integrations.ms_swift import audio_batching
+
+    if not hasattr(audio_batching, "FrozenAudioGraphs"):
+        return None
+    return audio_batching.FrozenAudioGraphs(tower)
+
+
+def merge_audio(thinker, inputs, audio):
+    embeds = thinker.get_input_embeddings()(inputs["input_ids"])
+    mask = thinker.get_placeholder_mask(inputs["input_ids"], inputs_embeds=embeds)
+    return dict(inputs, input_features=None, inputs_embeds=embeds.masked_scatter(mask, audio.to(embeds)))
+
+
+def graph_features(inputs, graphs):
+    features = inputs.get("input_features")
+    if (graphs is None or features is None or features.requires_grad or inputs.get("inputs_embeds") is not None
+            or inputs.get("enrollment_lengths") is not None or inputs.get("feature_attention_mask") is None):
+        return None
+    lengths = inputs["feature_attention_mask"].sum(-1).tolist()
+    return graphs(features, lengths, inputs.get("enroll_n_frames"))
+
+
+def ce_inputs(model, batch, graphs):
+    inputs = {key: value for key, value in batch.items() if key not in DROP}
+    audio = graph_features(inputs, graphs)
+    return inputs if audio is None else merge_audio(model.thinker, inputs, audio)
+
+
+def replay_positions(labels, language, device):
+    """Prepare supervised logits and decision offsets in collator order before GPU work."""
+    mask = labels != -100
+    sizes = mask.sum(1)
+    assert bool((sizes >= 2).all()), "a replay sample without a presence-decision token"
+    starts = sizes.cumsum(0) - sizes
+    assert bool((labels[mask][starts] == language).all()), "a replay sample not starting with 'language'"
+    coords = mask.nonzero().T.contiguous()
+    return tuple(value.to(device, non_blocking=True) for value in (coords, starts + 1, sizes))
+
+
+def prepare_sdpa_mask(thinker, inputs, host_mask):
+    """Keep the no-padding check on the host and retain SDPA's native causal fast path."""
+    if (host_mask is None or host_mask.ndim != 2 or inputs.get("position_ids") is not None
+            or thinker.model.config._attn_implementation != "sdpa" or inputs.get("cache_position") is not None):
+        return inputs
+    mask = inputs["attention_mask"]
+    positions, _ = thinker.get_rope_index(mask)
+    width = mask.shape[-1]
+    if bool(host_mask.all()):
+        return dict(inputs, position_ids=positions, attention_mask=host_mask, cache_position=torch.arange(width))
+    causal = torch.ones((width, width), device=mask.device, dtype=torch.bool).tril_()
+    return dict(inputs, position_ids=positions, attention_mask=mask.bool()[:, None, None, :] & causal)
+
+
+class ReplayOverlap:
+    """A single worker per rank dispatches the frozen teacher on the audio stream."""
+
+    def __init__(self, teacher, language, device):
+        self.teacher = teacher
+        self.language = language
+        self.stream = torch.cuda.Stream(device=device)
+        self.executor = ThreadPoolExecutor(max_workers=1)
+
+    @torch.no_grad()
+    def decode(self, batch, audio, coords):
+        with (torch.cuda.device(self.stream.device), torch.cuda.stream(self.stream),
+              torch.autocast("cuda", dtype=torch.bfloat16)):
+            inputs = {key: value for key, value in batch.items() if key not in DROP and key != "labels"}
+            teacher_inputs = merge_audio(self.teacher.thinker, inputs, audio)
+            return self.teacher(**teacher_inputs, use_cache=False).logits[coords[0], coords[1]].float()
+
+
+def backward_ce(model, batch, graphs, accum, replay=None, overlap=None):
+    """Order the two uses of the shared graph pool, allowing the CE decoder to run alongside replay audio."""
+    audio = None
+    with torch.autocast("cuda", dtype=torch.bfloat16):
+        inputs = ce_inputs(model, batch, graphs)
+        if overlap is not None:
+            positions = replay_positions(replay["labels"][:, 1:], overlap.language, overlap.stream.device)
+            current = torch.cuda.current_stream(overlap.stream.device)
+            overlap.stream.wait_stream(current)
+            with torch.cuda.stream(overlap.stream):
+                audio = graph_features(replay, graphs)
+        loss = model(**inputs, use_cache=False).loss
+    if audio is None:
+        (loss / accum).backward()
+        return loss, None
+    pending = overlap.executor.submit(overlap.decode, replay, audio, positions[0])
+    (loss / accum).backward()
+    logits = pending.result()
+    current.wait_stream(overlap.stream)
+    audio.record_stream(current)
+    logits.record_stream(current)
+    return loss, (audio, logits, positions)
+
+
+def replay_inputs(model, teacher, inputs, share_audio, graphs=None):
+    """Encode this batch once, keeping each decoder's own text embeddings and gradient path."""
+    features = inputs.get("input_features")
+    if not share_audio or features is None or features.requires_grad:
+        return inputs, inputs
+    if inputs.get("inputs_embeds") is not None or inputs.get("enrollment_lengths") is not None:
+        return inputs, inputs
+
+    with torch.no_grad():
+        audio = graph_features(inputs, graphs)
+        if audio is None:
+            audio = teacher.thinker.get_audio_features(
+                features, feature_attention_mask=inputs.get("feature_attention_mask"),
+                audio_feature_lengths=inputs.get("audio_feature_lengths"), enroll_n_frames=inputs.get("enroll_n_frames"),
+            )
+        teacher_inputs = merge_audio(teacher.thinker, inputs, audio)
+    return teacher_inputs, merge_audio(model.thinker, inputs, audio)
+
+
+def replay_targets(model, teacher, batch, language, share_audio, graphs, prefetched=None):
+    inputs = {key: value for key, value in batch.items() if key not in DROP and key != "labels"}
+    if prefetched is not None:
+        audio, logits, positions = prefetched
+        return merge_audio(model.thinker, inputs, audio), logits, positions
+    positions = replay_positions(batch["labels"][:, 1:], language, batch["input_features"].device)
+    teacher_inputs, student_inputs = replay_inputs(model, teacher, inputs, share_audio, graphs)
+    rows, cols = positions[0]
+    with torch.no_grad():
+        logits = teacher(**teacher_inputs, use_cache=False).logits[rows, cols].float()
+    return student_inputs, logits, positions
+
+
+def decision_kl(model, teacher, batch, language, share_audio=False, graphs=None):
     """Per-row KL(teacher || student) at the presence decision, each row's second supervised token (the first must be
     "language"). Rows are right padded by the collator; the model is causal, so each row's logits ignore the padding."""
     labels = batch["labels"][:, 1:]
@@ -176,9 +345,10 @@ def decision_kl(model, teacher, batch, language):
     assert bool((first.sum(1) == 1).all()) and bool((labels[first] == language).all()), "a row not starting with 'language'"
     assert bool((second.sum(1) == 1).all()), "a row without a presence-decision token"
     inputs = {k: v for k, v in batch.items() if k not in DROP and k != "labels"}
+    teacher_inputs, student_inputs = replay_inputs(model, teacher, inputs, share_audio, graphs)
     with torch.no_grad():
-        t_logits = teacher(**inputs, use_cache=False).logits[:, :-1][second].float()
-    s_logits = model(**inputs, use_cache=False).logits[:, :-1][second].float()
+        t_logits = teacher(**teacher_inputs, use_cache=False).logits[:, :-1][second].float()
+    s_logits = model(**student_inputs, use_cache=False).logits[:, :-1][second].float()
     return F.kl_div(s_logits.log_softmax(-1), t_logits.log_softmax(-1), log_target=True, reduction="none").sum(-1)
 
 
@@ -270,6 +440,7 @@ def main():
         tb = token_bytes(processor.tokenizer)
         leads = torch.zeros(teacher.thinker.lm_head.weight.shape[0], len(TEXT_RULES), dtype=torch.bool, device=dev)
         leads[: len(tb)] = torch.tensor(token_leads(tb), device=dev)
+        lead_indices = [lead.nonzero().flatten() for lead in leads.T]
     template = get_template(processor, max_length=None, template_type="amphion_asr_1.7b")
     template.set_mode("train")
     asr_text = processor.tokenizer.convert_tokens_to_ids("<asr_text>")
@@ -342,39 +513,41 @@ def main():
                                                    collate_fn=collate, prefetch_factor=2, generator=generator)
             epoch += 1
 
-    def to_dev(batch):
-        batch = {k: (v.to(dev) if torch.is_tensor(v) else v) for k, v in batch.items()}
+    def to_dev(batch, replay=False):
+        host = {"feature_attention_mask", "enroll_n_frames"} if graphs is not None else set()
+        if replay:
+            host.add("labels")
+        host_mask = batch.get("attention_mask")
+        batch = {key: value.to(dev, non_blocking=True) if torch.is_tensor(value) and key not in host else value
+                 for key, value in batch.items()}
         batch["input_features"] = batch["input_features"].to(torch.bfloat16)
+        if graphs is not None:
+            batch = prepare_sdpa_mask(model.thinker, batch, host_mask)
         return batch
 
-    def replay_kl(batch):
+    def replay_kl(batch, prefetched=None):
         """Mean over supervised tokens of KL(teacher || student); the KL at each sample's presence decision (the token
         after "language": None or a language); per-sample values of both for the task log."""
         labels = batch["labels"][:, 1:]
-        mask = labels != -100
-        inputs = {k: v for k, v in batch.items() if k not in DROP and k != "labels"}
+        student_inputs, t_logits, targets = replay_targets(model, teacher, batch, language, share_audio, graphs, prefetched)
+        (rows, cols), decisions, sizes = targets
         with torch.no_grad():
-            t_logits = teacher(**inputs, use_cache=False).logits[:, :-1][mask].float()
             if text_rules:
-                gold = labels.tolist()
-                bits = torch.tensor([b for r in range(mask.shape[0])
-                                     for b in text_rule_bits([g for g in gold[r] if g != -100], tb, asr_text)], device=dev)
-                for i in range(len(TEXT_RULES)):
-                    sel = (bits & (1 << i)) != 0
-                    if sel.any():
-                        lead = leads[: t_logits.shape[-1], i]
-                        hit = t_logits[sel]
-                        removed = hit.softmax(-1)[:, lead].sum(-1)
-                        rule_acc[i] += torch.stack([sel.sum().float(), removed.sum(), (removed > 0.05).sum().float()])
-                        t_logits[sel] = hit.masked_fill(lead, NEG)
-        s_logits = model(**inputs, use_cache=False).logits[:, :-1][mask].float()
+                bits = torch.tensor([bit for row in labels.tolist()
+                                     for bit in text_rule_bits([token for token in row if token != -100], tb, asr_text)])
+                for index, columns in enumerate(lead_indices):
+                    positions = (bits & (1 << index)).nonzero().flatten()
+                    if positions.numel():
+                        selected = positions.to(dev, non_blocking=True)
+                        hit = t_logits.index_select(0, selected)
+                        removed = hit.softmax(-1).index_select(1, columns).sum(-1)
+                        rule_acc[index, 0] += len(positions)
+                        rule_acc[index, 1:] += torch.stack([removed.sum(), (removed > 0.05).sum().float()])
+                        t_logits.index_copy_(0, selected, hit.masked_fill(leads[:, index], NEG))
+        s_logits = model(**student_inputs, use_cache=False).logits[rows, cols].float()
         tok = F.kl_div(s_logits.log_softmax(-1), t_logits.log_softmax(-1), log_target=True, reduction="none").sum(-1)
-        rows = mask.nonzero()[:, 0]
-        per = torch.zeros(mask.shape[0], device=dev).index_add_(0, rows, tok.detach()) / mask.sum(1).clamp_min(1)
-        order = mask.cumsum(1)[mask]  # 1-based place of each supervised token in its own row, in tok's order
-        assert bool((labels[mask][order == 1] == language).all()), "a replay sample not starting with 'language'"
-        decision = tok[order == 2]
-        assert decision.numel() == mask.shape[0], "a replay sample without a presence-decision token"
+        per = torch.zeros(len(sizes), device=dev).index_add_(0, rows, tok.detach()) / sizes
+        decision = tok.index_select(0, decisions)
         return tok.mean(), decision.mean(), per, decision.detach()
 
     def allreduce():
@@ -437,6 +610,20 @@ def main():
               f"({'parameters.steps' if P.get('steps') is not None else str(P['views']) + ' views'}), "
               f"warmup {warmup}, saves at {saves}", flush=True)
     model.train()
+    share_audio = configure_replay_audio(model, teacher)
+    graphs = frozen_audio_graphs(model, teacher, share_audio) if P.get("frozen_audio_graphs", True) else None
+    overlap = None
+    if graphs is not None:
+        prewarm = steps >= graphs.max_graphs and torch.cuda.get_device_properties(dev).total_memory >= 75 * 2**30
+        if P.get("prewarm_audio_graphs", prewarm):
+            with torch.autocast("cuda", dtype=torch.bfloat16):
+                graphs.prewarm()
+            if P.get("overlap_replay_audio", prewarm):
+                overlap = ReplayOverlap(teacher, language, dev)
+    if rank == 0:
+        print(f"audio_tower.training={model.thinker.audio_tower.training} share_replay_audio={share_audio} "
+              f"frozen_audio_graphs={graphs is not None} prewarmed={len(graphs.graphs) if graphs else 0} "
+              f"overlap_replay_audio={overlap is not None}", flush=True)
     ce_it = batches(ce_set, ce_sampler, P["ce_workers"])
     rp_it = batches(rp_set, rp_sampler, P["replay_workers"])
     if decision_n:
@@ -464,14 +651,15 @@ def main():
             cb = to_dev(next(ce_it))
             if text_only:
                 cb["labels"] = drop_prefix(cb["labels"])
-            with torch.autocast("cuda", dtype=torch.bfloat16):
-                ce = model(**{k: v for k, v in cb.items() if k not in DROP}, use_cache=False).loss
-            (ce / accum).backward()
-            rb = to_dev(next(rp_it))
+            rb = to_dev(next(rp_it), replay=True) if overlap is not None else None
+            ce, prefetched = backward_ce(model, cb, graphs, accum, rb, overlap)
+            if rb is None:
+                rb = to_dev(next(rp_it), replay=True)
             tasks = rb["catalog_task"]
             with torch.autocast("cuda", dtype=torch.bfloat16):
-                kl, dec, per, per_dec = replay_kl(rb)
+                kl, dec, per, per_dec = replay_kl(rb, prefetched)
                 (P["kl_weight"] * (kl + replay_decision_weight * dec) / accum).backward()
+            del prefetched
             # per micro-batch / accum, so acc[2] still counts steps and the logged means are over all micro-batches
             acc += torch.stack([ce.detach().float(), kl.detach().float(), torch.ones((), device=dev),
                                 dec.detach().float()]) / accum
@@ -481,7 +669,7 @@ def main():
         if dialog and (step + rank) % dialog_every == 0:
             db = to_dev(next(dl_it))
             with torch.autocast("cuda", dtype=torch.bfloat16):
-                ce_d = model(**{k: v for k, v in db.items() if k not in DROP}, use_cache=False).loss
+                ce_d = model(**ce_inputs(model, db, graphs), use_cache=False).loss
             (dialog_weight * ce_d / accum).backward()
             dl_acc += torch.stack([ce_d.detach().float(), torch.ones((), device=dev)])
         if decision_n:
@@ -493,7 +681,7 @@ def main():
             for i in range(0, decision_n, P["decision_micro_batch"]):
                 db = to_dev(template.data_collator(kept[i:i + P["decision_micro_batch"]]))
                 with torch.autocast("cuda", dtype=torch.bfloat16):
-                    d = decision_kl(model, teacher, db, language)
+                    d = decision_kl(model, teacher, db, language, share_audio, graphs)
                     (P["kl_weight"] * decision_weight * d.sum() / decision_n).backward()
                 dcb_sum.index_add_(0, db["catalog_task"], d.detach())
                 dcb_n.index_add_(0, db["catalog_task"], torch.ones_like(d.detach()))
@@ -552,6 +740,8 @@ def main():
                 export(step)
             dist.barrier()
     dist.barrier()
+    if overlap is not None:
+        overlap.executor.shutdown()
     dist.destroy_process_group()
     os._exit(0)  # as ft_enc_replay.py: live DataLoader workers of the endless generators can hold the exit
 
