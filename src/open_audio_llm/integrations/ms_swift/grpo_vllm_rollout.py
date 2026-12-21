@@ -138,10 +138,35 @@ def prompt_key(encoded: dict) -> str:
     return digest.hexdigest()
 
 
-def group_prompts(encoded: list[dict]) -> "OrderedDict[str, list[int]]":
+def _unique_requests(template, requests):
+    """Collapse deterministic, plain ASR requests before template rendering, retaining request order."""
+    cache = getattr(template, "_grpo_audio_cache", None)
+    if not isinstance(cache, _RolloutAudioCache) or getattr(cache, "dither", 0):
+        return requests, range(len(requests))
+    unique, order, seen = [], [], {}
+    for request in requests:
+        audios = getattr(request, "audios", None)
+        messages = getattr(request, "messages", None)
+        if (not audios or len(audios) != 1 or not isinstance(audios[0], str) or not audios[0].startswith("UklGR")
+                or os.path.exists(audios[0]) or not messages
+                or any(not isinstance(message, dict) or set(message) != {"role", "content"}
+                       or not all(isinstance(value, str) for value in message.values()) for message in messages)
+                or any(value is not None and not (isinstance(value, (dict, list)) and not value)
+                       for key, value in vars(request).items() if key not in {"audios", "messages", "uuid"})):
+            return requests, range(len(requests))
+        key = (audios[0], tuple((message["role"], message["content"]) for message in messages))
+        if key not in seen:
+            seen[key] = len(unique)
+            unique.append(request)
+        order.append(seen[key])
+    return unique, order
+
+
+def group_prompts(encoded: list[dict], order=None) -> "OrderedDict[str, list[int]]":
     groups: OrderedDict[str, list[int]] = OrderedDict()
-    for index, item in enumerate(encoded):
-        groups.setdefault(prompt_key(item), []).append(index)
+    keys = [prompt_key(item) for item in encoded]
+    for index, position in enumerate(range(len(keys)) if order is None else order):
+        groups.setdefault(keys[position], []).append(index)
     return groups
 
 
@@ -282,9 +307,11 @@ class VllmAudioRolloutEngine:
         if template.use_model:
             template.model = self.hf_engine.model
         template.set_mode("transformers")
-        encoded, _ = self.hf_engine._batch_encode(infer_requests, strict=True)
-        template_inputs = [item.pop("template_inputs") for item in encoded]
-        groups = group_prompts(encoded)
+        unique, order = _unique_requests(template, infer_requests)
+        rendered, _ = self.hf_engine._batch_encode(unique, strict=True)
+        contexts = [item.pop("template_inputs") for item in rendered]
+        groups = group_prompts(rendered, order)
+        encoded = [rendered[position] for position in order]
         firsts = [indices[0] for indices in groups.values()]
         embeddings = self._audio_embeddings([encoded[i] for i in firsts])
         prompts, params = [], []
@@ -338,7 +365,7 @@ class VllmAudioRolloutEngine:
                      "bytes": None, "top_logprobs": []}
                     for t, lp in kept
                 ]}
-                text = template.decode_generate_ids(token_ids, template_inputs=template_inputs[index])
+                text = template.decode_generate_ids(token_ids, template_inputs=contexts[order[index]])
                 results[index] = ChatCompletionResponse(
                     model="vllm-rollout",
                     choices=[ChatCompletionResponseChoice(

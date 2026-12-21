@@ -28,6 +28,34 @@ def audio_template(request, monkeypatch):
     return module, template
 
 
+@pytest.mark.parametrize("audio_template", ["qwen3"], indirect=True)
+@pytest.mark.parametrize("failure", [False, True])
+def test_grpo_cache_only_projects_last_token_during_rollout(audio_template, monkeypatch, failure):
+    module, template = audio_template
+    head = torch.nn.Linear(8, 16)
+    model = SimpleNamespace(thinker=SimpleNamespace(lm_head=head), dtype=torch.bfloat16)
+    hidden = torch.randn(2, 6, 8)
+    expected = head(hidden)
+
+    def generate(self, model, **kwargs):
+        assert kwargs["use_cache"] is template._grpo_kv_cache
+        assert kwargs["input_features"].dtype == model.dtype
+        if failure and template._grpo_kv_cache:
+            raise RuntimeError("generation failed")
+        return model.thinker.lm_head(hidden)
+
+    monkeypatch.setattr(module.Template, "generate", generate)
+    options = dict(input_features=torch.ones(2, 128, 12), use_cache=False)
+    torch.testing.assert_close(template.generate(model, **options), expected)
+    template._grpo_kv_cache = True
+    if failure:
+        with pytest.raises(RuntimeError, match="generation failed"):
+            template.generate(model, **options)
+    else:
+        torch.testing.assert_close(template.generate(model, **options), expected[:, -1:])
+    torch.testing.assert_close(head(hidden), expected)
+
+
 @pytest.mark.parametrize("audio_template", ["generic"], indirect=True)
 def test_rollout_template_encodes_without_training_dependencies(audio_template, monkeypatch, tmp_path):
     import runpy

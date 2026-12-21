@@ -1,4 +1,5 @@
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import torch
@@ -49,6 +50,36 @@ def make_batch():
         "attention_mask": torch.tensor([[1, 1, 1, 1, 1, 1, 0, 0], [1, 1, 1, 1, 1, 1, 1, 1]]),
         "labels": torch.tensor([[-100, -100, -100, -100, 3, 4, -100, -100], [-100] * 6 + [3, 5]]),
     }
+
+
+def test_grpo_cached_decode_matches_full_prefix_with_left_padding_and_sep():
+    pytest.importorskip("qwen_asr")
+    from open_audio_llm.integrations.ms_swift.register_qwen3_asr import Qwen3ASRTemplate
+    from open_audio_llm.tsasr.sep_token import _patch_prepare_inputs
+
+    torch.manual_seed(12)
+    thinker = make_model().thinker.eval()
+    _patch_prepare_inputs(thinker)
+    model = SimpleNamespace(dtype=thinker.dtype, thinker=thinker, generate=thinker.generate)
+    template = object.__new__(Qwen3ASRTemplate)
+    inputs = make_batch()
+    del inputs["labels"]
+    for key in ("input_ids", "attention_mask"):
+        inputs[key][0] = inputs[key][0].roll(2)
+    options = dict(use_cache=False, max_new_tokens=4, do_sample=False, suppress_tokens=[27],
+                   return_dict_in_generate=True, output_logits=True, pad_token_id=0, eos_token_id=None)
+    full = template.generate(model, **inputs, **options)
+    template._grpo_kv_cache = True
+    widths = []
+
+    def record_width(module, args, kwargs):
+        widths.append(kwargs["inputs_embeds"].shape[1])
+
+    with thinker.model.register_forward_pre_hook(record_width, with_kwargs=True):
+        cached = template.generate(model, **inputs, **options)
+    assert widths == [8, 1, 1, 1]
+    assert torch.equal(full.sequences, cached.sequences)
+    torch.testing.assert_close(torch.stack(full.logits), torch.stack(cached.logits))
 
 
 @pytest.mark.parametrize("batched", [False, True])

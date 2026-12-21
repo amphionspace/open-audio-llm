@@ -343,6 +343,11 @@ class Qwen3ASRLoader(ModelLoader):
 # 3. Template
 # -----------------------------------------------------------------------
 
+def _last_token_only(module, inputs):
+    """Legacy qwen-asr projects every prefill position even though sampling uses only the last one."""
+    return (inputs[0][:, -1:],)
+
+
 class Qwen3ASRTemplate(Template):
     """Template for Qwen3-ASR-1.7B audio-to-text model.
 
@@ -354,6 +359,7 @@ class Qwen3ASRTemplate(Template):
 
     placeholder_tokens = ['<|audio_pad|>']
     _grpo_audio_cache = None
+    _grpo_kv_cache = False
 
     def init_env_args(self) -> None:
         super().init_env_args()
@@ -391,6 +397,10 @@ class Qwen3ASRTemplate(Template):
         features = kwargs.get('input_features')
         if torch.is_tensor(features) and features.is_floating_point():
             kwargs['input_features'] = features.to(model.dtype)
+        if self._grpo_kv_cache:
+            kwargs['use_cache'] = True
+            with model.thinker.lm_head.register_forward_pre_hook(_last_token_only):
+                return super().generate(model, *args, **kwargs)
         return super().generate(model, *args, **kwargs)
 
     def _mix_source(self, inputs):

@@ -15,6 +15,7 @@ from open_audio_llm.integrations.ms_swift.grpo_vllm_rollout import (
     VllmAudioRolloutEngine,
     _RolloutAudioCache,
     _share_rollout_audio,
+    _unique_requests,
     collapse_audio_pads,
     group_prompts,
     install_vllm_rollout,
@@ -213,9 +214,16 @@ def test_rollout_keeps_request_sampling_controls_for_each_group(rollout_engine):
     assert params[0].structured_outputs is not params[1].structured_outputs
 
 
-def test_rollout_metrics_follow_request_order_after_grouping(rollout_engine):
+@pytest.mark.parametrize("early_group", [False, True])
+def test_rollout_metrics_follow_request_order_after_grouping(rollout_engine, early_group):
+    from swift.infer_engine.protocol import RolloutInferRequest
+
     engine = rollout_engine
-    items = [{"input_ids": [token, PAD], "template_inputs": None} for token in (1, 2, 1)]
+    tokens = (1, 2, 1)
+    requests = [RolloutInferRequest(messages=[{"role": "user", "content": str(token)}], audios=["UklGRw=="],
+                                   uuid=str(index)) for index, token in enumerate(tokens)]
+    engine.hf_engine.template._grpo_audio_cache = _RolloutAudioCache(SimpleNamespace(dither=not early_group))
+    items = [{"input_ids": [token, PAD], "template_inputs": token} for token in (tokens[:2] if early_group else tokens)]
     engine.hf_engine._batch_encode.return_value = items, None
     engine._audio_embeddings = Mock(return_value=[torch.zeros(1, 4)] * 2)
     engine.tokenizer.convert_ids_to_tokens = str
@@ -228,9 +236,22 @@ def test_rollout_metrics_follow_request_order_after_grouping(rollout_engine):
         SimpleNamespace(prompt_token_ids=[2, PAD], outputs=[completion(12)]),
     ]
     metric = Mock()
-    responses = engine.infer([{}, {}, {}], metrics=[metric])
+    responses = engine.infer(requests, metrics=[metric])
+    engine.hf_engine._batch_encode.assert_called_once_with(requests[:2] if early_group else requests, strict=True)
+    decoded = engine.hf_engine.template.decode_generate_ids.call_args_list
+    assert {call.args[0][0]: call.kwargs["template_inputs"] for call in decoded} == {11: 1, 12: 2, 13: 1}
     assert [response.choices[0].token_ids for response in responses] == [[11], [12], [13]]
     assert [call.args[0] for call in metric.update.call_args_list] == responses
+
+
+def test_early_grouping_keeps_non_plain_requests_separate():
+    template = SimpleNamespace(_grpo_audio_cache=_RolloutAudioCache(SimpleNamespace(dither=0)))
+    request = dict(messages=[{"role": "user", "content": "<audio>"}], audios=["UklGRw=="])
+    for extra in (dict(audios=["clip.wav"]), dict(chat_template_kwargs={"mix_wav": "mix.wav"}),
+                  dict(data_dict={"audio_augmentation": True}), dict(audios=["UklGRw==", "UklGRw=="])):
+        item = SimpleNamespace(**{**request, **extra})
+        unique, order = _unique_requests(template, [item, item])
+        assert len(unique) == 2 and list(order) == [0, 1]
 
 
 @pytest.mark.parametrize("failure", ["abort", "error", "missing output", "missing logprob"])
