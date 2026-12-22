@@ -1,6 +1,7 @@
 """Native Qwen3-ASR encoder batching and precision-preserving frozen concurrency."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from importlib.metadata import version
 from types import MethodType
 
@@ -8,6 +9,8 @@ import torch
 import torch.nn.functional as F
 from torch.nn.utils.rnn import pad_sequence
 from transformers.modeling_outputs import BaseModelOutput
+
+from .activation_checkpointing import skip_layer_recomputation
 
 
 def _enroll_list(enroll_n_frames, n_utt):
@@ -200,7 +203,7 @@ def _stitch_sep(encoder, hidden_rows, groups):
     return stitched
 
 
-def _encode_batch(encoder, features, lengths, enroll_n_frames=None):
+def _encode_batch(encoder, features, lengths, enroll_n_frames=None, *, skip_frozen_backward=False):
     enrolls = _enroll_list(enroll_n_frames, len(lengths))
     clips, groups = [], []
     for index, length in enumerate(lengths):
@@ -220,12 +223,19 @@ def _encode_batch(encoder, features, lengths, enroll_n_frames=None):
     valid, positions = _padded_rows([len(row) for row in audio_hidden], hidden.shape[1], features.device)
     # Frozen convs leave a plain-ASR hidden state without grad. Checkpointed
     # encoder layers would then skip backward and drop out of the allreduce.
+    recomputation = nullcontext()
     if encoder.training and torch.is_grad_enabled() and not hidden.requires_grad:
-        hidden = hidden.detach().requires_grad_(True)
+        frozen_to_projection = (skip_frozen_backward and encoder.proj1.weight.requires_grad
+                                and not any(parameter.requires_grad for parameter in encoder.layers.parameters()))
+        if frozen_to_projection:
+            recomputation = skip_layer_recomputation(encoder.layers)
+        else:
+            hidden = hidden.detach().requires_grad_(True)
     # SDPA ignores native cu_seqlens. Use a batch dimension to isolate utterances
     # and mask padding, retaining full attention within each enrollment+mixture.
-    for layer in encoder.layers:
-        hidden = layer(hidden, None, valid[:, None, None, :])[0]
+    with recomputation:
+        for layer in encoder.layers:
+            hidden = layer(hidden, None, valid[:, None, None, :])[0]
     hidden = encoder.ln_post(hidden.flatten(0, 1).index_select(0, positions))
     return BaseModelOutput(last_hidden_state=encoder.proj2(encoder.act(encoder.proj1(hidden))))
 
@@ -243,7 +253,7 @@ def _batched_attention(attention, hidden_states, attention_mask):
     return attention.out_proj(hidden.transpose(1, 2).reshape(batch, time, -1))
 
 
-def enable_batched_audio(model):
+def enable_batched_audio(model, *, skip_frozen_backward=False):
     """Batch a trainable or frozen tower; keep weights and native layer checkpointing.
 
     Batching changes BF16 reduction order; it is not bitwise equivalent to the
@@ -278,7 +288,7 @@ def enable_batched_audio(model):
             length <= 0 or length > input_features.shape[-1] for length in lengths
         ):
             raise ValueError("Batched audio requires one positive, in-range length per utterance")
-        return _encode_batch(self, input_features, lengths, enroll_n_frames)
+        return _encode_batch(self, input_features, lengths, enroll_n_frames, skip_frozen_backward=skip_frozen_backward)
 
     def get_audio_features(
         self, input_features, feature_attention_mask=None, audio_feature_lengths=None, enroll_n_frames=None,

@@ -70,6 +70,47 @@ def test_batched_encoder_preserves_outputs_gradients_and_audio_isolation(checkpo
         torch.testing.assert_close(thinker.get_audio_features(features, mask), expected, rtol=0, atol=0)
 
 
+@pytest.mark.parametrize('enroll,train_layer', [(0, False), (0, True), (40, False)])
+def test_checkpointed_audio_needs_backward_only_for_trainable_paths(enroll, train_layer):
+    pytest.importorskip('qwen_asr')
+    from qwen_asr.core.transformers_backend.configuration_qwen3_asr import Qwen3ASRAudioEncoderConfig
+    from qwen_asr.core.transformers_backend.modeling_qwen3_asr import Qwen3ASRAudioEncoder
+    from open_audio_llm.integrations.ms_swift.audio_batching import enable_batched_audio
+    from open_audio_llm.tsasr.sep_token import AudioSepToken
+
+    torch.manual_seed(7)
+    config = Qwen3ASRAudioEncoderConfig(
+        d_model=32, encoder_layers=2, encoder_attention_heads=4,
+        encoder_ffn_dim=64, output_dim=16, downsample_hidden_size=8, n_window=50,
+    )
+    config._attn_implementation = 'sdpa'
+    encoder = Qwen3ASRAudioEncoder(config).train().requires_grad_(False)
+    encoder.proj1.requires_grad_(True)
+    encoder.proj2.requires_grad_(True)
+    encoder.layers[1].requires_grad_(train_layer)
+    encoder.add_module('sep_token', AudioSepToken(config.d_model))
+    thinker = SimpleNamespace(audio_tower=encoder, get_audio_features=None)
+    enable_batched_audio(SimpleNamespace(thinker=thinker), skip_frozen_backward=True)
+    features = torch.randn(2, 128, 100)
+    options = dict(audio_feature_lengths=[80, 100], enroll_n_frames=[0, enroll])
+    expected = thinker.get_audio_features(features.requires_grad_(), **options)
+    expected.square().sum().backward()
+    gradients = {name: param.grad.clone() for name, param in encoder.named_parameters() if param.grad is not None}
+    encoder.zero_grad()
+    encoder.gradient_checkpointing_enable({'use_reentrant': True})
+    calls = []
+    with encoder.layers[1].register_forward_hook(lambda module, *args: calls.append(module.gradient_checkpointing)):
+        actual = thinker.get_audio_features(features.detach(), **options)
+        actual.square().sum().backward()
+    torch.testing.assert_close(actual, expected)
+    assert calls == ([True, True] if enroll or train_layer else [False])
+    assert all(layer.gradient_checkpointing for layer in encoder.layers)
+    assert gradients.keys() == {name for name, param in encoder.named_parameters() if param.grad is not None}
+    for name, param in encoder.named_parameters():
+        if name in gradients:
+            torch.testing.assert_close(param.grad, gradients[name])
+
+
 def test_batched_encoder_matches_serial_sep_and_keeps_sep_grad():
     pytest.importorskip("qwen_asr")
     from qwen_asr.core.transformers_backend.configuration_qwen3_asr import Qwen3ASRAudioEncoderConfig

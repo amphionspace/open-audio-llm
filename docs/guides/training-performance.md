@@ -51,6 +51,21 @@ OAL_PARALLEL_STARTUP=1 bash scripts/stage_training_env.sh run "$ENV_ARCHIVE" "$M
 
 在 legacy 1.7B SEP、单束 Transformers 生成、SDPA 和 ZeRO-1 下，可额外尝试 `GRPO_HF_KV_CACHE=1 GRPO_DECODE_GRAPH_CAPACITY=320`。容量按填充后的提示长度加生成上限计，超出容量的批次继续使用动态缓存。该实验开关为单 token 解码保留显存，首次捕获会增加延迟。启用前用实际批长检查显存、生成序列和训练数值，关闭时去掉 `GRPO_DECODE_GRAPH_CAPACITY`。
 
+## 用空闲显存减少 GRPO 重算
+
+在 legacy 1.7B SEP 上，保持 `--gradient_checkpointing true`、每卡批量和梯度累积不变。需要启用回答投影，适用于本地单次更新的 on-policy 训练。先用原始配置测峰值，再从小预算试起。
+
+```bash
+export GRPO_EFFICIENT_LOGPS=1 GRPO_COMPLETION_LOGITS=1
+export GRPO_ACTIVATION_TOKEN_LAYERS=160000
+```
+
+每次有梯度的策略前向按 `预算 // input_ids.numel()` 计算可以保留激活的末尾文本层数，上限为全部文本层。`input_ids` 包括 padding。例如每卡 96 行、填充到 200 个 token 时，160000 可保留 8 层。长批次自动减少保留层数。生成、参考模型和已关闭重算的层沿用原设置。日志 `efficient_logps/retained_layers` 记录实际跳过重算的层数。设置为 `0` 或移除该变量即可关闭。
+
+预算的单位是填充后 token 数乘层数。显存占用还受上下文长度、模型结构、并行方式和优化器影响。换数据或分布式配置后要重新测，尤其要覆盖长音频和长回答。核对每秒完成训练的回答数、生成 token 数、各卡峰值和分配重试，再决定是否增加预算。
+
+启用 `AUDIO_ENCODER_BATCHING=1` 时，可单独试 `AUDIO_SKIP_FROZEN_BACKWARD=1` 并传 `--vit_gradient_checkpointing false`，避免框架强制给冻结卷积的输出加梯度。只有音频 Transformer 层全部冻结、`proj1` 权重可训练且进入音频层的张量无梯度时，才省去人为添加的输入梯度。音频投影照常训练。批次里有需要梯度的 SEP、卷积或音频层时保留反向传播。回退时移除该环境变量并恢复原来的 `vit_gradient_checkpointing` 设置。
+
 **验证收益**。从 worker 入口开始采样到清理退出，按每卡采样间隔加权后对设备取均值。另列 CPU 预处理、排队、启动、训练和退出耗时。比较吞吐时按实际处理量除以对应窗口的墙钟时间。旧版对照可独立运行或复用留存的同配置结果。核对代码、输入、权重、卡型、卡数、种子和步号，单独标出异机、缓存差异、短对照和数值偏差。启动前的校验仍然执行，训练任务无需等待旧版跑完。
 
 ## 统计口径
