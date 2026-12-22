@@ -70,8 +70,10 @@ def log_rollout_with_meta(original):
     """
 
     def _log_rollout(self, samples):
+        if not self.log_completions:
+            return
         original(self, samples)
-        if not self.log_completions or not samples or not all("grpo_meta" in s.extra for s in samples):
+        if not samples or not all("grpo_meta" in sample.extra for sample in samples):
             return
         from collections import deque
 

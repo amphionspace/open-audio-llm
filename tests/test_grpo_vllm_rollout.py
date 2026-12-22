@@ -1,19 +1,26 @@
+import base64
 import os
 import pickle
 import runpy
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import numpy as np
 import pytest
 import torch
 
 from open_audio_llm.integrations.ms_swift.grpo_vllm_rollout import (
     VllmAudioRolloutEngine,
+    _RolloutAudioCache,
+    _share_rollout_audio,
+    _unique_requests,
     collapse_audio_pads,
     group_prompts,
     install_vllm_rollout,
     policy_weights,
+    share_hf_rollout_inputs,
 )
 
 PAD = 9
@@ -51,13 +58,98 @@ def test_generations_of_one_prompt_share_a_group_in_first_seen_order():
     assert list(group_prompts(items).values()) == [[0, 2], [1], [3]]
 
 
-def test_grouping_keeps_enrollment_boundaries_and_valid_frames_separate():
+@pytest.mark.parametrize("mask_key", ["feature_attention_mask", "input_features_mask"])
+def test_grouping_keeps_enrollment_boundaries_and_valid_frames_separate(mask_key):
     item = encoded([1, PAD], [[0.5] * 10])
     item["enrollment_lengths"] = torch.tensor([[2, 3, 0]])
-    item["feature_attention_mask"] = torch.ones(1, 10)
+    item[mask_key] = torch.ones(1, 10)
     changed_split = dict(item, enrollment_lengths=torch.tensor([[3, 2, 0]]))
-    shorter = dict(item, feature_attention_mask=torch.tensor([[1] * 9 + [0]]))
+    shorter = {**item, mask_key: torch.tensor([[1] * 9 + [0]])}
     assert list(group_prompts([item, changed_split, shorter, item]).values()) == [[0, 3], [1], [2]]
+
+
+def test_rollout_decodes_only_inline_audio_once_per_sample_rate(tmp_path):
+    cache = _RolloutAudioCache(None)
+    load = Mock(return_value=np.ones(3))
+    audio = base64.b64encode(b"RIFF\x00\x00\x00\x00WAVE").decode()
+    cache.decode(load, audio, 16000)[0] = 0
+    assert cache.decode(load, audio, 16000).tolist() == [1, 1, 1]
+    cache.decode(load, audio, 8000)
+    assert load.call_count == 2
+    for _ in range(2):
+        cache.decode(load, str(tmp_path / "sample.wav"), 16000)
+    assert load.call_count == 4
+
+
+def test_rollout_skips_path_probes_only_for_long_inline_wavs():
+    cache = _RolloutAudioCache(None)
+    load = Mock(return_value=np.ones(3))
+    with patch("os.path.exists", return_value=True) as exists:
+        for _ in range(2):
+            cache.decode(load, "UklGR" + "A" * 2000, 16000)
+        exists.assert_not_called()
+        for _ in range(2):
+            cache.decode(load, "UklGR-local.wav", 16000)
+    assert load.call_count == 3
+
+
+def test_rollout_mels_match_waveform_and_options_and_isolate_rows():
+    extractor = Mock(dither=0, hop_length=160, return_value={"input_features": torch.ones(2)})
+    cache = _RolloutAudioCache(extractor)
+    assert cache.hop_length == 160
+    waveform = np.ones(200, dtype=np.float32)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(lambda audio: cache([audio], return_tensors="pt"), [waveform.copy() for _ in range(8)]))
+    assert extractor.call_count == 1
+    results[0]["input_features"].zero_()
+    assert results[1]["input_features"].tolist() == [1, 1]
+    cache([waveform], return_tensors="pt", padding=True)
+    waveform[0] = 0
+    cache([waveform], return_tensors="pt")
+    assert extractor.call_count == 3
+    extractor.dither = 0.01
+    cache([waveform], return_tensors="pt")
+    cache([waveform], return_tensors="pt")
+    assert extractor.call_count == 5
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_hf_rollout_transfers_cached_mel_once_to_the_rank_device(enabled):
+    source = Mock()
+    source.to.return_value = torch.ones(3)
+    source.clone.return_value = torch.ones(3)
+    extractor = Mock(dither=0, side_effect=lambda *args, **kwargs: {
+        "input_features": source, "attention_mask": torch.ones(3),
+    })
+    cache = _RolloutAudioCache(extractor, keep_on_device=enabled)
+    for _ in range(2):
+        output = cache([np.zeros(8)], device="cuda:2", return_tensors="pt")
+        assert output["attention_mask"].device.type == "cpu"
+    assert extractor.call_count == 1
+    if enabled:
+        source.to.assert_called_once_with("cuda:2")
+    else:
+        source.to.assert_not_called()
+
+
+def test_rollout_mels_are_released_after_failures_and_success():
+    extractor = Mock(dither=0, side_effect=[ValueError("invalid audio"), {"input_features": torch.ones(1)}])
+    training = SimpleNamespace(feature_extractor=extractor, _grpo_audio_cache=None)
+    rollout = SimpleNamespace(feature_extractor=extractor, _grpo_audio_cache=None)
+
+    def generate(waveform):
+        rollout._grpo_audio_cache([waveform], return_tensors="pt")
+        return training._grpo_audio_cache([waveform], return_tensors="pt")
+
+    trainer = SimpleNamespace(template=training, _generate_and_score_completions=generate)
+    _share_rollout_audio(trainer, rollout)
+    waveform = np.ones(200)
+    with pytest.raises(ValueError, match="invalid audio"):
+        trainer._generate_and_score_completions(waveform)
+    assert training._grpo_audio_cache is rollout._grpo_audio_cache is None
+    assert trainer._generate_and_score_completions(waveform)["input_features"].item() == 1
+    assert extractor.call_count == 2
+    assert training._grpo_audio_cache is rollout._grpo_audio_cache is None
 
 
 @pytest.mark.parametrize("native", [False, True])
@@ -124,6 +216,7 @@ def test_rollout_defaults_use_the_expanded_prompt_length(rollout_engine):
     params = [call.args[1][0] for call in engine.llm.generate.call_args_list]
     assert params[0] == params[1]
     assert params[0].structured_outputs is None
+    assert not params[0].detokenize
     assert params[0].seed is None
     assert [param.max_tokens for param in params] == [28, 28, 7, 0]
     assert params[-1].repetition_penalty == 0.0
@@ -141,11 +234,13 @@ def test_rollout_keeps_request_sampling_controls_for_each_group(rollout_engine):
         SimpleNamespace(prompt_token_ids=[1, PAD], outputs=[completion, completion]),
         SimpleNamespace(prompt_token_ids=[2, PAD], outputs=[completion]),
     ]
-    config = RequestConfig(seed=0, frequency_penalty=0.4, presence_penalty=-0.5, structured_outputs_regex="yes|no")
+    config = RequestConfig(seed=0, frequency_penalty=0.4, presence_penalty=-0.5, structured_outputs_regex="yes|no",
+                           stop=["END"])
     engine.infer([{}, {}, {}], config)
     params = engine.llm.generate.call_args.args[1]
     assert [param.n for param in params] == [2, 1]
     for param in params:
+        assert param.detokenize and param.stop == ["END"]
         assert param.bad_words == ["<|audio_start|>", "<|audio_end|>", "<|audio_pad|>"]
         assert param.structured_outputs.regex == "yes|no"
         assert param.seed == 0
@@ -154,9 +249,17 @@ def test_rollout_keeps_request_sampling_controls_for_each_group(rollout_engine):
     assert params[0].structured_outputs is not params[1].structured_outputs
 
 
-def test_rollout_metrics_follow_request_order_after_grouping(rollout_engine):
+@pytest.mark.parametrize("early_group", [False, True])
+def test_rollout_metrics_follow_request_order_after_grouping(rollout_engine, early_group):
+    from swift.infer_engine.protocol import RolloutInferRequest
+
     engine = rollout_engine
-    items = [{"input_ids": [token, PAD], "template_inputs": None} for token in (1, 2, 1)]
+    tokens = (1, 2, 1)
+    requests = [RolloutInferRequest(messages=[{"role": "user", "content": str(token)}], audios=["UklGRw=="],
+                                   uuid=str(index)) for index, token in enumerate(tokens)]
+    engine.hf_engine.template._grpo_audio_cache = _RolloutAudioCache(SimpleNamespace(dither=not early_group))
+    engine.hf_engine.template.tokenizer.backend_tokenizer.model.dropout = None
+    items = [{"input_ids": [token, PAD], "template_inputs": token} for token in (tokens[:2] if early_group else tokens)]
     engine.hf_engine._batch_encode.return_value = items, None
     engine._audio_embeddings = Mock(return_value=[torch.zeros(1, 4)] * 2)
     engine.tokenizer.convert_ids_to_tokens = str
@@ -169,9 +272,47 @@ def test_rollout_metrics_follow_request_order_after_grouping(rollout_engine):
         SimpleNamespace(prompt_token_ids=[2, PAD], outputs=[completion(12)]),
     ]
     metric = Mock()
-    responses = engine.infer([{}, {}, {}], metrics=[metric])
+    responses = engine.infer(requests, metrics=[metric])
+    engine.hf_engine._batch_encode.assert_called_once_with(requests[:2] if early_group else requests, strict=True)
+    decoded = engine.hf_engine.template.decode_generate_ids.call_args_list
+    assert {call.args[0][0]: call.kwargs["template_inputs"] for call in decoded} == {11: 1, 12: 2, 13: 1}
     assert [response.choices[0].token_ids for response in responses] == [[11], [12], [13]]
     assert [call.args[0] for call in metric.update.call_args_list] == responses
+
+
+def test_hf_rollout_restores_independent_rows_and_preserves_non_strict_errors():
+    template = SimpleNamespace(_grpo_audio_cache=None, feature_extractor=SimpleNamespace(dither=0))
+    requests = [SimpleNamespace(messages=[{"role": "user", "content": text}], audios=["UklGRw=="])
+                for text in ("first", "second", "first")]
+    encoded = [{"template_inputs": ["first"], "input_features": torch.ones(2)}, {"template_inputs": ["second"]}]
+    encode = Mock(return_value=(encoded, []))
+    engine = SimpleNamespace(template=template, _batch_encode=encode)
+    trainer = SimpleNamespace(template=template, engine=engine,
+                              _generate_and_score_completions=lambda strict: engine._batch_encode(requests, strict))
+    share_hf_rollout_inputs(trainer)
+    rows, errors = trainer._generate_and_score_completions(True)
+    encode.assert_called_once_with(requests[:2], strict=True)
+    assert not errors and [row["template_inputs"][0] for row in rows] == ["first", "second", "first"]
+    rows[0]["input_features"].zero_()
+    rows[0]["template_inputs"].clear()
+    assert rows[2]["input_features"].sum() == 2 and rows[2]["template_inputs"] == ["first"]
+    encode.return_value = (encoded, [(1, ValueError("bad audio"))])
+    assert trainer._generate_and_score_completions(False) is encode.return_value
+    encode.assert_called_with(requests, strict=False)
+
+
+def test_early_grouping_keeps_non_plain_requests_separate():
+    template = SimpleNamespace(_grpo_audio_cache=_RolloutAudioCache(SimpleNamespace(dither=0)))
+    request = dict(messages=[{"role": "user", "content": "<audio>"}], audios=["UklGRw=="])
+    for extra in (dict(audios=["clip.wav"]), dict(chat_template_kwargs={"mix_wav": "mix.wav"}),
+                  dict(data_dict={"audio_augmentation": True}), dict(audios=["UklGRw==", "UklGRw=="])):
+        item = SimpleNamespace(**{**request, **extra})
+        unique, order = _unique_requests(template, [item, item])
+        assert len(unique) == 2 and list(order) == [0, 1]
+    template.tokenizer = SimpleNamespace(backend_tokenizer=SimpleNamespace(model=SimpleNamespace(dropout=0.1)))
+    item = SimpleNamespace(**request)
+    unique, order = _unique_requests(template, [item, item])
+    assert len(unique) == 2 and list(order) == [0, 1]
 
 
 @pytest.mark.parametrize("failure", ["abort", "error", "missing output", "missing logprob"])

@@ -9,7 +9,7 @@ reloaded from the policy whenever the optimizer has stepped.
 The engine replaces ms-swift's ``TransformersEngine`` (``trainer.engine``) and keeps its
 ``infer`` contract: one ``ChatCompletionResponse`` per request, with token ids, sampled-token
 logprobs and the finish reason. Identical prompts (a GRPO group) become one vLLM request with
-``n`` samples, so their prefill is shared.
+``n`` samples and share the audio embedding from the policy.
 """
 
 from __future__ import annotations
@@ -18,8 +18,12 @@ import hashlib
 import logging
 import os
 from collections import OrderedDict
+from concurrent.futures import Future
+from copy import deepcopy
 from importlib.metadata import version
+from threading import Lock
 
+import numpy as np
 import torch
 
 from open_audio_llm.constants import (
@@ -37,6 +41,79 @@ AUDIO_TOKENS = ("<|audio_start|>", "<|audio_end|>", AUDIO_PAD)  # never valid in
 AUDIO_PREFIXES = ("thinker.audio_tower.", "model.audio_tower.", "model.multi_modal_projector.")
 # Activation-checkpoint wrappers rename parameters; vLLM expects checkpoint names.
 WRAPPER_PREFIXES = ("_checkpoint_wrapped_module.",)
+
+
+def _inline_wav(value):
+    """Match the ms-swift path length heuristic before probing a possible local filename."""
+    return isinstance(value, str) and value.startswith("UklGR") and (len(value) > 2000 or not os.path.exists(value))
+
+
+class _RolloutAudioCache:
+    """Share immutable waveform decodes and deterministic Whisper features for one generation batch."""
+
+    def __init__(self, extractor, *, keep_on_device=False):
+        self.extractor = extractor
+        self.keep_on_device = keep_on_device
+        self.pending = {}
+        self.lock = Lock()
+
+    def __getattr__(self, name):
+        return getattr(self.extractor, name)
+
+    def _once(self, key, compute):
+        with self.lock:
+            future = self.pending.get(key)
+            owner = future is None
+            if owner:
+                future = self.pending[key] = Future()
+        if owner:
+            try:
+                future.set_result(compute())
+            except BaseException as error:
+                future.set_exception(error)
+                raise
+        return future.result()
+
+    def decode(self, load_audio, value, sampling_rate):
+        if isinstance(value, bytes) or _inline_wav(value):
+            key = ("wav", sampling_rate, value)
+            return self._once(key, lambda: load_audio(value, sampling_rate=sampling_rate)).copy()
+        return load_audio(value, sampling_rate=sampling_rate)
+
+    def __call__(self, audios, **kwargs):
+        def extract():
+            result = self.extractor(audios, **kwargs)
+            device = kwargs.get("device")
+            if (self.keep_on_device and kwargs.get("return_tensors") == "pt" and device
+                    and torch.device(device).type == "cuda"):
+                result["input_features"] = result["input_features"].to(device)
+            return result
+
+        if (len(audios) != 1 or not isinstance(audios[0], np.ndarray) or audios[0].ndim != 1
+                or getattr(self.extractor, "dither", 0) or kwargs.get("return_tensors") != "pt"):
+            return extract()
+        waveform = audios[0]
+        key = ("mel", waveform.dtype.str, waveform.tobytes(), tuple(sorted(kwargs.items())))
+        result = self._once(key, extract)
+        return {name: tensor.clone() for name, tensor in result.items()}
+
+
+def _share_rollout_audio(trainer, rollout_template):
+    template = trainer.template
+    if not hasattr(template, "_grpo_audio_cache") or template.feature_extractor is not rollout_template.feature_extractor:
+        return
+    generate = trainer._generate_and_score_completions
+
+    def generate_with_shared_audio(inputs):
+        cache = _RolloutAudioCache(template.feature_extractor,
+                                   keep_on_device=getattr(rollout_template, "_grpo_kv_cache", False))
+        template._grpo_audio_cache = rollout_template._grpo_audio_cache = cache
+        try:
+            return generate(inputs)
+        finally:
+            template._grpo_audio_cache = rollout_template._grpo_audio_cache = None
+
+    trainer._generate_and_score_completions = generate_with_shared_audio
 
 
 def rollout_audio_token_ids(tokenizer, *, model_type=None) -> list[int]:
@@ -68,7 +145,7 @@ def prompt_key(encoded: dict) -> str:
     features = encoded.get("input_features")
     if features is not None:
         digest.update(features.detach().cpu().contiguous().float().numpy().tobytes())
-    for key in ("feature_attention_mask", "enrollment_lengths"):
+    for key in ("feature_attention_mask", "input_features_mask", "enrollment_lengths"):
         if encoded.get(key) is not None:
             digest.update(key.encode())
             digest.update(torch.as_tensor(encoded[key]).cpu().numpy().tobytes())
@@ -76,10 +153,55 @@ def prompt_key(encoded: dict) -> str:
     return digest.hexdigest()
 
 
-def group_prompts(encoded: list[dict]) -> "OrderedDict[str, list[int]]":
+def _unique_requests(template, requests):
+    """Collapse deterministic, plain ASR requests before template rendering, retaining request order."""
+    cache = getattr(template, "_grpo_audio_cache", None)
+    if not isinstance(cache, _RolloutAudioCache) or getattr(cache, "dither", 0):
+        return requests, range(len(requests))
+    backend = getattr(getattr(template, "tokenizer", None), "backend_tokenizer", None)
+    if getattr(getattr(backend, "model", None), "dropout", None):
+        return requests, range(len(requests))
+    unique, order, seen = [], [], {}
+    for request in requests:
+        audios = getattr(request, "audios", None)
+        messages = getattr(request, "messages", None)
+        if (not audios or len(audios) != 1 or not _inline_wav(audios[0]) or not messages
+                or any(not isinstance(message, dict) or set(message) != {"role", "content"}
+                       or not all(isinstance(value, str) for value in message.values()) for message in messages)
+                or any(value is not None and not (isinstance(value, (dict, list)) and not value)
+                       for key, value in vars(request).items() if key not in {"audios", "messages", "uuid"})):
+            return requests, range(len(requests))
+        key = (audios[0], tuple((message["role"], message["content"]) for message in messages))
+        if key not in seen:
+            seen[key] = len(unique)
+            unique.append(request)
+        order.append(seen[key])
+    return unique, order
+
+
+def share_hf_rollout_inputs(trainer):
+    """Render duplicate HF requests once while preserving the original generation batch shape."""
+    engine = trainer.engine
+    _share_rollout_audio(trainer, engine.template)
+    encode = engine._batch_encode
+
+    def encode_batch(infer_requests, strict):
+        if not strict:
+            return encode(infer_requests, strict=strict)
+        unique, order = _unique_requests(engine.template, infer_requests)
+        rendered, errors = encode(unique, strict=True)
+        if len(unique) == len(infer_requests):
+            return rendered, errors
+        return [deepcopy(rendered[index]) for index in order], errors
+
+    engine._batch_encode = encode_batch
+
+
+def group_prompts(encoded: list[dict], order=None) -> "OrderedDict[str, list[int]]":
     groups: OrderedDict[str, list[int]] = OrderedDict()
-    for index, item in enumerate(encoded):
-        groups.setdefault(prompt_key(item), []).append(index)
+    keys = [prompt_key(item) for item in encoded]
+    for index, position in enumerate(range(len(keys)) if order is None else order):
+        groups.setdefault(keys[position], []).append(index)
     return groups
 
 
@@ -220,9 +342,11 @@ class VllmAudioRolloutEngine:
         if template.use_model:
             template.model = self.hf_engine.model
         template.set_mode("transformers")
-        encoded, _ = self.hf_engine._batch_encode(infer_requests, strict=True)
-        template_inputs = [item.pop("template_inputs") for item in encoded]
-        groups = group_prompts(encoded)
+        unique, order = _unique_requests(template, infer_requests)
+        rendered, _ = self.hf_engine._batch_encode(unique, strict=True)
+        contexts = [item.pop("template_inputs") for item in rendered]
+        groups = group_prompts(rendered, order)
+        encoded = [rendered[position] for position in order]
         firsts = [indices[0] for indices in groups.values()]
         embeddings = self._audio_embeddings([encoded[i] for i in firsts])
         prompts, params = [], []
@@ -249,6 +373,7 @@ class VllmAudioRolloutEngine:
                 min_p=request_config.min_p or 0.0,
                 repetition_penalty=request_config.repetition_penalty if request_config.repetition_penalty is not None else 1.0,
                 stop=request_config.stop or None,
+                detokenize=bool(request_config.stop),
                 max_tokens=max_tokens,
                 logprobs=0,
                 skip_special_tokens=False,
@@ -276,7 +401,7 @@ class VllmAudioRolloutEngine:
                      "bytes": None, "top_logprobs": []}
                     for t, lp in kept
                 ]}
-                text = template.decode_generate_ids(token_ids, template_inputs=template_inputs[index])
+                text = template.decode_generate_ids(token_ids, template_inputs=contexts[order[index]])
                 results[index] = ChatCompletionResponse(
                     model="vllm-rollout",
                     choices=[ChatCompletionResponseChoice(
@@ -325,4 +450,6 @@ def install_vllm_rollout(trainer, options: dict) -> VllmAudioRolloutEngine:
         return rollout(inputs)
 
     trainer._rollout_samples = rollout_with_current_weights
+    if hasattr(trainer, "template"):
+        _share_rollout_audio(trainer, engine.hf_engine.template)
     return engine

@@ -17,12 +17,126 @@ Rows that do not share a prompt, audio and per-row extras fall back to ms-swift'
 from __future__ import annotations
 
 import os
+from contextlib import nullcontext
+from itertools import chain
 
 import torch
 from trl.trainer.utils import selective_log_softmax
 
 # Model inputs that are one per row and must agree across the packed rows.
 _PER_ROW = ("input_features", "feature_attention_mask", "enroll_n_frames", "catalog_task")
+_AUDIO_MODULES = ("audio_tower", "multi_modal_projector")
+
+
+def _audio_state(policy, reference):
+    return tuple((id(value), value._version, value.requires_grad, value.device, value.dtype)
+                 for model in (policy, reference) for name in _AUDIO_MODULES
+                 for module in (getattr(model.model, name),) for value in chain(module.parameters(), module.buffers()))
+
+
+def _native_asr(model):
+    return (type(model).__module__ == "transformers.models.qwen3_asr.modeling_qwen3_asr"
+            and type(model).__name__ == "Qwen3ASRForConditionalGeneration")
+
+
+def _matching_audio(policy, reference):
+    """Check both frozen paths after checkpoint loading and device placement."""
+    if not _native_asr(policy) or type(policy) is not type(reference):
+        return False
+    config = policy.model.audio_tower.config
+    other = reference.model.audio_tower.config
+    if (config.to_dict() != other.to_dict() or config._attn_implementation != other._attn_implementation
+            or any(getattr(config, key, 0) for key in ("dropout", "attention_dropout", "activation_dropout"))):
+        return False
+    for name in _AUDIO_MODULES:
+        left, right = getattr(policy.model, name), getattr(reference.model, name)
+        if type(left) is not type(right):
+            return False
+        student = dict(left.named_parameters()) | dict(left.named_buffers())
+        teacher = dict(right.named_parameters()) | dict(right.named_buffers())
+        if student.keys() != teacher.keys() or any(
+            value.requires_grad or teacher[key].requires_grad or value.device != teacher[key].device
+            or value.dtype != teacher[key].dtype or not torch.equal(value, teacher[key])
+            for key, value in student.items()
+        ):
+            return False
+    return True
+
+
+def _audio_hook(trainer, model, inputs, batch, state):
+    """Keep reference projections on their GRPO micro-batch until the policy consumes them."""
+    features = inputs.get("input_features")
+    mask = inputs.get("input_features_mask")
+    if (features is None or mask is None or features.requires_grad or features.is_inference() or mask.is_inference()
+            or set(inputs) - {"input_ids", "attention_mask", "input_features", "input_features_mask",
+                              "use_cache", "logits_to_keep"}):
+        return nullcontext()
+    versions = features._version, mask._version
+    if model is trainer.ref_model and not torch.is_grad_enabled():
+        def capture(module, args, output):
+            batch._reference_audio = features, mask, versions, output.detach()
+
+        return model.model.multi_modal_projector.register_forward_hook(capture)
+    cached = getattr(batch, "_reference_audio", None)
+    if cached is None or getattr(model, "module", model) is not trainer.model or not torch.is_grad_enabled():
+        return nullcontext()
+    del batch._reference_audio
+    if (features is not cached[0] or mask is not cached[1] or versions != cached[2]
+            or state != _audio_state(trainer.model, trainer.ref_model)):
+        return nullcontext()
+
+    def inject(module, args, kwargs):
+        audio = cached[3]
+        ids = kwargs["input_ids"]
+        embeds = module.get_input_embeddings()(ids)
+        placeholders = module.get_placeholder_mask(ids, inputs_embeds=embeds, audio_features=audio)
+        kwargs.update(input_features=None, input_features_mask=None,
+                      inputs_embeds=embeds.masked_scatter(placeholders, audio.to(embeds)))
+        trainer._metrics["train"]["efficient_logps/shared_audio"].append(1.0)
+        return args, kwargs
+
+    return trainer.model.model.register_forward_pre_hook(inject, with_kwargs=True)
+
+
+def _supports_completion_logits(trainer, model, inputs):
+    base = getattr(model, "module", model)
+    if _native_asr(base):
+        return not trainer.args.deepspeed and "input_features_mask" in inputs
+    if (type(base).__module__ != "qwen_asr.core.transformers_backend.modeling_qwen3_asr"
+            or type(base).__name__ != "Qwen3ASRForConditionalGeneration" or "feature_attention_mask" not in inputs):
+        return False
+    if not trainer.args.deepspeed:
+        return True
+    plugin = getattr(trainer.accelerator.state, "deepspeed_plugin", None)
+    return getattr(plugin, "zero_stage", None) == 1
+
+
+def _completion_logps(model, inputs, mask, temperature, entropy_fn=None):
+    """Project only the hidden states predicting supervised tokens, in ms-swift mask order."""
+    width = mask.shape[1]
+    rows, columns = mask.nonzero(as_tuple=True)
+    if not len(rows) or width >= inputs["input_ids"].shape[1]:
+        return None
+
+    def select(module, args):
+        hidden = args[0][:, -(width + 1):-1]
+        return (hidden[rows, columns].unsqueeze(0),)
+
+    base = getattr(model, "module", model)
+    decoder = getattr(base, "thinker", base)
+    kwargs = dict(inputs, use_cache=False)
+    if decoder is base:
+        kwargs["logits_to_keep"] = width + 1
+    with decoder.lm_head.register_forward_pre_hook(select):
+        logits = model(**kwargs).logits
+    logits.div_(temperature)
+    tokens = inputs["input_ids"][:, -width:][rows, columns]
+
+    def restore(values):
+        return values.new_zeros(mask.shape).index_put((rows, columns), values.flatten())
+
+    logps = selective_log_softmax(logits, tokens.unsqueeze(0))
+    return restore(logps), restore(entropy_fn(logits)) if entropy_fn else None
 
 
 def pack_shared_prefix(model_inputs: dict, logits_to_keep: int, dtype: torch.dtype):
@@ -100,6 +214,8 @@ def install_efficient_logps(trainer) -> None:
     original_local = trainer._get_logps_via_local_forward
     original_logps = trainer._get_per_token_logps_and_entropies
     verify = [int(os.environ.get("GRPO_EFFICIENT_LOGPS_VERIFY", "0"))]
+    audio_state = None
+    completion_logits = os.environ.get("GRPO_COMPLETION_LOGITS") == "1"
 
     def log(name, value):
         trainer._metrics["train"][f"efficient_logps/{name}"].append(value)
@@ -109,13 +225,35 @@ def install_efficient_logps(trainer) -> None:
         from swift.rlhf_trainers.utils import entropy_from_logits
 
     def per_token_logps(model, model_inputs, grpo_batch, compute_entropy=False, origin_data=None):
+        nonlocal audio_state
         on_policy = not trainer.old_policy() and not getattr(trainer, "kl_in_reward", False)
         if (on_policy and model is trainer.model and trainer.ref_model is not None
                 and not torch.is_grad_enabled() and trainer.model.training):
             log("old_policy_forward_skipped", 1.0)
             return None, None
-        return original_logps(model, model_inputs, grpo_batch, compute_entropy=compute_entropy,
-                              origin_data=origin_data)
+        context = nullcontext()
+        if on_policy and trainer.model.training and "input_features_mask" in model_inputs:
+            if audio_state is None:
+                audio_state = ()
+                if (not trainer.dynamic_num_samples and trainer.template.sequence_parallel_size == 1
+                        and not trainer.args.deepspeed and not trainer.args.sync_ref_model
+                        and not getattr(trainer, "is_fsdp_enabled", False)
+                        and _matching_audio(trainer.model, trainer.ref_model)):
+                    audio_state = _audio_state(trainer.model, trainer.ref_model)
+            if audio_state:
+                context = _audio_hook(trainer, model, model_inputs, grpo_batch, audio_state)
+        with context:
+            if (completion_logits and on_policy and trainer.model.training and not trainer.dynamic_num_samples
+                    and not trainer.template.padding_free and trainer.template.sequence_parallel_size == 1
+                    and not getattr(trainer, "is_fsdp_enabled", False)
+                    and _supports_completion_logits(trainer, model, model_inputs)):
+                result = _completion_logps(model, model_inputs, grpo_batch.completion_mask, trainer.temperature,
+                                           entropy_from_logits if compute_entropy else None)
+                if result is not None:
+                    log("completion_logits", 1.0)
+                    return result
+            return original_logps(model, model_inputs, grpo_batch, compute_entropy=compute_entropy,
+                                  origin_data=origin_data)
 
     def local_forward(model, model_inputs, logits_to_keep, input_ids, compute_entropy=False):
         dtype = next(model.parameters()).dtype

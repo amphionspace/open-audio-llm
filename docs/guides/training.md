@@ -18,6 +18,14 @@ ACP 提交 SFT 或 GRPO 前会静态检查训练器能否在 Swift 解析参数�
 
 使用项目内置的 GRPO rollout 时，数据配置中的 `rollout.engine` 设为 `vllm`，训练参数 `--use_vllm` 保持 `false`，避免同时启动 ms-swift 自带的 rollout。两种模式都会在启动训练前检查 `runtime.python` 中的 vLLM 版本，即使配方省略了 `task.backend`。
 
+使用 `grpo` 采样计划时，DataLoader 在一批内只渲染一次重复的采样位置，每条回答仍有独立的消息和标签。内置 vLLM 对消息和单段内嵌 WAV 都相同、没有额外参数的普通 ASR 请求只编码一次模板，按原顺序分配独立采样结果。训练时仍逐条编码回答。Qwen3-ASR 模板在同一轮生成与训练编码之间复用内嵌 WAV 的解码结果和相同波形的 Mel 特征。启用 `dither` 时逐条编码并重新提取 Mel。缓存随本轮编码结束而释放。
+
+原生 Transformers 5 Qwen3-ASR 在 `GRPO_EFFICIENT_LOGPS=1` 下，如果策略和参考模型的音频塔与连接层参数完全相同、冻结且没有 dropout，策略前向可以复用同一微批的参考音频投影，命中时记录 `efficient_logps/shared_audio`。输入变化、权重更新或解冻时重新计算。动态采样数、序列并行、DeepSpeed 和 FSDP 不使用此优化。
+
+原生 Qwen3-ASR 和旧版 `qwen-asr` 都可显式设置 `GRPO_COMPLETION_LOGITS=1`。批内提示长度差距大时，按 `completion_mask` 选取预测回答的隐藏状态，再计算词表分数，降低显存峰值。命中时记录 `efficient_logps/completion_logits`。需同时开启 `GRPO_EFFICIENT_LOGPS=1`，使用带 padding 的单次策略更新。DeepSpeed 仅支持旧版 `qwen-asr` 的 ZeRO-1。动态采样数、序列并行和 FSDP 沿用原路径。投影矩阵形状变化可能影响 BF16 舍入和后续随机采样。
+
+调优短音频 GRPO 时，先固定卡数、`--num_generations` 和每次更新的回答总数。显存充足时，可将 `--per_device_train_batch_size` 从 8 提到 16，同时将 `--gradient_accumulation_steps` 从 2 降到 1。也可试用 `--gradient_checkpointing false` 和 `--vit_gradient_checkpointing false` 减少反向传播时的重算。用长音频和最长回答检查显存峰值，再比较预热后的端到端回答数/秒。微批变化可能影响浮点舍入和后续采样。
+
 两端使用同一份模型、`--model_type audio_llm` 和 `--truncation_strategy delete`。调大上下文时，同时修改两端的 `--max_length` 和服务端的 `--vllm_max_model_len`，为展开后的音频和生成内容预留空间。
 
 通用 Audio-LLM 的 `qwen3asr` 音频塔在上述环境中使用 Transformers 原生编码器，无需安装 `qwen-asr`。添加独立连接层时，Qwen3-ASR 和 Qwen3-Omni 音频塔都输出原始 `d_model` 维特征，连接层的 `input_dim` 应与它一致。
@@ -84,7 +92,7 @@ Qwen3-ASR（`--model_type amphion_asr_1.7b`）用 `--reward_funcs qwen3_asr_accu
     - 奖励 `qwen3_asr_context` 只给这些 prompt 计分：先把输出和参考答案按单位对齐，再到每个目标所在的位置读输出。写对记 +1，写成 `alt` 记 −1，其他记 0，最后按目标取平均。
     - 其余 prompt 返回 None，不计分。
     - 只在目标所在的位置读，是因为说明原话会重复这个字（“织是纺织的织”）；只查“输出里有没有这个字”，转写说明本身就会被算成改对。
-  - 开启 `--log_completions` 时，`completions.jsonl` 和 W&B 表多一列 `grpo_meta`（JSON 字符串），记录每条 prompt 的来历，供事后按计划、来源或混音方式切分 rollout：
+  - 关闭 `--log_completions` 时跳过日志专用的提示重编码与跨卡文本收集。开启时，`completions.jsonl` 和 W&B 表多一列 `grpo_meta`（JSON 字符串），记录每条 prompt 的来历，供事后按计划、来源或混音方式切分 rollout。
     - `origin`：`replay` 或挖掘计划（`<任务目录>/<计划名>`）；
     - `source`、`record_id`、`draw`：来源、记录和抽样三元组，可用 `draw` 复现同一段音频；
     - `task`、`target_empty`：任务和参考是否为空；
@@ -98,7 +106,8 @@ Qwen3-ASR（`--model_type amphion_asr_1.7b`）用 `--reward_funcs qwen3_asr_accu
   - `--use_vllm` 保持 `false`。
   - 进程内 vLLM 使用 `--seed` 加全局 rank 作为随机种子。`--temperature` 取值为 `0.01` 到 `2.0`（含边界）；温度为零时无法成组随机采样，更小的正温度会被 vLLM 0.32 调高，与训练计算概率时的温度不一致。
   - 建议加 `--log_rollout_offpolicy_metrics true`，记录 rollout 与策略的偏离。
-  - 默认的 transformers rollout 在 Qwen3-ASR 上以 `use_cache=False` 生成，因为模型配置里 `text_config.use_cache=false`。
+  - 旧版 `qwen-asr` 的 Transformers rollout 默认沿用模型配置。若 `text_config.use_cache=false`，生成每个 token 都会重算前缀。省略 `rollout` 且 `--use_vllm false` 时可设 `GRPO_HF_KV_CACHE=1`，仅在本地生成时启用 KV cache、只投影最后一个位置。训练和参考前向保持原有缓存设置。BF16 随机采样可能与关闭缓存时不同，复现实验时固定该开关。多卡、长音频和长回答需单独检查 KV cache 的显存占用。
+  - 开启该开关后，本轮生成和训练编码共享音频预处理和确定性的提示分词。配合 `AUDIO_FEATURE_DEVICE=cuda` 时，Mel 缓存在当前 rank 的 GPU 上，减少重复传输，会额外占用显存。严格模式下，完全相同的普通单段 WAV 请求只渲染一次，再按原顺序恢复每条回答的独立输入。默认 `Qwen2TokenizerFast` 批量解码未结束回答的末尾 20 个生成 token，按原规则匹配停止字符串。自定义停止条件、按 token ID 停止或启用文本清理时沿用原实现。
   - 2026-11-02 的检查：
     - 同一权重下贪心输出 77/80 条与 transformers 逐 token 相同，不同的 3 条都是 TS 长输出。
     - 采样 token 的 logprob 与策略 teacher forcing 平均绝对差 0.003。
