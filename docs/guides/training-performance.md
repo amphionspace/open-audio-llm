@@ -14,6 +14,45 @@ Catalog SFT 默认开启 `--performance_logging true`。计数来自真正进入
 
 原生 Qwen3-ASR 脚本可以用 `PERFORMANCE_LOGGING=false` 关闭性能日志。直接调用 Catalog SFT 入口时使用 `--performance_logging false`。
 
+## 缩短四卡训练的启动时间
+
+这些开关默认关闭，可独立使用。先按正常流程完成数据、模型来源和配置检查。以下示例适用于 Linux 单机、同一套 Python 和 CUDA 依赖、不可变的本地目录式 checkpoint。多机运行时，每台机器都需要自己的临时目录和启动进程。
+
+**在 CPU 上准备**。用训练所用的 Conda 环境和代码版本打包。环境包包含 Python、动态库和包文件，需要 GNU tar、zstd 和 sha256sum。它不会包含驱动、系统工具或仓库源码。运行时照常设置 `PYTHONPATH`，另行提供外部工具。每次更新依赖或模型后重建对应产物。
+
+```bash
+bash scripts/stage_training_env.sh pack "$CONDA_PREFIX" "$ENV_ARCHIVE"
+bash scripts/stage_training_env.sh manifest "$MODEL" > model.sha256
+python -m open_audio_llm.data.prepared_streams --config "$REPLAY_CONFIG" \
+  --directory "$STREAMS" --world-size 4 > streams.json
+```
+
+`ENV_ARCHIVE` 和 `STREAMS` 都应指向新目录。最后一个命令仅用于 CE + KL，按 `parameters.ce_data` 和 `parameters.replay_data` 构建数据集，按原顺序将第一个 epoch 的全局批次计划拆给各 rank。后续 epoch 仍由采样器生成。训练时仍需要访问原始音频、索引和配置。准备和训练之间不要更换代码、数据或依赖。重新生成快照时同步更新摘要。
+
+环境包包含可执行代码，数据快照使用 pickle。只使用本人或可信构建任务生成的产物。将 `model.sha256`、环境包的 `SHA256SUMS` 和 `streams.json` 通过可信渠道固定在提交清单中，启动前核验。不可从未知快照目录读取摘要后直接信任。训练端在反序列化前核对各文件摘要，并检查配置、声明、清单大小和修改时间、world size 及采样签名。
+
+**CE + KL 回放**。在配置 `parameters` 下设置 `parallel_startup: true`，让两路数据与模型加载并行。未配置对话流时，提前启动加载器预取数据，与冻结音频塔 CUDA Graph 预热重叠。学生和教师各自加载，`MODEL` 指向 `parameters.init_model`。无需快照时同时省略最后两个参数。
+
+```bash
+bash scripts/stage_training_env.sh run "$ENV_ARCHIVE" "$MODEL" model.sha256 \
+  -m torch.distributed.run --standalone --nproc_per_node=4 \
+  runs/ts-overlap-20261119/scripts/ctx_kl_train.py \
+  --config "$REPLAY_CONFIG" --output_dir "$OUTPUT" \
+  --prepared-streams "$STREAMS" --stream-digests "$(cat streams.json)"
+```
+
+**Catalog GRPO**。沿用原有参数、插件和 `--model` 路径，设置 `OAL_PARALLEL_STARTUP=1`。后台线程加载元数据，主线程加载模型。日志中 `remaining_catalog_wait_seconds` 是模型就绪后还需要等待数据的时间。启动器将权重校验和环境展开并行，使用节点本地 `TMPDIR`，完整校验通过后各 rank 才能加载该模型。输出和保存路径应指向持久存储。
+
+```bash
+OAL_PARALLEL_STARTUP=1 bash scripts/stage_training_env.sh run "$ENV_ARCHIVE" "$MODEL" model.sha256 \
+  -m torch.distributed.run --standalone --nproc_per_node=4 \
+  --module open_audio_llm.integrations.ms_swift.train grpo --model "$MODEL" "${GRPO_ARGS[@]}"
+```
+
+在 legacy 1.7B SEP、单束 Transformers 生成、SDPA 和 ZeRO-1 下，可额外尝试 `GRPO_HF_KV_CACHE=1 GRPO_DECODE_GRAPH_CAPACITY=320`。容量按填充后的提示长度加生成上限计，超出容量的批次继续使用动态缓存。该实验开关为单 token 解码保留显存，首次捕获会增加延迟。启用前用实际批长检查显存、生成序列和训练数值，关闭时去掉 `GRPO_DECODE_GRAPH_CAPACITY`。
+
+**验证收益**。从 worker 入口开始采样到清理退出，按每卡采样间隔加权后对设备取均值。另列 CPU 预处理、排队、启动、训练和退出耗时。比较吞吐时按实际处理量除以对应窗口的墙钟时间。旧版对照可独立运行或复用留存的同配置结果。核对代码、输入、权重、卡型、卡数、种子和步号，单独标出异机、缓存差异、短对照和数值偏差。启动前的校验仍然执行，训练任务无需等待旧版跑完。
+
 ## 统计口径
 
 所有计数和计时默认属于**当前 rank、当前日志区间**，不是累计到当前 step 的值。

@@ -432,6 +432,13 @@ class Qwen3ASRTemplate(Template):
 
                 kwargs['stopping_criteria'] = StoppingCriteriaList(map(_batch_stop_words, kwargs['stopping_criteria']))
             with model.thinker.lm_head.register_forward_pre_hook(_last_token_only):
+                graph = getattr(self, "_grpo_decode_graph", None)
+                config = kwargs.get("generation_config")
+                limit = kwargs.get("max_new_tokens") or getattr(config, "max_new_tokens", None)
+                if (graph is not None and limit and kwargs.get("num_beams", getattr(config, "num_beams", 1)) == 1
+                        and not kwargs.get("past_key_values") and not kwargs.get("assistant_model")):
+                    with graph.rollout(model.thinker.model, limit):
+                        return super().generate(model, *args, **kwargs)
                 return super().generate(model, *args, **kwargs)
         return super().generate(model, *args, **kwargs)
 

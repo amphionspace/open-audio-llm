@@ -20,6 +20,7 @@ from transformers import TrainerCallback
 from open_audio_llm.data.catalog_dataset import CatalogSwiftDataset, read_data_config
 from open_audio_llm.integrations.ms_swift import apply_patches
 from open_audio_llm.run_config import TRAINING_WEIGHT_FIELDS, check_weight_sources
+from open_audio_llm.training_stage import staged_model
 from open_audio_llm.run_inspection import missing_trainer_state
 
 apply_patches()
@@ -143,6 +144,12 @@ class CatalogRLHFArguments(CatalogArgumentsMixin, RLHFArguments):
     joint_mtp_step_decay: float = 0.8
     joint_mtp_init: str | None = None
     joint_mtp_lr: float | None = None
+
+    def __post_init__(self):
+        if os.environ.get("OAL_STAGE_DIR"):
+            check_weight_sources([self.model], {"cwd": Path.cwd()})
+            self.model = staged_model(self.model)
+        super().__post_init__()
 
 
 class GRPOTrainingCallback(TrainerCallback):
@@ -351,6 +358,10 @@ class CatalogTrainingMixin:
                     if not hasattr(template, "_grpo_kv_cache") or not hasattr(trainer.model, "thinker"):
                         raise ValueError("GRPO_HF_KV_CACHE requires the legacy qwen-asr Transformers rollout")
                     template._grpo_kv_cache = True
+                    if capacity := int(os.environ.get("GRPO_DECODE_GRAPH_CAPACITY", "0")):
+                        from .grpo_decode import DecodeGraph
+
+                        template._grpo_decode_graph = DecodeGraph(capacity)
                     share_hf_rollout_inputs(trainer)
             if os.environ.get("GRPO_EFFICIENT_LOGPS") == "1":
                 from .grpo_shared_prefix import install_efficient_logps
@@ -512,6 +523,29 @@ class CatalogSft(CatalogTrainingMixin, SwiftSft):
 
 class CatalogGRPO(CatalogTrainingMixin, SwiftRLHF):
     args_class = CatalogRLHFArguments
+
+    def _prepare_model_tokenizer(self):
+        if os.environ.get("OAL_PARALLEL_STARTUP") != "1":
+            return super()._prepare_model_tokenizer()
+        from concurrent.futures import ThreadPoolExecutor
+
+        started = time.perf_counter()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pending = pool.submit(super()._prepare_dataset)
+            super()._prepare_model_tokenizer()
+            loaded = time.perf_counter()
+            self._prepared_catalog = pending.result()
+        logging.getLogger(__name__).warning(
+            "GRPO startup: model_seconds=%.3f remaining_catalog_wait_seconds=%.3f",
+            loaded - started, time.perf_counter() - loaded,
+        )
+
+    def _prepare_dataset(self):
+        if hasattr(self, "_prepared_catalog"):
+            datasets = self._prepared_catalog
+            del self._prepared_catalog
+            return datasets
+        return super()._prepare_dataset()
 
 
 def main():

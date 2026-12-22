@@ -107,6 +107,49 @@ def test_grpo_cached_decode_matches_full_prefix_with_left_padding_and_sep():
     torch.testing.assert_close(torch.stack(full.logits), torch.stack(cached.logits))
 
 
+@pytest.mark.parametrize("device", ["cpu", "cuda"])
+def test_fixed_decode_matches_fresh_dynamic_cache_after_training_update(device):
+    pytest.importorskip("qwen_asr")
+    if device == "cuda" and not torch.cuda.is_available():
+        pytest.skip("CUDA graph test requires a GPU")
+    from open_audio_llm.integrations.ms_swift.grpo_decode import DecodeGraph
+    from open_audio_llm.integrations.ms_swift.register_qwen3_asr import Qwen3ASRTemplate
+    from open_audio_llm.tsasr.sep_token import _patch_prepare_inputs
+
+    torch.manual_seed(12)
+    thinker = make_model().thinker.eval().to(device)
+    thinker.model.config._attn_implementation = "sdpa"
+    _patch_prepare_inputs(thinker)
+    model = SimpleNamespace(dtype=thinker.dtype, thinker=thinker, generate=thinker.generate)
+    template = object.__new__(Qwen3ASRTemplate)
+    template._grpo_kv_cache = True
+    graph = DecodeGraph(20)
+    inputs = {key: value.to(device) for key, value in make_batch().items() if key != "labels"}
+    for key in ("input_ids", "attention_mask"):
+        inputs[key][0] = inputs[key][0].roll(2)
+    options = dict(max_new_tokens=4, do_sample=False, suppress_tokens=[27],
+                   return_dict_in_generate=True, output_logits=True, pad_token_id=0, eos_token_id=None)
+    original = thinker.model.forward
+    for padding in (0, 2):
+        with torch.no_grad():
+            thinker.model.layers[0].mlp.down_proj.weight.add_(0.01)
+        for key in ("input_ids", "attention_mask"):
+            inputs[key] = torch.nn.functional.pad(inputs[key], (padding, 0))
+        template._grpo_decode_graph = None
+        expected = template.generate(model, **inputs, **options)
+        template._grpo_decode_graph = graph
+        actual = template.generate(model, **inputs, **options)
+        assert graph.signature is not None and thinker.model.forward == original
+        assert torch.equal(expected.sequences, actual.sequences)
+        torch.testing.assert_close(torch.stack(actual.logits), torch.stack(expected.logits), atol=1e-5, rtol=1e-4)
+    if device == "cuda":
+        assert graph.graph is not None
+    template._grpo_decode_graph = DecodeGraph(8)
+    uncaptured = template.generate(model, **inputs, **options)
+    assert template._grpo_decode_graph.signature is None
+    assert torch.equal(uncaptured.sequences, expected.sequences)
+
+
 @pytest.mark.parametrize("batched", [False, True])
 def test_replay_reuses_only_audio_and_preserves_gradients(trainer, batched):
     from open_audio_llm.integrations.ms_swift.audio_batching import enable_batched_audio
