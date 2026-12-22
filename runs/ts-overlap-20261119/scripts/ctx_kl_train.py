@@ -74,6 +74,7 @@ import shutil
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from itertools import chain
 from pathlib import Path
 
 import numpy as np
@@ -90,6 +91,7 @@ from swift.template import get_template
 import open_audio_llm.integrations.ms_swift.register_qwen3_asr  # noqa: F401
 from open_audio_llm.data.catalog_dataset import CatalogSwiftDataset, read_data_config
 from open_audio_llm.data.catalog_sampler import CatalogBatchSampler
+from open_audio_llm.training_stage import staged_model
 
 # catalog_task codes CatalogSwiftDataset sets under objective.sample_mean (replay only; used for the per-task KL log).
 TASKS = ("asr", "ts_positive", "ts_negative", "sot", "asr_hotwords", "asr_no_kl")
@@ -407,11 +409,22 @@ class Dialogues(torch.utils.data.IterableDataset):
                                "audios": [buf.getvalue()]})
 
 
+def training_stream(path, rank, world):
+    dataset = CatalogSwiftDataset(read_data_config(path), message_format="qwen3_asr")
+    sampler = CatalogBatchSampler(dataset, batch_size=1, rank=rank, world_size=world, shuffle=True)
+    return dataset, sampler
+
+
 def main():
+    started = time.perf_counter()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", required=True)
     parser.add_argument("--output_dir", required=True)
+    parser.add_argument("--prepared-streams", type=Path)
+    parser.add_argument("--stream-digests", type=json.loads)
     args = parser.parse_args()
+    if (args.prepared_streams is None) != (args.stream_digests is None):
+        parser.error("--prepared-streams and --stream-digests are required together")
     P = yaml.safe_load(Path(args.config).read_text())["parameters"]
     out = Path(args.output_dir)
     dist.init_process_group("nccl", timeout=PG_TIMEOUT)
@@ -421,18 +434,42 @@ def main():
     if rank == 0:
         out.mkdir(parents=True, exist_ok=True)
     torch.manual_seed(P["seed"])
+    init_model = staged_model(P["init_model"])
 
     def load():
-        loaded, proc = get_model_processor(P["init_model"], model_type="amphion_asr_1.7b", torch_dtype=torch.bfloat16,
+        loaded, proc = get_model_processor(init_model, model_type="amphion_asr_1.7b", torch_dtype=torch.bfloat16,
                                            attn_impl="sdpa", device_map=dev)
         loaded.thinker.audio_tower.config._attn_implementation = "sdpa"
         return loaded, proc
 
-    model, processor = load()
-    # A second load, not copy.deepcopy(model): attach_sep_token keeps the loaded thinker's own forward and
-    # get_audio_features in closures, which deepcopy shares, so a copied teacher ran the student's thinker without its
-    # enroll_n_frames (attempt 001: masked_scatter assertion on the first TS replay sample; the KL would have been 0).
-    teacher = load()[0].eval().requires_grad_(False)
+    def stage(name):
+        print(f"startup rank={rank} {name} elapsed={time.perf_counter() - started:.3f}s", flush=True)
+
+    parallel = P.get("parallel_startup", False)
+
+    def prepare(name):
+        path = P[name + "_data"]
+        if args.prepared_streams is not None:
+            from open_audio_llm.data.prepared_streams import load as load_prepared
+
+            return load_prepared(path, rank, world, args.prepared_streams / name, args.stream_digests[name])
+        dataset, sampler = training_stream(path, rank, world)
+        if parallel:
+            len(sampler)
+        return dataset, sampler
+
+    stage("distributed")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        if parallel:
+            ce_future = pool.submit(prepare, "ce")
+            replay_future = pool.submit(prepare, "replay")
+        model, processor = load()
+        stage("student")
+        # A second load, not copy.deepcopy(model): attach_sep_token keeps the loaded thinker's own forward and
+        # get_audio_features in closures, which deepcopy shares, so a copied teacher ran the student's thinker without its
+        # enroll_n_frames (attempt 001: masked_scatter assertion on the first TS replay sample; the KL would have been 0).
+        teacher = load()[0].eval().requires_grad_(False)
+        stage("teacher")
     text_rules = bool(P.get("kl_teacher_text_rules", False))
     # per TEXT_RULES rule: positions corrected, teacher probability taken off them (sum), positions where it was > 0.05
     rule_acc = torch.zeros(len(TEXT_RULES), 3, device=dev)
@@ -472,10 +509,14 @@ def main():
     assert found == set(frozen), set(frozen) - found  # a misspelt prefix would silently train that part
     opt = torch.optim.AdamW(params, lr=P["lr"], betas=(0.9, 0.999), eps=1e-8, weight_decay=P["weight_decay"])
 
-    ce_set = CatalogSwiftDataset(read_data_config(P["ce_data"]), encode=template.encode, message_format="qwen3_asr")
-    rp_set = CatalogSwiftDataset(read_data_config(P["replay_data"]), encode=template.encode, message_format="qwen3_asr")
-    ce_sampler = CatalogBatchSampler(ce_set, batch_size=1, rank=rank, world_size=world, shuffle=True)
-    rp_sampler = CatalogBatchSampler(rp_set, batch_size=1, rank=rank, world_size=world, shuffle=True)
+    if parallel:
+        ce_set, ce_sampler = ce_future.result()
+        rp_set, rp_sampler = replay_future.result()
+    else:
+        ce_set, ce_sampler = prepare("ce")
+        rp_set, rp_sampler = prepare("replay")
+    ce_set.encode = rp_set.encode = template.encode
+    stage("streams")
     ce_sampler.set_epoch(0)
     if decision_n:
         dc_config = read_data_config(P["replay_data"])
@@ -509,8 +550,8 @@ def main():
         epoch = 0
         while True:
             sampler.set_epoch(epoch)
-            yield from torch.utils.data.DataLoader(dataset, batch_sampler=sampler, num_workers=workers,
-                                                   collate_fn=collate, prefetch_factor=2, generator=generator)
+            yield iter(torch.utils.data.DataLoader(dataset, batch_sampler=sampler, num_workers=workers,
+                                                  collate_fn=collate, prefetch_factor=2, generator=generator))
             epoch += 1
 
     def to_dev(batch, replay=False):
@@ -612,6 +653,15 @@ def main():
     model.train()
     share_audio = configure_replay_audio(model, teacher)
     graphs = frozen_audio_graphs(model, teacher, share_audio) if P.get("frozen_audio_graphs", True) else None
+    ce_epochs = batches(ce_set, ce_sampler, P["ce_workers"])
+    rp_epochs = batches(rp_set, rp_sampler, P["replay_workers"])
+    if parallel and not dialog:
+        ce_it = chain(next(ce_epochs), chain.from_iterable(ce_epochs))
+        rp_it = chain(next(rp_epochs), chain.from_iterable(rp_epochs))
+    else:
+        ce_it = chain.from_iterable(ce_epochs)
+        rp_it = chain.from_iterable(rp_epochs)
+    stage("loaders")
     overlap = None
     if graphs is not None:
         prewarm = steps >= graphs.max_graphs and torch.cuda.get_device_properties(dev).total_memory >= 75 * 2**30
@@ -624,13 +674,12 @@ def main():
         print(f"audio_tower.training={model.thinker.audio_tower.training} share_replay_audio={share_audio} "
               f"frozen_audio_graphs={graphs is not None} prewarmed={len(graphs.graphs) if graphs else 0} "
               f"overlap_replay_audio={overlap is not None}", flush=True)
-    ce_it = batches(ce_set, ce_sampler, P["ce_workers"])
-    rp_it = batches(rp_set, rp_sampler, P["replay_workers"])
+    stage("graphs")
     if decision_n:
         # Its own generator: the loaders' worker seeds come from the default generator otherwise, and drawing them for
         # this stream would shift the CE and replay streams away from the "CE 只训正文" arms' (paired windows).
-        dc_it = batches(dc_set, dc_sampler, P["decision_workers"], collate=first_item,
-                        generator=torch.Generator().manual_seed(int(P["decision_seed"])))
+        dc_it = chain.from_iterable(batches(dc_set, dc_sampler, P["decision_workers"], collate=first_item,
+                                           generator=torch.Generator().manual_seed(int(P["decision_seed"]))))
     if dialog:
         dl_it = iter(torch.utils.data.DataLoader(dialog_set, batch_size=1, num_workers=int(dialog["workers"]),
                                                  collate_fn=template.data_collator, prefetch_factor=2,

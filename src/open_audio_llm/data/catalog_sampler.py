@@ -353,8 +353,12 @@ class CatalogBatchSampler(Sampler):
                 batches[start:start + len(update)] = candidate
 
     def _batches(self):
-        if self._plan is not None:
-            return self._plan
+        if self._plan is None:
+            self._plan = self.global_batches()[self.rank :: self.world_size]
+        return self._plan
+
+    def global_batches(self):
+        """Build one epoch in distributed order, before rank slicing and local merges."""
         rng = random.Random(f"{self.dataset.seed}:{self.epoch}:mux")
         stream = iter(self._mux(rng))
         result = []
@@ -409,8 +413,7 @@ class CatalogBatchSampler(Sampler):
             )
         if self.rank_balance is not None and self.world_size > 1:
             self._balance_ranks(result)
-        self._plan = result[self.rank :: self.world_size]
-        return self._plan
+        return result
 
     def __iter__(self):
         batches = self._batches()

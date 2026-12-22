@@ -42,6 +42,8 @@ from open_audio_llm.data.catalog_dataset import (
     read_data_config,
     source_weights,
 )
+from open_audio_llm.data.catalog_sampler import CatalogBatchSampler
+from open_audio_llm.data.prepared_streams import load, prepare
 
 
 @pytest.mark.parametrize("cached", [False, True])
@@ -593,6 +595,75 @@ def catalog_config(tmp_path):
             "rir_prob": 1,
         },
     }
+
+
+@pytest.mark.parametrize("cached", [False, True])
+def test_prepared_stream_preserves_distributed_epochs(catalog_config, tmp_path, cached):
+    if cached:
+        catalog_config["metadata_cache"] = str(tmp_path / "cache")
+    catalog_config["train"][0]["reps"] = 6
+    config = tmp_path / "data.json"
+    config.write_text(json.dumps(catalog_config))
+    directory = tmp_path / "prepared"
+    digest = prepare(config, directory, 4)
+    original = CatalogSwiftDataset(read_data_config(config), message_format="qwen3_asr")
+    for rank in range(4):
+        dataset, sampler = load(config, rank, 4, directory, digest)
+        expected = CatalogBatchSampler(original, rank=rank, world_size=4)
+        assert dataset._epoch.is_shared()
+        assert sampler.signature == expected.signature
+        for epoch in (0, 1):
+            sampler.set_epoch(epoch)
+            expected.set_epoch(epoch)
+            assert dataset.epoch == epoch
+            assert list(sampler) == list(expected)
+
+
+def test_prepared_streams_publish_both_or_neither(catalog_config, tmp_path, monkeypatch):
+    from open_audio_llm.data.prepared_streams import main
+
+    data = tmp_path / "data.json"
+    data.write_text(json.dumps(catalog_config))
+    run = tmp_path / "run.json"
+    directory = tmp_path / "prepared"
+    params = {"ce_data": str(data), "replay_data": str(tmp_path / "missing.json")}
+    run.write_text(json.dumps({"parameters": params}))
+    monkeypatch.setattr(sys, "argv", ["prepare", "--config", str(run), "--world-size", "1",
+                                     "--directory", str(directory)])
+    with pytest.raises(FileNotFoundError):
+        main()
+    assert not directory.exists()
+    params["replay_data"] = str(data)
+    run.write_text(json.dumps({"parameters": params}))
+    main()
+    assert all((directory / name / "manifest.json").exists() for name in ("ce", "replay"))
+    with pytest.raises(SystemExit, match="2"):
+        main()
+
+
+def test_prepared_stream_rejects_changes(catalog_config, tmp_path):
+    config = tmp_path / "data.json"
+    config.write_text(json.dumps(catalog_config))
+    directory = tmp_path / "prepared"
+    digest = prepare(config, directory, 2)
+    with pytest.raises(ValueError, match="checksum mismatch: manifest"):
+        load(config, 0, 2, directory, "0" * 64)
+    for rank, world in [(0, 1), (-1, 2), (2, 2)]:
+        with pytest.raises(ValueError, match="world size"):
+            load(config, rank, world, directory, digest)
+    config.write_text(json.dumps({**catalog_config, "seed": 99}))
+    with pytest.raises(ValueError, match="current data"):
+        load(config, 0, 2, directory, digest)
+    config.write_text(json.dumps(catalog_config))
+    (directory / "1").write_bytes(b"corrupt")
+    with pytest.raises(ValueError, match="checksum mismatch: 1"):
+        load(config, 1, 2, directory, digest)
+    (directory / "dataset").write_bytes(b"corrupt")
+    with pytest.raises(ValueError, match="checksum mismatch: dataset"):
+        load(config, 0, 2, directory, digest)
+    (tmp_path / "cuts0.jsonl.gz").write_bytes(b"changed")
+    with pytest.raises(ValueError, match="current data"):
+        load(config, 0, 2, directory, digest)
 
 
 def test_cache_ignores_unused_roots_and_mapping_order(catalog_config, tmp_path, monkeypatch):
@@ -2400,6 +2471,25 @@ def test_holdout_leaves_out_records_sharing_a_source_key(catalog_config, tmp_pat
     changed = CatalogSwiftDataset(catalog_config)
     assert [changed.records[i].record.id for i in range(len(changed))] == [ids[0]]
     assert source_identity(changed, catalog_config['train'][0]) != before
+
+
+@pytest.mark.parametrize("external", [False, True])
+def test_prepared_stream_rejects_changed_holdout_keys(catalog_config, tmp_path, external):
+    dataset = CatalogSwiftDataset(catalog_config)
+    ids = [dataset.records[index].record.id for index in range(len(dataset))]
+    registry = tmp_path / "registry.jsonl" if external else None
+    _declare_holdout(catalog_config, tmp_path, ids[:1], holdout_catalog=registry)
+    if external:
+        catalog_config["holdouts"] = {"catalog": str(registry)}
+    path = tmp_path / "data.json"
+    path.write_text(json.dumps(catalog_config))
+    directory = tmp_path / "prepared"
+    digest = prepare(path, directory, 1)
+    kept, _ = load(path, 0, 1, directory, digest)
+    assert [kept.records[index].record.id for index in range(len(kept))] == ids[1:]
+    (tmp_path / "held.txt").write_text(ids[1] + "\n")
+    with pytest.raises(ValueError, match="holdouts"):
+        load(path, 0, 1, directory, digest)
 
 
 def test_declared_source_keys_require_a_holdout_declaration(catalog_config, tmp_path):
