@@ -130,11 +130,15 @@ def test_fixed_decode_matches_fresh_dynamic_cache_after_training_update(device):
     options = dict(max_new_tokens=4, do_sample=False, suppress_tokens=[27],
                    return_dict_in_generate=True, output_logits=True, pad_token_id=0, eos_token_id=None)
     original = thinker.model.forward
-    for padding in (0, 2):
+    base = inputs.copy()
+    projection = thinker.model.layers[0].mlp.down_proj
+    for iteration, padding in enumerate((0, 2, 0, 0)):
+        if iteration == 3:
+            projection.weight = torch.nn.Parameter(projection.weight.detach().clone())
         with torch.no_grad():
-            thinker.model.layers[0].mlp.down_proj.weight.add_(0.01)
+            projection.weight.add_(0.01)
         for key in ("input_ids", "attention_mask"):
-            inputs[key] = torch.nn.functional.pad(inputs[key], (padding, 0))
+            inputs[key] = torch.nn.functional.pad(base[key], (padding, 0))
         template._grpo_decode_graph = None
         expected = template.generate(model, **inputs, **options)
         template._grpo_decode_graph = graph

@@ -42,6 +42,10 @@ def test_stage_environment_and_model(tmp_path):
     weights.write_text("verified")
     checksums = tmp_path / "checksums"
     command = ["bash", str(SCRIPT)]
+    (prefix / "bin" / version).unlink()
+    assert subprocess.run([*command, "pack", prefix, archive]).returncode != 0
+    assert not archive.exists() and not list(tmp_path.glob("archive.tmp.*"))
+    (prefix / "bin" / version).symlink_to(sys.executable)
     subprocess.run([*command, "pack", prefix, archive], check=True)
     checksums.write_bytes(subprocess.check_output([*command, "manifest", model]))
     launch = [*command, "run", archive, model, checksums, "-c", """

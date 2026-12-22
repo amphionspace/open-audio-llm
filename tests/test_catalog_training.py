@@ -619,6 +619,28 @@ def test_prepared_stream_preserves_distributed_epochs(catalog_config, tmp_path, 
             assert list(sampler) == list(expected)
 
 
+def test_prepared_streams_publish_both_or_neither(catalog_config, tmp_path, monkeypatch):
+    from open_audio_llm.data.prepared_streams import main
+
+    data = tmp_path / "data.json"
+    data.write_text(json.dumps(catalog_config))
+    run = tmp_path / "run.json"
+    directory = tmp_path / "prepared"
+    params = {"ce_data": str(data), "replay_data": str(tmp_path / "missing.json")}
+    run.write_text(json.dumps({"parameters": params}))
+    monkeypatch.setattr(sys, "argv", ["prepare", "--config", str(run), "--world-size", "1",
+                                     "--directory", str(directory)])
+    with pytest.raises(FileNotFoundError):
+        main()
+    assert not directory.exists()
+    params["replay_data"] = str(data)
+    run.write_text(json.dumps({"parameters": params}))
+    main()
+    assert all((directory / name / "manifest.json").exists() for name in ("ce", "replay"))
+    with pytest.raises(SystemExit, match="2"):
+        main()
+
+
 def test_prepared_stream_rejects_changes(catalog_config, tmp_path):
     config = tmp_path / "data.json"
     config.write_text(json.dumps(catalog_config))
@@ -2449,6 +2471,25 @@ def test_holdout_leaves_out_records_sharing_a_source_key(catalog_config, tmp_pat
     changed = CatalogSwiftDataset(catalog_config)
     assert [changed.records[i].record.id for i in range(len(changed))] == [ids[0]]
     assert source_identity(changed, catalog_config['train'][0]) != before
+
+
+@pytest.mark.parametrize("external", [False, True])
+def test_prepared_stream_rejects_changed_holdout_keys(catalog_config, tmp_path, external):
+    dataset = CatalogSwiftDataset(catalog_config)
+    ids = [dataset.records[index].record.id for index in range(len(dataset))]
+    registry = tmp_path / "registry.jsonl" if external else None
+    _declare_holdout(catalog_config, tmp_path, ids[:1], holdout_catalog=registry)
+    if external:
+        catalog_config["holdouts"] = {"catalog": str(registry)}
+    path = tmp_path / "data.json"
+    path.write_text(json.dumps(catalog_config))
+    directory = tmp_path / "prepared"
+    digest = prepare(path, directory, 1)
+    kept, _ = load(path, 0, 1, directory, digest)
+    assert [kept.records[index].record.id for index in range(len(kept))] == ids[1:]
+    (tmp_path / "held.txt").write_text(ids[1] + "\n")
+    with pytest.raises(ValueError, match="holdouts"):
+        load(path, 0, 1, directory, digest)
 
 
 def test_declared_source_keys_require_a_holdout_declaration(catalog_config, tmp_path):

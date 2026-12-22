@@ -29,7 +29,7 @@ python -m open_audio_llm.data.prepared_streams --config "$REPLAY_CONFIG" \
 
 `ENV_ARCHIVE` 和 `STREAMS` 都应指向新目录。最后一个命令仅用于 CE + KL，按 `parameters.ce_data` 和 `parameters.replay_data` 构建数据集，按原顺序将第一个 epoch 的全局批次计划拆给各 rank。后续 epoch 仍由采样器生成。训练时仍需要访问原始音频、索引和配置。准备和训练之间不要更换代码、数据或依赖。重新生成快照时同步更新摘要。
 
-环境包包含可执行代码，数据快照使用 pickle。只使用本人或可信构建任务生成的产物。将 `model.sha256`、环境包的 `SHA256SUMS` 和 `streams.json` 通过可信渠道固定在提交清单中，启动前核验。不可从未知快照目录读取摘要后直接信任。训练端在反序列化前核对各文件摘要，并检查配置、声明、清单大小和修改时间、world size 及采样签名。
+环境包包含可执行代码，数据快照使用 pickle。只使用本人或可信构建任务生成的产物。将 `model.sha256`、环境包的 `SHA256SUMS` 和 `streams.json` 通过可信渠道固定在提交清单中，启动前核验。不可从未知快照目录读取摘要后直接信任。训练端在反序列化前核对各文件摘要，并检查配置、声明、清单大小和修改时间、world size 及采样签名。准备和加载时都会重新读取评测隔离名单，名单内容变化后必须重建快照。
 
 **CE + KL 回放**。在配置 `parameters` 下设置 `parallel_startup: true`，让两路数据与模型加载并行。未配置对话流时，提前启动加载器预取数据，与冻结音频塔 CUDA Graph 预热重叠。学生和教师各自加载，`MODEL` 指向 `parameters.init_model`。无需快照时同时省略最后两个参数。
 

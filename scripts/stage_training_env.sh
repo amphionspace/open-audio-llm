@@ -9,11 +9,13 @@ wait_all() {
     return "$status"
 }
 
-pack() {
-    local source archive version packages item index
+pack() (
+    local source archive destination version packages item index
     source=$(realpath "$1")
-    mkdir "$2"
-    archive=$(realpath "$2")
+    [[ ! -e "$2" && ! -L "$2" ]]
+    destination=$(realpath -m -- "$2")
+    archive=$(mktemp -d -- "$destination.tmp.XXXXXXXX")
+    trap 'rm -rf -- "$archive"' EXIT
     cd "$source"
     version=$(bin/python -IS -c 'import sys; print("python%d.%d" % sys.version_info[:2])')
     packages=lib/$version/site-packages
@@ -37,7 +39,9 @@ pack() {
     wait_all "${jobs[@]}"
     cd "$archive"
     sha256sum -- *.tar.zst > SHA256SUMS
-}
+    mv -Tn -- "$archive" "$destination"
+    [[ ! -e "$archive" ]]
+)
 
 stage() (
     local archive destination digest part index

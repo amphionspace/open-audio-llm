@@ -5,6 +5,7 @@ import hashlib
 import json
 import pickle
 import sys
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -14,6 +15,7 @@ from audio_data_contract.declarations import declaration_files
 from open_audio_llm.data.catalog_dataset import CatalogSwiftDataset, read_data_config
 from open_audio_llm.data.catalog_inputs import manifest_paths
 from open_audio_llm.data.catalog_sampler import CatalogBatchSampler
+from open_audio_llm.data.holdouts import config_holdouts
 from open_audio_llm.data_streams import _training_sources
 
 
@@ -42,7 +44,11 @@ def _stat(path):
 
 
 def fingerprint(config):
-    files = sorted(set(declaration_files(config["catalog"])) | set(_files(config)))
+    declarations = set(declaration_files(config["catalog"]))
+    registry = (config.get("holdouts") or {}).get("catalog")
+    if registry:
+        declarations.update(declaration_files(registry))
+    files = sorted(declarations | set(_files(config)))
     with ThreadPoolExecutor(max_workers=8) as pool:
         inputs = [(str(path), digest) for path, digest in zip(files, pool.map(_digest, files))]
     identity = [sys.version_info[:2], config, inputs]
@@ -56,6 +62,7 @@ def prepare(path, directory, world):
     key = fingerprint(config)
     dataset = CatalogSwiftDataset(config, message_format="qwen3_asr")
     resolver = dataset.resolver
+    holdouts = dataset.holdouts().digest
     files = {
         str(item): _stat(item)
         for _, source in _training_sources(config)
@@ -76,8 +83,10 @@ def prepare(path, directory, world):
         write(str(rank), (sampler.signature, batches[rank::world]))
     if key != fingerprint(config) or config != read_data_config(path):
         raise ValueError("Catalog inputs changed during preparation")
+    if config_holdouts(config, resolver).digest != holdouts:
+        raise ValueError("Catalog holdouts changed during preparation")
     manifest = directory / "manifest.json"
-    metadata = dict(world=world, key=key, digests=digests, files=files)
+    metadata = dict(world=world, key=key, digests=digests, files=files, holdouts=holdouts)
     manifest.write_text(json.dumps(metadata, sort_keys=True))
     return _digest(manifest)
 
@@ -97,6 +106,8 @@ def load(path, rank, world, directory, manifest_sha256):
             or any(_stat(item) != stamp for item, stamp in metadata["files"].items())):
         raise ValueError("Prepared stream does not match the current data or world size")
     dataset = pickle.loads(checked("dataset", metadata["digests"]["dataset"]))
+    if metadata.get("holdouts") != config_holdouts(config, dataset.resolver).digest:
+        raise ValueError("Prepared stream does not match the current holdouts")
     dataset._epoch.share_memory_()
     sampler = CatalogBatchSampler(dataset, rank=rank, world_size=world)
     signature, batches = pickle.loads(checked(str(rank), metadata["digests"][str(rank)]))
@@ -115,11 +126,17 @@ def main():
     if args.world_size < 1:
         parser.error("--world-size must be positive")
     params = yaml.safe_load(args.config.read_text())["parameters"]
-    args.directory.mkdir(mode=0o700)
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        jobs = {name: pool.submit(prepare, params[name + "_data"], args.directory / name, args.world_size)
-                for name in ("ce", "replay")}
-        print(json.dumps({name: job.result() for name, job in jobs.items()}))
+    if args.directory.exists():
+        parser.error("--directory must be a new directory")
+    with tempfile.TemporaryDirectory(dir=args.directory.parent) as temporary:
+        directory = Path(temporary) / "streams"
+        directory.mkdir(mode=0o700)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            jobs = {name: pool.submit(prepare, params[name + "_data"], directory / name, args.world_size)
+                    for name in ("ce", "replay")}
+            digests = {name: job.result() for name, job in jobs.items()}
+        directory.rename(args.directory)
+    print(json.dumps(digests))
 
 
 if __name__ == "__main__":
