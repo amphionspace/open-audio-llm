@@ -330,7 +330,7 @@ class Qwen3ASRLoader(ModelLoader):
         if get_env_args('audio_encoder_batching', bool, False):
             from open_audio_llm.integrations.ms_swift.audio_batching import enable_batched_audio
 
-            enable_batched_audio(model)
+            enable_batched_audio(model, skip_frozen_backward=os.environ.get('AUDIO_SKIP_FROZEN_BACKWARD') == '1')
             logger.info('Qwen3ASRLoader: audio encoder batching enabled')
         if os.environ.get('OPEN_AUDIO_LLM_TARGET_SOT') == '1' or getattr(model.config, 'target_sot_audio', False):
             from open_audio_llm.audio.target_sot import enable_target_audio

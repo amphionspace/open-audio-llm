@@ -23,6 +23,8 @@ from itertools import chain
 import torch
 from trl.trainer.utils import selective_log_softmax
 
+from .activation_checkpointing import skip_layer_recomputation
+
 # Model inputs that are one per row and must agree across the packed rows.
 _PER_ROW = ("input_features", "feature_attention_mask", "enroll_n_frames", "catalog_task")
 _AUDIO_MODULES = ("audio_tower", "multi_modal_projector")
@@ -109,6 +111,17 @@ def _supports_completion_logits(trainer, model, inputs):
         return True
     plugin = getattr(trainer.accelerator.state, "deepspeed_plugin", None)
     return getattr(plugin, "zero_stage", None) == 1
+
+
+def _retain_decoder_activations(model, padded_tokens, budget):
+    """Temporarily skip recomputation for a suffix of the legacy ASR policy's text layers."""
+    base = getattr(model, "module", model)
+    thinker = getattr(base, "thinker", None)
+    layers = getattr(getattr(thinker, "model", None), "layers", ())
+    count = min(len(layers), budget // padded_tokens) if padded_tokens else 0
+    if count <= 0 or not torch.is_grad_enabled() or not base.training:
+        return nullcontext(0)
+    return skip_layer_recomputation(list(layers)[-count:])
 
 
 def _completion_logps(model, inputs, mask, temperature, entropy_fn=None):
@@ -216,6 +229,9 @@ def install_efficient_logps(trainer) -> None:
     verify = [int(os.environ.get("GRPO_EFFICIENT_LOGPS_VERIFY", "0"))]
     audio_state = None
     completion_logits = os.environ.get("GRPO_COMPLETION_LOGITS") == "1"
+    activation_budget = int(os.environ.get("GRPO_ACTIVATION_TOKEN_LAYERS", "0"))
+    if activation_budget < 0 or (activation_budget and not completion_logits):
+        raise ValueError("GRPO_ACTIVATION_TOKEN_LAYERS must be non-negative and requires GRPO_COMPLETION_LOGITS=1")
 
     def log(name, value):
         trainer._metrics["train"][f"efficient_logps/{name}"].append(value)
@@ -247,9 +263,14 @@ def install_efficient_logps(trainer) -> None:
                     and not trainer.template.padding_free and trainer.template.sequence_parallel_size == 1
                     and not getattr(trainer, "is_fsdp_enabled", False)
                     and _supports_completion_logits(trainer, model, model_inputs)):
-                result = _completion_logps(model, model_inputs, grpo_batch.completion_mask, trainer.temperature,
-                                           entropy_from_logits if compute_entropy else None)
+                retention = (_retain_decoder_activations(model, model_inputs["input_ids"].numel(), activation_budget)
+                             if activation_budget else nullcontext(0))
+                with retention as retained:
+                    result = _completion_logps(model, model_inputs, grpo_batch.completion_mask, trainer.temperature,
+                                               entropy_from_logits if compute_entropy else None)
                 if result is not None:
+                    if activation_budget and torch.is_grad_enabled():
+                        log("retained_layers", float(retained))
                     log("completion_logits", 1.0)
                     return result
             return original_logps(model, model_inputs, grpo_batch, compute_entropy=compute_entropy,

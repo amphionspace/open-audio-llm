@@ -14,7 +14,7 @@ def trainer(monkeypatch):
     return ctx_kl_train
 
 
-def make_model():
+def make_model(text_layers=1):
     from qwen_asr.core.transformers_backend.configuration_qwen3_asr import Qwen3ASRThinkerConfig
     from qwen_asr.core.transformers_backend.modeling_qwen3_asr import Qwen3ASRThinkerForConditionalGeneration
     from open_audio_llm.tsasr.sep_token import (
@@ -24,7 +24,7 @@ def make_model():
     config = Qwen3ASRThinkerConfig(
         audio_config=dict(d_model=32, encoder_layers=2, encoder_attention_heads=4, encoder_ffn_dim=64,
                           output_dim=16, downsample_hidden_size=8, n_window=50),
-        text_config=dict(hidden_size=16, intermediate_size=32, num_hidden_layers=1, num_attention_heads=2,
+        text_config=dict(hidden_size=16, intermediate_size=32, num_hidden_layers=text_layers, num_attention_heads=2,
                          num_key_value_heads=2, head_dim=8, vocab_size=32, rope_scaling={"rope_type": "default"}),
         audio_token_id=27,
     )
@@ -75,6 +75,51 @@ def test_grpo_completion_logits_with_sep_keep_projection_and_decoder_gradients()
         if param.requires_grad:
             torch.testing.assert_close(param.grad, gradients[name])
     assert model(**inputs, use_cache=False).logits.shape[:2] == inputs["input_ids"].shape
+
+
+def test_grpo_retained_decoder_layers_match_checkpointed_backward():
+    pytest.importorskip("qwen_asr")
+    from open_audio_llm.integrations.ms_swift.grpo_shared_prefix import _completion_logps, _retain_decoder_activations
+
+    torch.manual_seed(15)
+    model = make_model(text_layers=3)
+    model.thinker.audio_tower.proj2.requires_grad_(True)
+    model.thinker.model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": True})
+    inputs = make_batch()
+    mask = inputs.pop("labels")[:, -4:] != -100
+    expected, _ = _completion_logps(model, inputs, mask, 0.7)
+    expected.sum().backward()
+    gradients = {name: param.grad.clone() for name, param in model.named_parameters() if param.requires_grad}
+    model.zero_grad()
+    layers = model.thinker.model.layers
+    with _retain_decoder_activations(model, inputs["input_ids"].numel(), 33) as retained:
+        assert retained == 2
+        assert [layer.gradient_checkpointing for layer in layers] == [True, False, False]
+        actual, _ = _completion_logps(model, inputs, mask, 0.7)
+    assert all(layer.gradient_checkpointing for layer in layers)
+    torch.testing.assert_close(actual, expected)
+    actual.sum().backward()
+    for name, param in model.named_parameters():
+        if param.requires_grad:
+            torch.testing.assert_close(param.grad, gradients[name])
+
+
+def test_grpo_retention_restores_mixed_flags_after_error():
+    pytest.importorskip("qwen_asr")
+    from open_audio_llm.integrations.ms_swift.grpo_shared_prefix import _retain_decoder_activations
+
+    model = make_model(text_layers=2)
+    layers = model.thinker.model.layers
+    layers[1].gradient_checkpointing = True
+    wrapped = SimpleNamespace(module=model)
+    with torch.no_grad(), _retain_decoder_activations(wrapped, 16, 32) as retained:
+        assert retained == 0 and layers[1].gradient_checkpointing
+    with _retain_decoder_activations(wrapped, 33, 32) as retained:
+        assert retained == 0 and layers[1].gradient_checkpointing
+    with pytest.raises(RuntimeError, match="interrupted"), _retain_decoder_activations(wrapped, 16, 100) as retained:
+        assert retained == 1 and not layers[1].gradient_checkpointing
+        raise RuntimeError("interrupted")
+    assert [layer.gradient_checkpointing for layer in layers] == [False, True]
 
 
 def test_grpo_cached_decode_matches_full_prefix_with_left_padding_and_sep():
