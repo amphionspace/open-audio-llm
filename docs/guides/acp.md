@@ -140,6 +140,12 @@ ACP 直接执行提交命令指定的工作树。检查该工作树的脚本及 
 显式选择带 `runtime/vllm018_compat.py` 的历史包时，脚本使用原来的 0.18 解释器。
 自定义服务包可同时指定 `PACK` 和 `SERVE_PY`。复现旧实验时保留当时的包和解释器。
 
+vLLM 在通信目录下创建带 UUID 的 Unix socket。Linux 路径上限为 107 字节，目录最多占 70 字节。使用 `open-audio-llm serve` 时，长临时路径会触发本机私有短目录回退。`eval_lanes.sh` 默认也为每次运行创建私有短目录。显式配置 `VLLM_RPC_BASE_PATH` 时请指定已有且可写的短目录。
+
+评测与起点配置相同的单文件 BF16 Qwen3-ASR 权重时，设置 `ASR_CHECKPOINT_BASE` 为起点模型目录，`eval_lanes.sh` 会在启动服务前核对张量。也可以单独运行 `python -m open_audio_llm.scripts.check_asr_checkpoint BASE CANDIDATE`。配置声明共享词表时，输出层可以省略，若保留则必须与输入词表逐字节相同。仍需按原流程核对来源、文件摘要和分词器。
+
+同一台开发机上并发提交时，先在提交脚本中打开锁文件，例如 `exec 8>>"$work_root/capacity.lock"`，再用 `python -m open_audio_llm.file_lock 8 --timeout 240 || exit 1` 等锁。锁由调用方持有，核对容量、重名和已有回执后再提交，确认结果后用 `flock -u 8` 释放。等待只重试取锁。提交结果不明时先查原作业，避免重复提交。共享盘上的 `flock` 无法保证不同机器互斥。
+
 ## 单节点开发任务（dev runner）
 
 清洗、打标、建数据这类不走 `open-audio-llm train` 的任务，可以先提交一个单节点任务，让它在节点上常驻 `scripts/acp_dev_runner.py`，再往目录里放 shell 脚本让它执行。2026-11-08 西语数据（清洗、标点老师、热词、场景池）用的就是这种方式。

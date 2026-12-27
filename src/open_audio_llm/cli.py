@@ -56,6 +56,8 @@ TRACKER_FORBIDDEN = 77
 TRACKING_DENIED = "W&B 未核实，HTTP 403，已停止自动重试。请检查访问权限后补录 "
 TRACKING_PENDING = "W&B 未核实，实验不受影响；记录进程会重试，也可事后补录："
 
+VLLM_RPC_BASE_MAX_BYTES = 107 - len("/00000000-0000-0000-0000-000000000000")
+
 
 def now():
     return datetime.now(timezone.utc).isoformat()
@@ -316,6 +318,47 @@ def needs_local_vllm(config):
     return isinstance(rollout, dict) and rollout.get("engine") == "vllm"
 
 
+def vllm_ipc_environment(config, env, stack):
+    """Keep vLLM's <base>/<uuid> within Linux's filesystem socket limit."""
+    task = config["task"]
+    if (
+        task["kind"] == "train"
+        and task.get("arguments", {}).get("--vllm_mode") == "server"
+    ):
+        return env
+    if not needs_local_vllm(config):
+        return env
+
+    cwd = Path(config["runtime"]["cwd"])
+    base = env.get("VLLM_RPC_BASE_PATH")
+    if base is not None:
+        size = len(os.fsencode(base))
+        if size > VLLM_RPC_BASE_MAX_BYTES:
+            raise ValueError(
+                f"VLLM_RPC_BASE_PATH is too long ({size} bytes). Use at most "
+                f"{VLLM_RPC_BASE_MAX_BYTES} bytes so /<uuid> fits the 107-byte IPC limit."
+            )
+        directory = cwd / base
+        if not base or not directory.is_dir() or not os.access(
+            directory, os.W_OK | os.X_OK
+        ):
+            raise ValueError("VLLM_RPC_BASE_PATH must be an existing writable directory")
+        return env
+
+    for name in ("TMPDIR", "TEMP", "TMP"):
+        if not env.get(name):
+            continue
+        directory = os.path.abspath(cwd / env[name])
+        if len(os.fsencode(directory)) > VLLM_RPC_BASE_MAX_BYTES:
+            base = stack.enter_context(
+                tempfile.TemporaryDirectory(prefix="oal-", dir="/tmp")
+            )
+            return {**env, "VLLM_RPC_BASE_PATH": base}
+        if os.path.isdir(directory) and os.access(directory, os.W_OK | os.X_OK):
+            break
+    return env
+
+
 def training_runtime(config, env):
     runtime = config["runtime"]
     try:
@@ -535,6 +578,7 @@ def execute(config, attempt):
             )
             if check.returncode:
                 raise ValueError(f"Data stream gate: {check.stderr.strip() or check.returncode}")
+        worker_env = vllm_ipc_environment(config, env, inputs)
         write_json(attempt / "backend.json", backend_preflight(config, env))
         if config.get("evaluation"):
             amphion_eval_check(config, attempt)
@@ -602,7 +646,7 @@ def execute(config, attempt):
         with (nullcontext(sys.stderr) if log_to_stderr else process_log.open("a")) as log:
             process = subprocess.Popen(
                 command(config, effective),
-                env=env,
+                env=worker_env,
                 cwd=config["runtime"]["cwd"],
                 stdout=log,
                 stderr=subprocess.STDOUT,

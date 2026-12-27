@@ -11,6 +11,7 @@ import sys
 import time
 import urllib.request
 import uuid
+from contextlib import ExitStack
 from pathlib import Path
 
 import yaml
@@ -519,6 +520,7 @@ def run(attempt):
         now,
         read_status,
         update_readme,
+        vllm_ipc_environment,
         write_json,
     )
 
@@ -573,8 +575,10 @@ def run(attempt):
         env = child_environment(config, effective)
         if session := read_status(attempt).get("started"):
             env["OPEN_AUDIO_LLM_TRAINING_SESSION"] = session
-        code = subprocess.run(command(config, effective), env=env,
-                              cwd=config["runtime"]["cwd"], check=False).returncode
+        with ExitStack() as stack:
+            worker_env = vllm_ipc_environment(config, env, stack)
+            code = subprocess.run(command(config, effective), env=worker_env,
+                                  cwd=config["runtime"]["cwd"], check=False).returncode
     # ACP deletes every pod once any worker exits with failure, which would cut off
     # rank 0's W&B verification and storage sync; stay up until rank 0 has finished.
     while not done.exists():

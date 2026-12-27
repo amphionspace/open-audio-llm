@@ -1545,6 +1545,21 @@ def test_rir_drr_range_selects_microphones(catalog_config):
         CatalogSwiftDataset(catalog_config)
 
 
+@pytest.mark.parametrize("workers,eval_workers", [(2, 0), (0, 2)])
+def test_sft_rechecks_template_device_before_constructing_datasets(catalog_config, workers, eval_workers):
+    from open_audio_llm.integrations.ms_swift.train import CatalogTrainingMixin
+
+    pipeline = CatalogTrainingMixin()
+    pipeline.args = SimpleNamespace(_catalog_config=catalog_config, dataloader_num_workers=workers,
+                                    dataloader_eval_num_workers=eval_workers)
+    pipeline.template = SimpleNamespace(_feature_device="cuda:3", encode=lambda row: row)
+    with pytest.raises(ValueError, match="--dataloader_num_workers" if workers else "--dataloader_eval_num_workers"):
+        pipeline._prepare_dataset()
+    pipeline.template._feature_device = "cpu"
+    train, validation = pipeline._prepare_dataset()
+    assert len(train) and len(validation)
+
+
 def test_pipeline_encodes_only_at_access(catalog_config):
     from open_audio_llm.integrations.ms_swift.train import CatalogTrainingMixin
 

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import fcntl
 import functools
 import gzip
 import hashlib
@@ -22,6 +21,8 @@ import numpy as np
 from audio_data_contract import AudioRecord, source_key_specs
 from lhotse.serialization import deserialize_item
 
+from open_audio_llm.file_lock import LOCK_RETRY_SECONDS, lock_exclusive
+
 from .catalog_inputs import manifest_paths, replay_quotas
 from .holdouts import config_holdouts
 from .hotwords import is_valid_hotword
@@ -30,24 +31,6 @@ from .sot import TIMESTAMP_FORMAT
 
 _META = np.dtype([("offset", "<u8"), ("duration", "<f8"), ("slots", "<u2")])
 _PACK = struct.Struct("<QdH")
-
-# Polling interval while another rank builds a shared cache entry.
-LOCK_RETRY_SECONDS = 0.5
-
-
-def lock_exclusive(lock):
-    """Wait for an exclusive flock.
-
-    quarkfs (FUSE) answers a contended blocking flock with EAGAIN instead of
-    waiting, so poll a non-blocking lock. The kernel releases it if the holder dies.
-    """
-    while True:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            return
-        except BlockingIOError:
-            time.sleep(LOCK_RETRY_SECONDS)
-
 
 @contextmanager
 def exclusive_lock(path):
