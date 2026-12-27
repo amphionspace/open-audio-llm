@@ -19,7 +19,7 @@ from transformers import TrainerCallback
 
 from open_audio_llm.data.catalog_dataset import CatalogSwiftDataset, read_data_config
 from open_audio_llm.integrations.ms_swift import apply_patches
-from open_audio_llm.run_config import TRAINING_WEIGHT_FIELDS, check_weight_sources
+from open_audio_llm.run_config import TRAINING_WEIGHT_FIELDS, check_sft_feature_workers, check_weight_sources
 from open_audio_llm.training_stage import staged_model
 from open_audio_llm.run_inspection import missing_trainer_state
 
@@ -203,6 +203,14 @@ class CatalogTrainingMixin:
         if hasattr(self.args, "rlhf_type") and not grpo:
             raise ValueError("Catalog RLHF entry currently supports GRPO")
         config = self.args._catalog_config
+        if not grpo:
+            encode_eval = config.get("validation") and not getattr(self.args, "predict_with_generate", False)
+            training_args = getattr(self.args, "training_args", self.args)
+            check_sft_feature_workers(
+                getattr(self.template, "_feature_device", "cpu"),
+                getattr(training_args, "dataloader_num_workers", None),
+                getattr(self.args, "dataloader_eval_num_workers", None) if encode_eval else None,
+            )
         message_format = (
             "qwen3_asr"
             if getattr(self.args, "model_type", None) == "amphion_asr_1.7b"

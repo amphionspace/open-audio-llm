@@ -1844,6 +1844,40 @@ def test_control_checkpoint_cannot_use_swift_path_aliases(tmp_path, monkeypatch,
         load_config(path)
 
 
+@pytest.mark.parametrize("make_recipe", [cluster_recipe, control_recipe])
+def test_cuda_audio_sft_fails_before_submission(tmp_path, make_recipe, capsys):
+    path, config = make_recipe(tmp_path)
+    config["runtime"]["environment"] = {"AUDIO_FEATURE_DEVICE": "cuda"}
+    config["task"]["arguments"] = {"--model_type": "amphion_asr_1.7b", "--dataloader_num_workers": 2}
+    path.write_text(yaml.safe_dump(config))
+    assert main(["train", "--config", str(path)]) == 2
+    assert "--dataloader_num_workers" in capsys.readouterr().err
+    assert not (tmp_path / "sco/args").exists()
+    config["task"]["arguments"]["--dataloader_num_workers"] = 0
+    path.write_text(yaml.safe_dump(config))
+    assert child_environment(load_config(path))["AUDIO_FEATURE_DEVICE"] == "cuda"
+
+
+def test_cuda_audio_workers_follow_effective_swift_mode(tmp_path, monkeypatch):
+    path, config = cluster_recipe(tmp_path)
+    monkeypatch.setenv("AUDIO_FEATURE_DEVICE", "cuda")
+    config["task"]["arguments"] = {"--model_type": "amphion_asr_1.7b"}
+    path.write_text(yaml.safe_dump(config))
+    assert "AUDIO_FEATURE_DEVICE" not in child_environment(load_config(path))
+    config["runtime"]["environment"] = {"AUDIO_FEATURE_DEVICE": "cuda:0"}
+    path.write_text(yaml.safe_dump(config))
+    with pytest.raises(ValueError, match="AUDIO_FEATURE_DEVICE=cuda:0"):
+        load_config(path)
+    config["task"]["arguments"]["--dataloader_num_workers"] = 0
+    config["task"]["flags"] = ["--dataloader-num-workers=2"]
+    path.write_text(yaml.safe_dump(config))
+    with pytest.raises(ValueError, match="DataLoader workers"):
+        load_config(path)
+    config["task"]["positional"] = ["grpo"]
+    path.write_text(yaml.safe_dump(config))
+    assert child_environment(load_config(path))["AUDIO_FEATURE_DEVICE"] == "cuda:0"
+
+
 def test_swift_cannot_replace_checked_arguments_from_environment(tmp_path, monkeypatch):
     path, config = cluster_recipe(tmp_path)
     override = json.dumps(["--model", "/other/checkpoint"])
@@ -2391,13 +2425,17 @@ def test_cluster_rank_zero_records_layout_failure(tmp_path, monkeypatch, nodes, 
     assert json.loads((attempt / cluster.DONE_MARKER).read_text()) == {"exit_code": 0}
 
 
-def test_cluster_nodes_join_torchrun_with_platform_layout(tmp_path, monkeypatch):
+@pytest.mark.parametrize("local_vllm", [False, True])
+def test_cluster_nodes_join_torchrun_with_platform_layout(tmp_path, monkeypatch, local_vllm):
     from open_audio_llm import cluster, data_streams
 
     path, _ = cluster_recipe(tmp_path)
     attempt = tmp_path / "tasks/prepare/attempts/001"
     attempt.mkdir(parents=True)
     config = load_config(path, attempt)
+    if local_vllm:
+        config["task"].update(positional=["grpo"], arguments={"--use_vllm": True, "--vllm_mode": "colocate"})
+        config["runtime"]["environment"] = {"TMPDIR": str(tmp_path / ("x" * 72))}
     (attempt / "effective.yaml").write_text(yaml.safe_dump(config))
     (attempt / "status.json").write_text(json.dumps({"execution": "running"}))
     # Workers stay up until rank 0 has finished recording.
@@ -2415,6 +2453,11 @@ def test_cluster_nodes_join_torchrun_with_platform_layout(tmp_path, monkeypatch)
     assert cluster.run(attempt) == 0
     cmd, environment = launched[0]
     assert environment[data_streams.ENV] == str(attempt / "effective.yaml")
+    if local_vllm:
+        base = Path(environment["VLLM_RPC_BASE_PATH"])
+        assert base.parent == Path("/tmp") and not base.exists()
+    else:
+        assert "VLLM_RPC_BASE_PATH" not in environment
     assert cmd[cmd.index("--nnodes") + 1] == "2"
     assert cmd[cmd.index("--node_rank") + 1] == "1"
     assert cmd[cmd.index("--master_addr") + 1] == "10.0.0.1"

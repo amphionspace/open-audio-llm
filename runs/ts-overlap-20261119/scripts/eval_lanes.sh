@@ -22,6 +22,10 @@ else
 fi
 # MODEL_DIR selects weights independently of PACK. Looped encoders (tasks/11) require PACK=shared/pack-loop.
 M=${MODEL_DIR:-$(bash /workspace/workspace/mingdong/scratch/acp-dev/ae-models.sh fetch $NAME)} || { echo "fetch $NAME failed"; exit 2; }
+if [[ -n ${ASR_CHECKPOINT_BASE:-} ]]; then
+  validator=$(dirname "${BASH_SOURCE[0]}")/../../../src/open_audio_llm/scripts/check_asr_checkpoint.py
+  "$PY" "$validator" "$ASR_CHECKPOINT_BASE" "$M" || exit 2
+fi
 G=${TEMPLATES:-/workspace/workspace/mingdong/repo/oal-grpo/runs/amphionasr2-grpo-20261101/configs}
 O=$E/configs/eval-$T; L=$O/logs; mkdir -p $L
 OUT=/workspace/data/ae-runs/$NAME
@@ -71,6 +75,11 @@ wbsync() { local out d; out=$(tail -1 $L/eval-$1.log | python3 -c "import json,s
     timeout 300 ${AE_ENV:-$ENVS/amphion-eval}/bin/python -m wandb sync "$d" > /dev/null 2>&1 && echo "synced $d" || echo "pending $d"
   done >> $L/wandb-sync.txt; }
 export AUDIO_DATA_CATALOG=${CATALOG:-/workspace/data/registry/catalog} AUDIO_DATA_ROOTS_FILE=${ROOTS:-/workspace/data/registry/roots.json}
+if [[ ! -v VLLM_RPC_BASE_PATH ]]; then
+  rpc_dir=$(mktemp -d /tmp/oal-lanes-XXXXXXXX) || exit 2
+  trap 'rm -rf -- "$rpc_dir"' EXIT
+  export VLLM_RPC_BASE_PATH=$rpc_dir
+fi
 pids=(); i=0
 W=2; [ "${ASR_ONLY:-0}" = 1 ] && W=1
 for spec in "$@"; do lane $((GB+W*i)) $((GB+W*i+1)) $((PB+10*i)) $((PB+10*i+1)) $spec & pids+=($!); i=$((i+1)); sleep 60; done

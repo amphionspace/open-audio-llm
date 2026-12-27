@@ -25,6 +25,7 @@ BUSINESS_ENV = {
     "AUDIO_DATA_CATALOG",
     "AUDIO_DATA_ROOTS_FILE",
     "AUDIO_DATA_METADATA_CACHE",
+    "AUDIO_FEATURE_DEVICE",
     "CUDA_VISIBLE_DEVICES",
     "NPROC_PER_NODE",
     "MASTER_PORT",
@@ -201,6 +202,31 @@ def check_weight_sources(inputs, runtime):
                     raise ValueError(f"{source} is control_only and cannot initialize ordinary training")
 
 
+def check_sft_feature_workers(device, workers, eval_workers=None):
+    """Catalog SFT calls the audio template inside each dataset worker."""
+    if str(device).partition(":")[0] != "cuda":
+        return
+    for flag, count in (("--dataloader_num_workers", workers), ("--dataloader_eval_num_workers", eval_workers)):
+        if count is not None and str(count) != "0":
+            raise ValueError(
+                f"AUDIO_FEATURE_DEVICE={device} cannot run in SFT DataLoader workers. "
+                f"Set {flag} to 0 or use AUDIO_FEATURE_DEVICE=cpu."
+            )
+
+
+def check_audio_arguments(device, tokens):
+    if str(device).partition(":")[0] != "cuda" or tokens[:1] == ["grpo"]:
+        return
+    options = {}
+    for token, following in zip(tokens, [*tokens[1:], None]):
+        flag, separator, value = token.partition("=")
+        if flag.startswith("--"):
+            options[flag[2:].replace("-", "_")] = value if separator else following
+    if options.get("model_type") != "amphion_asr_1.7b" or options.get("rlhf_type") == "grpo":
+        return
+    check_sft_feature_workers(device, options.get("dataloader_num_workers", 1))
+
+
 def check_training_inputs(config, worker=None):
     from .code_snapshot import check_swift_trainer
 
@@ -216,6 +242,7 @@ def check_training_inputs(config, worker=None):
     inputs = [parameters.get("init_model"), parameters.get("export_base")]
     options = task.get("arguments", {})
     tokens = task_arguments(task, options)
+    check_audio_arguments(environment.get("AUDIO_FEATURE_DEVICE"), tokens)
     weight_flags = ["--" + field.replace("_", "-") for field in TRAINING_WEIGHT_FIELDS]
     reading_weights = False
     output_seen = False

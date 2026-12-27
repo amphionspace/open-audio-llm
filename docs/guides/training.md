@@ -10,6 +10,8 @@ open-audio-llm train --config examples/configs/train/grpo.yaml
 
 SFT 的冻结范围通过 `task.arguments` 中的 `--freeze_vit`、`--freeze_aligner`、`--freeze_llm` 配置。阶段切换先按 [模型配置](../../examples/configs/model/merge-lora.yaml) 合并 adapter，再将下一阶段模型路径写入配置。
 
+Qwen3-ASR 的 SFT 在读取样本时提取音频特征。多进程加载时使用默认的 CPU 提取。要在 GPU 上提取，请在 `runtime.environment` 显式设置 `AUDIO_FEATURE_DEVICE: cuda`，同时设置 `--dataloader_num_workers: 0`。按相同方式编码验证集时，`--dataloader_eval_num_workers` 也须为 0 或留空。GRPO 在训练进程中编码，可以配合多进程读取使用 CUDA。
+
 GRPO 使用普通 Catalog 配方，不支持 SFT 的 samples/reps、动态 batch 或 SpecAugment；示例显式使用 vLLM server。先启动 [rollout 配置](../../examples/configs/rollout/vllm.yaml)，两者使用不同 GPU。验证全局 batch 必须能被 `--num_generations` 整除。
 
 ACP 提交 SFT 或 GRPO 前会静态检查训练器能否在 Swift 解析参数后复查权重来源。若工作目录和包搜索路径中找不到训练器，请把 `runtime.pythonpath` 指向节点可读的源码根目录（通常为仓库的 `src`）。设置 `PYTHONSAFEPATH` 时，须保证包含和排除工作目录都能找到同一份代码，避免不同 Python 版本选中不同的包。用 `--dry-run` 查看 `--checked-package`，节点会在启动前核对实际加载目录。遇到 `Swift trainer lacks the weight source check` 或节点不识别 `--checked-package`，请为新任务同步训练器和启动器，保留旧任务的冻结目录。

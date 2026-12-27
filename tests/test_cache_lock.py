@@ -1,11 +1,14 @@
 import fcntl
 import multiprocessing
+import subprocess
+import sys
 import time
 
 import pytest
 
+from open_audio_llm import file_lock
 from open_audio_llm.data import catalog_cache
-from open_audio_llm.data.catalog_cache import lock_exclusive
+from open_audio_llm.file_lock import lock_exclusive
 
 
 def test_lock_waits_through_eagain_from_fuse(tmp_path, monkeypatch):
@@ -19,11 +22,27 @@ def test_lock_waits_through_eagain_from_fuse(tmp_path, monkeypatch):
             raise BlockingIOError(11, "Resource temporarily unavailable")
         return real_flock(handle, operation)
 
-    monkeypatch.setattr(catalog_cache.fcntl, "flock", flock)
-    monkeypatch.setattr(catalog_cache, "LOCK_RETRY_SECONDS", 0)
+    monkeypatch.setattr(file_lock.fcntl, "flock", flock)
+    monkeypatch.setattr(file_lock, "LOCK_RETRY_SECONDS", 0)
     with (tmp_path / "build.lock").open("a") as lock:
         lock_exclusive(lock)
     assert calls == [fcntl.LOCK_EX | fcntl.LOCK_NB] * 3
+
+
+def test_submitter_keeps_lock_after_helper_exits_and_timeout_skips_submission(tmp_path):
+    path = tmp_path / "capacity.lock"
+    with path.open("a") as first, path.open("a") as second:
+        subprocess.run([sys.executable, file_lock.__file__, str(first.fileno()), "--timeout", "1"],
+                       pass_fds=(first.fileno(),), check=True)
+        with pytest.raises(BlockingIOError):
+            fcntl.flock(second, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        submit = 'set -e\n"$1" "$2" "$3" --timeout 0\necho submitted'
+        command = ["bash", "-c", submit, "submit", sys.executable, file_lock.__file__, str(second.fileno())]
+        blocked = subprocess.run(command, pass_fds=(second.fileno(),), capture_output=True, text=True, check=False)
+        assert blocked.returncode and not blocked.stdout and "Timed out" in blocked.stderr
+        fcntl.flock(first, fcntl.LOCK_UN)
+        allowed = subprocess.run(command, pass_fds=(second.fileno(),), capture_output=True, text=True, check=True)
+        assert allowed.stdout == "submitted\n"
 
 
 def hold(path, ready, seconds):
@@ -41,7 +60,7 @@ def test_lock_is_exclusive_until_holder_releases(tmp_path):
     assert ready.wait(10)
     started = time.monotonic()
     with path.open("a") as lock:
-        lock_exclusive(lock)
+        lock_exclusive(lock, timeout=10)
         waited = time.monotonic() - started
     holder.join()
     assert waited > 0.5
